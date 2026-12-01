@@ -118,6 +118,25 @@ first run time (SYSPRINT through libc370 stdio), run on TK5, printing
 `hello.plif`'s bytes.  A test runner in the shape of fort370's and
 pasc370's (assemble, link, run on TK5, compare).
 
+Done 2026-12-01.  The first decision, how pli.c picks its back end:
+`-DPLI_TARGET_S370`, under which pli.c includes fort370's headers
+from `backend/` and three of pli370's own around them (`s370/`): what
+pli asks of the HIR that fort370's older copy lacks, the few symbols
+of fort370's front end its code generator reads (empty), and the
+emission.  Two changes to fort370's back end, marked `pli370:` --
+the run time's names and `MAIN`, and `EXTRN` for external data
+(PROVENANCE.md).  The program is linked on the host by cc370 and put
+aboard through fort370's HEXIN, as pasc370 does (`tools/run370.py`),
+with SYSPRINT going to the printer as PL/I (F)'s does, so what it
+prints is compared with `.plif` byte for byte (`tests/run370.sh`).
+Found for S1 besides the storage model: STATIC INITIAL images are in
+the host's byte order (`docs/FRONTEND-NOTES.md`), and as370 encodes
+`[` and `]` as CP037's X'BA' and X'BB', which TK5's printer prints as
+other characters (`chars.pli`), while the brackets PL/I (F) read from
+the card reader print as brackets: the system's own code page (which
+codes Hercules' table gives them is still to be measured) is the
+target's, so string constants should be written in it.
+
 **S1 -- the storage model.**  Frames on a stack, the save-area chain,
 recursion, AUTOMATIC and STATIC, BEGIN blocks, the run-time-sized
 temporaries.  Every program in `tests/p1` runs on MVS and prints what

@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""run370.py -- compile PL/I programs on the host and run them on MVS.
+
+    python3 -I tools/run370.py [--out DIR] PROG.pli[:INPUT] ...
+
+Each program is compiled by out/pli (the S/370 build), assembled by
+as370 and linked by cc370 with the run time (out/rt, `make runtime`)
+into a load module and its XMIT.  One job carries them all: for each,
+HEXIN (fort370's, installed in HERC01.FORT370.UTIL) writes the XMIT back
+as a data set, RECEIVE makes it a load library, and the GO step runs it
+with SYSIN from INPUT (or DUMMY).
+
+SYSPRINT goes to the printer as PL/I (F)'s does (RECFM=VBA, LRECL=125),
+between marker steps, and is taken from the printer file the way
+tools/plfrun takes PL/I (F)'s -- carriage returns and form feeds made
+line ends, trailing blanks dropped -- so DIR/NAME.out compares byte for
+byte with tests/*/NAME.plif.  DIR/NAME.rc has the GO step's completion
+("cond N", "ABEND Sxxx", or why the program did not get that far),
+DIR/NAME.SYSTERM what it wrote there, and DIR/job.out the whole job.
+
+The runner is tk5-run (RUNNER, else ~/mvsops/bin/tk5-run): it submits a
+deck and returns its MSGCLASS=Z output.  The job and step machinery is
+pasc370's bench/run370.py (PROVENANCE.md).
+"""
+import os, re, subprocess, sys, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNNER = os.environ.get('RUNNER') or (
+    'tk5-run' if subprocess.run(['sh', '-c', 'command -v tk5-run'], capture_output=True).returncode == 0
+    else os.path.expanduser('~/mvsops/bin/tk5-run'))
+PLI = os.environ.get('PLI370', os.path.join(ROOT, 'out', 'pli'))
+RT = ['plirt.o']
+JOBNAME = 'PLI370'
+JOBCARD = (f"//{JOBNAME:<8} JOB (TEST),'PLI370',CLASS=A,MSGCLASS=Z,REGION=8192K,\n"
+           "//         USER=HERC01,PASSWORD=@HERC01PW@\n")
+MARK = '====PLI370'
+
+def sh(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+def build(src, name, work):
+    """src -> work/NAME.xmit; None, or what went wrong"""
+    asm = os.path.join(work, name + '.asm')
+    if os.path.exists(asm): os.remove(asm)
+    r = sh([PLI, src, asm])
+    if r.returncode != 0 or not os.path.exists(asm):
+        return 'compile: ' + r.stdout + r.stderr
+    r = sh(['as370', '-o', os.path.join(work, name + '.o'), asm])
+    if r.returncode != 0:
+        return 'assemble: ' + r.stdout[-2000:] + r.stderr[-2000:]
+    rt = [os.path.join(ROOT, 'out', 'rt', f) for f in RT]
+    xmit = os.path.join(work, name + '.xmit')
+    if os.path.exists(xmit): os.remove(xmit)
+    r = sh(['cc370', '-o', name, name + '.o'] + rt +
+           ['-Wl,--sparse-text', '-flinker-output=xmit'], cwd=work)
+    if r.returncode != 0 or not os.path.exists(xmit):
+        return 'link: ' + r.stdout[-2000:] + r.stderr[-2000:]
+    return None
+
+PRT = os.path.expanduser(os.environ.get('TK5_PRT', '~/tk5/prt/prt00f.txt'))
+
+def run_deck(deck, out):
+    """Submit through the runner; then, since JES2 may still be printing
+    the steps' output when the runner returns, wait for the printer file
+    to be still and take everything from the job's first line through
+    its last END JOB trailer, unaltered (pasc370's run_deck)."""
+    r = sh([RUNNER, deck, out])
+    if r.returncode != 0:
+        sys.exit(f'{RUNNER} failed: {r.stderr[-400:]}')
+    text = open(out, 'rb').read()
+    m = re.search(rb'JOB (\d+)', text)
+    if not m or not os.path.exists(PRT):
+        sys.exit('run370.py: no job number in the output, or no printer file')
+    job = m.group(1)
+    head = text[:200].split(b'\n')[0]
+    trailer = re.compile(rb'\*\*\*\*Z\s+END\s+JOB\s+' + job + rb'\s')
+    deadline = time.time() + 300
+    last = -1
+    still = 0
+    while time.time() < deadline:
+        size = os.path.getsize(PRT)
+        if size == last: still += 1
+        else: still = 0; last = size
+        if still >= 3:
+            prt = open(PRT, 'rb').read()
+            start = prt.rfind(head)
+            if start >= 0:
+                tail = prt[start:]
+                ends = [mm.end() for mm in trailer.finditer(tail)]
+                if ends:
+                    e = ends[-1]
+                    nl = tail.find(b'\n', e)
+                    open(out, 'wb').write(tail[:nl + 1 if nl >= 0 else len(tail)])
+                    return
+        time.sleep(2)
+    sys.exit('run370.py: the job\'s output did not finish printing')
+
+def hex_cards(data):
+    h = data.hex().upper()
+    return '\n'.join(h[i:i+64] for i in range(0, len(h), 64)) + '\n'
+
+def install_jcl(k, name, out):
+    """steps that put work/NAME.xmit on the guest as load library
+    HERC01.PLI370.L<k>"""
+    jcl = (f"//DEL{k}     EXEC PGM=IEFBR14\n"
+           f"//DD1      DD DSN=HERC01.PLI370.X{k},DISP=(MOD,DELETE),\n"
+           f"//            SPACE=(TRK,(1)),UNIT=SYSDA\n"
+           f"//DD2      DD DSN=HERC01.PLI370.L{k},DISP=(MOD,DELETE),\n"
+           f"//            SPACE=(TRK,(1)),UNIT=SYSDA\n"
+           f"//HEX{k}     EXEC PGM=HEXIN,REGION=1024K\n"
+           f"//STEPLIB  DD DSN=HERC01.FORT370.UTIL,DISP=SHR\n"
+           f"//SYSPRINT DD SYSOUT=Z\n"
+           f"//SYSTERM  DD SYSOUT=Z\n"
+           f"//SYSUT2   DD DSN=HERC01.PLI370.X{k},DISP=(NEW,CATLG),UNIT=SYSDA,\n"
+           f"//            SPACE=(CYL,(5,5)),DCB=(RECFM=FB,LRECL=80,BLKSIZE=3120)\n"
+           f"//SYSIN    DD *\n")
+    jcl += hex_cards(open(os.path.join(out, name + '.xmit'), 'rb').read())
+    jcl += (f"/*\n"
+            f"//RCV{k}     EXEC PGM=IKJEFT01,DYNAMNBR=60,COND=(0,NE,HEX{k})\n"
+            f"//SYSTSPRT DD SYSOUT=Z\n"
+            f"//SYSPRINT DD SYSOUT=Z\n"
+            f"//SYSTSIN  DD *\n"
+            f"RECEIVE INDATASET('HERC01.PLI370.X{k}') -\n"
+            f"  DATASET('HERC01.PLI370.L{k}') DIR(5) NOPROMPT\n"
+            f"/*\n")
+    return jcl
+
+def mark_jcl(step, text):
+    return (f"//{step:<8} EXEC PGM=IEBGENER,COND=EVEN\n"
+            f"//SYSPRINT DD DUMMY\n"
+            f"//SYSIN    DD DUMMY\n"
+            f"//SYSUT2   DD SYSOUT=Z\n"
+            f"//SYSUT1   DD *\n"
+            f"{text}\n"
+            f"/*\n")
+
+def between(lines, begin, end):
+    """the lines after the one that is begin, up to the one that is end"""
+    out, on = [], False
+    for l in lines:
+        if l == begin: on = True; continue
+        if l == end and on: return out
+        if on: out.append(l)
+    return out if on else None
+
+def main():
+    args = sys.argv[1:]
+    out = os.path.join(ROOT, 'out', 'run370')
+    progs = []
+    while args:
+        a = args.pop(0)
+        if a == '--out': out = args.pop(0)
+        else: progs.append(a)
+    if not progs: sys.exit(__doc__)
+    os.makedirs(out, exist_ok=True)
+    jobs = []
+    for k, p in enumerate(progs):
+        src, _, inp = p.partition(':')
+        name = re.sub(r'[^A-Z0-9]', '', os.path.splitext(os.path.basename(src))[0].upper())[:8] or 'P'
+        if name[0].isdigit(): name = 'P' + name[:7]
+        for f in ('.out', '.rc', '.SYSTERM'):
+            if os.path.exists(os.path.join(out, name + f)): os.remove(os.path.join(out, name + f))
+        err = build(src, name, out)
+        if err:
+            open(os.path.join(out, name + '.rc'), 'w').write(err + '\n')
+            print(name, err.split('\n')[0])
+            continue
+        jobs.append((k, name, inp))
+    if not jobs: return 1
+    jcl = JOBCARD
+    for k, name, inp in jobs:
+        jcl += install_jcl(k, name, out)
+    for k, name, inp in jobs:
+        jcl += mark_jcl(f'B{k}', f'{MARK} BEGIN {name}====')
+        jcl += (f"//GO{k}      EXEC PGM={name},REGION=8192K,COND=EVEN,TIME={os.environ.get('GOTIME', '(0,30)')}\n"
+                f"//STEPLIB  DD DSN=HERC01.PLI370.L{k},DISP=SHR\n"
+                f"//SYSPRINT DD SYSOUT=Z,DCB=(RECFM=VBA,LRECL=125,BLKSIZE=129)\n"
+                f"//SYSTERM  DD DSN=&&TRM{k},DISP=(NEW,PASS),UNIT=SYSDA,\n"
+                f"//            SPACE=(TRK,(5,5)),\n"
+                f"//            DCB=(RECFM=VB,LRECL=255,BLKSIZE=3120)\n"
+                f"//SYSUDUMP DD {os.environ.get('DUMP', 'DUMMY')}\n")
+        if inp:
+            jcl += "//SYSIN    DD *\n"
+            for line in open(inp).read().split('\n'):
+                jcl += line[:80] + '\n'
+            jcl += "/*\n"
+        else:
+            jcl += "//SYSIN    DD DUMMY\n"
+        jcl += mark_jcl(f'E{k}', f'{MARK} END {name}====')
+        jcl += mark_jcl(f'TB{k}', f'{MARK} BEGIN {name}.SYSTERM====')
+        jcl += (f"//TP{k}      EXEC PGM=IEBGENER,COND=EVEN\n"
+                f"//SYSPRINT DD DUMMY\n"
+                f"//SYSIN    DD DUMMY\n"
+                f"//SYSUT2   DD SYSOUT=Z\n"
+                f"//SYSUT1   DD DSN=&&TRM{k},DISP=(OLD,DELETE)\n")
+        jcl += mark_jcl(f'TE{k}', f'{MARK} END {name}.SYSTERM====')
+    deck = os.path.join(out, 'job.jcl')
+    open(deck, 'w').write(jcl)
+    joblist = os.path.join(out, 'job.out')
+    run_deck(deck, joblist)
+    raw = open(joblist, 'rb').read().decode('latin-1')
+    # as tools/plfrun: a CR ending a line goes, then form feeds and
+    # carriage returns are line ends; trailing blanks go
+    text = re.sub(r'\r\n', '\n', raw).replace('\f', '\n').replace('\r', '\n')
+    lines = [l.rstrip(' ') for l in text.split('\n')]
+    fails = 0
+    for k, name, inp in jobs:
+        body = between(lines, f'{MARK} BEGIN {name}====', f'{MARK} END {name}====')
+        open(os.path.join(out, name + '.out'), 'w').write(''.join(l + '\n' for l in body or []))
+        term = between(lines, f'{MARK} BEGIN {name}.SYSTERM====', f'{MARK} END {name}.SYSTERM====')
+        term = [l for l in (term or []) if l]
+        open(os.path.join(out, name + '.SYSTERM'), 'w').write(''.join(l + '\n' for l in term))
+        cc = re.search(rf'IEF142I {JOBNAME}\s+GO{k}\s+-\s+STEP WAS EXECUTED - COND CODE (\d+)', raw)
+        ab = re.search(rf'{JOBNAME}\s+GO{k}\s+-\s+ABEND (\S+)', raw) or \
+             re.search(rf'IEF450I {JOBNAME} GO{k} - ABEND (\S+)', raw)
+        rc = 'cond ' + cc.group(1) if cc else ('ABEND ' + ab.group(1) if ab else '?')
+        open(os.path.join(out, name + '.rc'), 'w').write(rc + '\n')
+        print(name, rc)
+        if rc != 'cond 0000': fails += 1
+    return 1 if fails else 0
+
+if __name__ == '__main__':
+    sys.exit(main())

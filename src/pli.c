@@ -22,22 +22,44 @@
 #include <fcntl.h>
 #include <math.h>
 
+/* The back end: SLOW-32's (fortran/src), or with -DPLI_TARGET_S370
+ * fort370's S/370 one for IFOX00, and the headers that fit pli's front
+ * end to it (pli370's s370/). */
+#ifdef PLI_TARGET_S370
+#include "pli_s370.h"
+#else
 #include "f77_shim.h"
 #include "f77_contract.h"
+#endif
 
 #include "pli_lexer_gen.c"
 #include "hir.h"
+#ifdef PLI_TARGET_S370
+#include "pli_s370_hir.h"
+#else
 #include "hir_alias.h"
+#endif
 #include "hir_ssa.h"
 #include "hir_opt.h"
 #include "hir_licm.h"
+#ifdef PLI_TARGET_S370
+#include "s370_hfp.h"
+#include "hir_burg_s370.h"
+#include "hir_regalloc_s370.h"
+#else
 #include "hir_burg.h"
 #include "hir_regalloc.h"
+#endif
 #include "pli_parse.h"
 #include "pli_walk.h"
 #include "pli_lower.h"
 #include "pli_stmt.h"
+#ifdef PLI_TARGET_S370
+#include "hir_codegen_s370.h"
+#include "pli_s370_main.h"
+#else
 #include "hir_codegen.h"
+#endif
 
 static char *read_file(char *path, int *np) {
     int fd;
@@ -79,6 +101,9 @@ int main(int argc, char **argv) {
         return 2;
     }
     pl_inname = argv[1];
+#ifdef PLI_TARGET_S370
+    if (pli_s370_init() != 0) { fdputs("pli: out of memory\n", 2); return 1; }
+#endif
     src = read_file(argv[1], &n);
     if (!src) {
         fdputs("pli: cannot open ", 2);
@@ -122,6 +147,10 @@ int main(int argc, char **argv) {
     }
     pl_program.body = &pu_node[0];
 
+#ifdef PLI_TARGET_S370
+    (void)fd;
+    if (pli_s370_emit(&pl_program, argv[2]) != 0) { fdputs("pli: cannot open output\n", 2); return 1; }
+#else
     fd = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { fdputs("pli: cannot open output\n", 2); return 1; }
     cg_fd = fd;
@@ -129,6 +158,7 @@ int main(int argc, char **argv) {
     gen_program(&pl_program);
     cg_flush();
     close(fd);
+#endif
     if (pl_nerr > 0) {
         fdputs("pli: compilation failed\n", 2);
         unlink(argv[2]);

@@ -1,0 +1,70 @@
+#!/bin/bash
+# run370.sh [NAME ...] -- tests/p1/NAME.pli through pli370 and run on MVS
+# (tools/run370.py, through tk5-run; TK5 up), each held to what IBM PL/I
+# (F) printed for it, NAME.plif, byte for byte ("= F").  Where G and
+# PL/I (F) part (ORACLE-NOTES), what SLOW-32 printed, NAME.expected,
+# passes too ("= G"), framed as the printer frames it: SYSPRINT starts
+# at the top of a page, which the printer file shows as a line end
+# before the first line, and the job's next data set's page eject as
+# one after the last.  A NAME.exp370 is MVS's own answer, where EBCDIC
+# or the hexadecimal floating point legitimately change one; it wins.
+# A program with none of them is skipped.  Every program, or the NAMEs
+# given.
+set -uo pipefail
+T="$(cd "$(dirname "$0")" && pwd)"
+P="$(dirname "$T")"
+make -s -C "$P" out/pli runtime || exit 1
+OUT="$P/out/tests"
+mkdir -p "$OUT"
+pass=0; fail=0; skip=0; asg=0
+run=()
+for src in "$T"/p1/*.pli; do
+    n="$(basename "${src%.pli}")"
+    if [ $# -gt 0 ]; then
+        hit=0; for a in "$@"; do [ "$a" = "$n" ] && hit=1; done
+        [ $hit = 1 ] || continue
+    fi
+    d="$(dirname "$src")"
+    if [ ! -f "$d/$n.exp370" ] && [ ! -f "$d/$n.plif" ] && [ ! -f "$d/$n.expected" ]; then
+        skip=$((skip + 1)); continue
+    fi
+    run+=("$src")
+done
+[ ${#run[@]} -gt 0 ] || { echo "run370.sh: nothing to run"; exit 1; }
+# a job of twenty at most: each program is eleven steps, a job 255
+i=0
+while [ $i -lt ${#run[@]} ]; do
+    python3 -I "$P/tools/run370.py" --out "$OUT" "${run[@]:$i:20}" > "$OUT/batch$i.log" 2>&1
+    i=$((i + 20))
+done
+for src in "${run[@]}"; do
+    n="$(basename "${src%.pli}")"; d="$(dirname "$src")"
+    N="$(echo "$n" | tr a-z A-Z | tr -cd 'A-Z0-9' | cut -c1-8)"
+    rc="$(cat "$OUT/$N.rc" 2>/dev/null)"
+    if [ "$rc" != "cond 0000" ]; then
+        echo "FAIL $n: ${rc:-no result}" | head -3
+        fail=$((fail + 1)); continue
+    fi
+    if [ -f "$d/$n.exp370" ]; then
+        if cmp -s "$d/$n.exp370" "$OUT/$N.out"; then pass=$((pass + 1))
+        else echo "FAIL $n"; diff "$d/$n.exp370" "$OUT/$N.out" | head -10; fail=$((fail + 1))
+        fi
+        continue
+    fi
+    if [ -f "$d/$n.plif" ] && cmp -s "$d/$n.plif" "$OUT/$N.out"; then
+        pass=$((pass + 1)); continue
+    fi
+    { echo; cat "$d/$n.expected"; echo; } > "$OUT/$n.g" 2>/dev/null
+    if [ -f "$d/$n.expected" ] && cmp -s "$OUT/$n.g" "$OUT/$N.out"; then
+        echo "pass $n = G (PL/I (F) parts: ORACLE-NOTES)"
+        pass=$((pass + 1)); asg=$((asg + 1)); continue
+    fi
+    echo "FAIL $n"
+    if [ -f "$d/$n.plif" ]; then diff "$d/$n.plif" "$OUT/$N.out" | head -10
+    else diff "$OUT/$n.g" "$OUT/$N.out" | head -10; fi
+    fail=$((fail + 1))
+done
+sum="$pass passed"; [ $asg -gt 0 ] && sum="$sum ($asg as G)"
+sum="$sum, $fail failed"; [ $skip -gt 0 ] && sum="$sum, $skip skipped"
+echo "$sum"
+[ $fail = 0 ]

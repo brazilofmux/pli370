@@ -1,0 +1,41 @@
+# pli370 -- a PL/I compiler for MVS 3.8j.
+#
+#   make              out/pli, the compiler: PL/I in, IFOX00 assembler out
+#   make runtime      the run time's objects for linking on the host with
+#                     cc370 (mvslovers' cc370 and libc370)
+#   make test         the host checks: runtime/plirt.c is what port.py
+#                     makes of ref/slow32/libpli.c
+#   make s370-test    every program in tests/p1 run on MVS (TK5 up), held
+#                     to what PL/I (F) printed (tests/run370.sh)
+#
+# One translation unit: src/pli.c includes the front end, fort370's
+# back end from backend/, and the headers between them from s370/.
+# C99, no dependencies.
+
+CC      ?= cc
+CFLAGS  ?= -O1 -w
+SRC     := src/pli.c $(wildcard src/*.h src/*.c backend/*.h s370/*.h)
+
+all: out/pli
+
+out/pli: $(SRC)
+	@mkdir -p out
+	$(CC) $(CFLAGS) -DPLI_TARGET_S370 -I s370 -I backend -o $@ src/pli.c -lm
+
+runtime/plirt.c: runtime/port.py ref/slow32/libpli.c
+	python3 -I runtime/port.py ref/slow32/libpli.c $@
+
+runtime: out/rt/plirt.o
+
+out/rt/plirt.o: runtime/plirt.c
+	@mkdir -p out/rt
+	cc370 -O1 -c -o $@ runtime/plirt.c
+
+test:
+	@python3 -I runtime/port.py ref/slow32/libpli.c out/plirt.c.check && \
+	  cmp runtime/plirt.c out/plirt.c.check && echo "port: runtime/plirt.c is port.py's"
+
+s370-test: out/pli runtime
+	@sh tests/run370.sh
+
+.PHONY: all runtime test s370-test

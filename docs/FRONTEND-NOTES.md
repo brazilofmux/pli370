@@ -4,4 +4,36 @@ What this side has found in the front end (src/, a copy of pli), for
 the SLOW-32 side to fix there, and what was done here meanwhile.  An
 entry goes when the fix has been pulled (PROVENANCE.md).
 
-None yet.
+## The back-end selection in pli.c (2026-12-01, S0)
+
+`src/pli.c` here differs from pli's at `214d6ffe` by its back-end
+selection only, as the plan allows: with `-DPLI_TARGET_S370` it
+includes `pli_s370.h`, `pli_s370_hir.h` and `pli_s370_main.h` (pli370's
+`s370/`) around fort370's S/370 headers instead of SLOW-32's, skips
+`hir_alias.h` (fort370's copy of the HIR predates it), and writes the
+assembler through `pli_s370_emit` (fort370's emitter writes a `FILE *`,
+SLOW-32's a descriptor).  Without the define it compiles to the same
+SLOW-32 assembler as before, every program in `tests/p1` byte for byte.
+Taking the `#ifdef`s into pli would make `src/pli.c` a copy again; they
+name nothing that exists on the SLOW-32 side, so they cost it nothing.
+
+## pli is written to SLOW-32's later contract (2026-12-01, S0)
+
+fort370's back end and its `f77_contract.h` were copied from SLOW-32 at
+`2245be78` (2026-10-12).  pli uses what came after: growable tables
+(`hir_carg_room`, `hl_param_room`, `f77_alloca_add`), `ps_galign` and
+`ps_gconst`, and the kinds `HI_GETSP`/`HI_SETSP`.  Nothing to fix in
+pli; `s370/pli_s370_hir.h` supplies them against fort370's fixed
+tables.  `HI_GETSP` and `HI_SETSP` are numbered 74 and 75 here, since
+fort370 gave 73 to `HI_FABS`: the number is the back end's, and the
+front end only names them.
+
+## STATIC INITIAL images are in the host's byte order (2026-12-01, S0)
+
+`tests/p1/init.pli` on MVS prints 16777216 for a FIXED BINARY STATIC
+INITIAL(1): the image pli lays into `ps_ginit_pool` is the host's
+(little-endian) order.  fort370 met the same in its front end and made
+the image explicitly big-endian under `F77_TARGET_S370` (its
+BACKEND.md, "Values").  pli needs the same: the image's byte order is
+the target's, by a switch the S/370 build sets.  Not worked around
+here; it is S1's (STATIC), and the fix belongs in pli.

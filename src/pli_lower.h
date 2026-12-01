@@ -1113,6 +1113,44 @@ static int path_dims(Sym *m) {
  * dimensions and its structures'), or of m itself when it has none:
  * the major structure's base, each member's offset, each subscript
  * times its level's stride -- row-major, the last varying fastest */
+/* a member's offset in its major structure */
+static int root_off(Sym *m) {
+    int off;
+    off = 0;
+    for (; m->parent; m = m->parent) off = off + m->off;
+    return off;
+}
+
+/* REFER (G 7.7.5): the extent of member r is what the generation at
+ * root holds in r's REFER member, read at each reference */
+static void refer_values(Sym *r, int root) {
+    Sym *o;
+    int n;
+    int i;
+    o = r->referto;
+    if (!o) return;
+    sym_fresh(r);       /* first, or it would clear lenv after */
+    n = to_int(load_at(addi(root, root_off(o)), o->ty, o));
+    if (r->referk == 1) { r->lenv = n; return; }
+    for (i = 0; i < r->ndim; i++) { r->lov[i] = iconst(r->lo[i]); r->extv[i] = iconst(r->ext[i]); }
+    i = r->referk - 2;
+    r->extv[i] = bin(HI_SUB, n, iconst(r->lo[i] - 1));
+}
+
+/* the bytes of the REFER member r when its extent is n (a value) */
+static int refer_bytes(Sym *r, int n) {
+    int b;
+    int i;
+    if (r->referk == 1) {
+        if (r->ty.k == TK_BIT) return bin(HI_SRL, addi(n, 7), iconst(3));
+        return r->ty.var ? addi(n, 2) : n;
+    }
+    b = iconst(r->size);
+    for (i = 0; i < r->ndim; i++)
+        b = vmul(b, i == r->referk - 2 ? bin(HI_SUB, n, iconst(r->lo[i] - 1)) : iconst(r->ext[i]));
+    return b;
+}
+
 static int member_addr(Sym *m, Ast **subs, int nsub) {
     Sym *path[64];
     int np;
@@ -1124,6 +1162,7 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
     np = 0;
     for (; m && np < 64; m = m->parent) path[np++] = m;
     addr = sym_addr(path[np - 1]);
+    if (path[0]->referk) refer_values(path[0], addr);
     off = 0;
     k = 0;
     if (nsub != path_dims(path[0])) {
@@ -1164,10 +1203,13 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
  * (whole-array operations on it) */
 static int base_addr(Sym *m) {
     int off;
+    int root;
     Sym *t;
     off = 0;
     for (t = m; t->parent; t = t->parent) off = off + t->off;
-    return addi(sym_addr(t), off);
+    root = sym_addr(t);
+    if (m->referk) refer_values(m, root);
+    return addi(root, off);
 }
 
 /* A reference as a target or an argument: its address and type.  0 if
@@ -1594,16 +1636,17 @@ static Val ex(Ast *e) {
 static int truth(Ast *e) {
     Val x;
     DynSave save;
+    int r;
     save = dyn_begin();
     x = ex(e);
-    dyn_end(save);
     if (x.t.k != TK_BIT || (x.mem && x.t.len != 1)) {
         char m[160];
         char a[64];
         ty_name(x.t, a);
         sprintf(m, "a test is BIT(1) in Subset G, not %s (G App. D.2.2)", a);
         w_error(m);
-        return iconst(0);
-    }
-    return bit_reg(x);
+        r = iconst(0);
+    } else r = bit_reg(x);      /* read before its temporaries go */
+    dyn_end(save);
+    return r;
 }

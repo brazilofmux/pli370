@@ -13,16 +13,6 @@
 #define FLT_SHORT_BIN 21
 #define FLT_SHORT_DEC 6
 
-/* PLI_NATIVE_F64 (the S/370 build sets it, as fort370's F77_NATIVE_F64):
- * a long float is one HIR value of TY_DOUBLE, operated on by HI_FADD
- * and the rest, loaded and stored whole, returned in one register; the
- * __fp64_* names below become those operations (fp64).  And every float
- * constant is HI_FCONST with its text, which the S/370 back end makes
- * hexadecimal, as fort370's are. */
-#ifdef PLI_TARGET_S370
-#define PLI_NATIVE_F64 1
-#define PLI_FCONST_TEXT 1
-#endif
 
 static int flt_long(PTy t) {
     return t.k == TK_FLTBIN ? t.p > FLT_SHORT_BIN : t.p > FLT_SHORT_DEC;

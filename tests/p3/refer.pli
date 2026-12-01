@@ -1,0 +1,37 @@
+ REFER: PROCEDURE OPTIONS(MAIN);
+    DECLARE 1 MSG BASED(P),
+              2 KIND FIXED BINARY(15),
+              2 LEN FIXED BINARY(31),
+              2 TEXT CHARACTER(L REFER(LEN));
+    DECLARE 1 VEC BASED(Q),
+              2 TAG CHARACTER(3),
+              2 N FIXED BINARY(15),
+              2 V(0:K REFER(N)) FIXED BINARY(31);
+    DECLARE (P, Q, P1, P2) POINTER;
+    DECLARE (L, K, I) FIXED BINARY(31);
+    L = 5;
+    ALLOCATE MSG SET(P1);
+    P1 -> KIND = 1;
+    P1 -> TEXT = 'HELLO, WORLD';
+    L = 12;
+    ALLOCATE MSG SET(P2);
+    P2 -> KIND = 2;
+    P2 -> TEXT = 'HELLO, WORLD';
+    L = 99;
+    PUT LIST(P1 -> LEN, '[' || P1 -> TEXT || ']');
+    PUT SKIP LIST(P2 -> LEN, '[' || P2 -> TEXT || ']');
+    PUT SKIP LIST(LENGTH(P1 -> TEXT), LENGTH(P2 -> TEXT));
+    P1 -> LEN = 3;
+    PUT SKIP LIST('[' || P1 -> TEXT || ']');
+    K = 4;
+    ALLOCATE VEC;
+    VEC.TAG = 'SQR';
+    DO I = 0 TO K;
+       V(I) = I * I;
+    END;
+    PUT SKIP LIST(N, HBOUND(V, 1), SUM(V));
+    PUT SKIP LIST(V);
+    FREE P1 -> MSG;
+    FREE P2 -> MSG;
+    FREE VEC;
+ END REFER;

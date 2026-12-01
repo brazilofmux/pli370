@@ -47,16 +47,18 @@ page.
 structures) with P3's first parts, pulled at `96421976` and again at
 `8a91f40a`, with the hooks this side asked for: STATIC images in the
 target's byte order and codes, packed and BIT constants apart from
-text.  All 33 programs in `tests/` run on MVS to their oracle's
-answer (`tests/run370.sh`): 6 byte for byte PL/I (F)'s, 3 MVS's own
+text.  Of the 35 programs in `tests/`, 34 run on MVS to their oracle's
+answer (`tests/run370.sh`; the other, `retstar`, recurses without
+RECURSIVE, which G forbids and pli is asked to fix --
+`docs/FRONTEND-NOTES.md`): 6 byte for byte PL/I (F)'s, 3 MVS's own
 where UNSPEC shows a word big-endian or FLOAT is hexadecimal and
 chopped (`tests/EXP370-NOTES`), the rest G's where PL/I (F) parts from
 G or cannot take the program --
 decimal (its four operations in line), BIT strings, structures,
 functions returning strings, up-level references, BASED and ALLOCATE,
 DEFINED, ENTRY variables, non-local GO TO, and a program linked from
-three separate compilations, AREA and OFFSET, and FLOAT long and short
-among them.
+three separate compilations, AREA and OFFSET, FLOAT long and short,
+and REFER among them.
 
     make                  # out/pli: PL/I in, IFOX00 assembler out
     make runtime          # out/rt/plirt.o, by cc370

@@ -12,6 +12,22 @@
  * the keyword.
  */
 
+/* PLI_NATIVE_F64 (the S/370 build sets it, as fort370's F77_NATIVE_F64):
+ * a long float is one HIR value of TY_DOUBLE, operated on by HI_FADD
+ * and the rest, loaded and stored whole, returned in one register; the
+ * __fp64_* names become those operations (pli_float.h's fp64).  And
+ * every float constant is HI_FCONST with its text, which the S/370 back
+ * end makes hexadecimal, as fort370's are.  Here, before every header
+ * that tests them (pli_lower.h's loads and stores are the first). */
+#ifdef PLI_TARGET_S370
+#ifndef PLI_NATIVE_F64
+#define PLI_NATIVE_F64 1
+#endif
+#ifndef PLI_FCONST_TEXT
+#define PLI_FCONST_TEXT 1
+#endif
+#endif
+
 /* --- The tree ------------------------------------------------------- */
 
 /* statements */
@@ -137,6 +153,9 @@ struct Attr {
     Ast  *defref;        /* DEFINED(ref): the base reference */
     Ast  *value;         /* VALUE(e): a named constant's (DEFINE CONSTANT) */
     Ast  *offarea;       /* OFFSET(area): the area reference */
+    Ast  *refer;         /* REFER(member): the member (G CH36) */
+    Ast  *referx;        /* ... the extent expression it is beside */
+    int   referk;        /* ... which extent: 1 the length, 2+d dimension d's upper bound */
     Attr *desc;          /* ENTRY(descriptors): an array of them */
     int   ndesc;
     int   hasdesc;       /* ENTRY was given a list */
@@ -563,6 +582,18 @@ static Ast *p_init_items(void) {
     }
 }
 
+/* [REFER(member)] after an extent expression x (G CH35-CH36) */
+static void p_refer(Attr *a, Ast *x, int k) {
+    if (!is_kw("REFER")) return;
+    adv();
+    if (a->refer) p_error("more than one REFER in a declaration (G 4.7.3 Step 1)");
+    expect(T_LP, "(");
+    a->refer = p_ref();
+    a->referx = x;
+    a->referk = k;
+    expect(T_RP, ")");
+}
+
 static void p_dims(Attr *a) {
     /* the current token is `(`: bound pairs */
     adv();
@@ -584,7 +615,7 @@ static void p_dims(Attr *a) {
                 a->hi[a->ndim] = e;
             }
         }
-        if (is_kw("REFER")) { at_bad(a, "REFER", "P3"); adv(); if (tk() == T_LP) tp = match_paren(tp); }
+        if (a->hi[a->ndim]) p_refer(a, a->hi[a->ndim], 2 + a->ndim);
         a->ndim = a->ndim + 1;
         if (accept(T_COMMA)) continue;
         expect(T_RP, ")");
@@ -608,7 +639,7 @@ static void p_attrs(Attr *a) {
             adv();
             if (accept(T_LP)) {
                 if (tk() == T_STAR && tk_at(tp + 1) == T_RP) { adv(); a->lenstar = 1; }
-                else a->lenx = p_expr();
+                else { a->lenx = p_expr(); p_refer(a, a->lenx, 1); }
                 expect(T_RP, ")");
             }
         }
@@ -736,6 +767,7 @@ static void merge_attr(Attr *into, Attr *from) {
     if (from->defref) into->defref = from->defref;
     if (from->value) into->value = from->value;
     if (from->offarea) into->offarea = from->offarea;
+    if (from->refer) { into->refer = from->refer; into->referx = from->referx; into->referk = from->referk; }
     if (from->hasdesc) { into->desc = from->desc; into->ndesc = from->ndesc; into->hasdesc = 1; }
     if (from->ndim && !into->ndim) {
         into->ndim = from->ndim;

@@ -1,0 +1,7 @@
+ /* EXPECT: REFER is in a BASED structure */
+ RA: PROCEDURE OPTIONS(MAIN);
+    DECLARE 1 S,
+              2 N FIXED BINARY(31),
+              2 T CHARACTER(10 REFER(N));
+    N = 1;
+ END RA;

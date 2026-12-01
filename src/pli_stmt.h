@@ -2,6 +2,7 @@
  * procedure calls, statements, and the backend's entry, hl_func. */
 
 static int ret_hidden(Ast *proc);
+static int ret_star(PTy t);
 static void dyn_var(Sym *s);
 static void assign_params(int n);
 static int same_type(PTy a, PTy b);
@@ -698,7 +699,7 @@ static PTy attr_type(Attr *at, char *who, int line) {
     Sym t;
     memset(&t, 0, sizeof(t));
     t.name = who;
-    t.pidx = -1;
+    t.pidx = 0;     /* a descriptor: (*) is allowed (G 7.3.5) */
     sym_type(&t, at, line);
     return t.ty;
 }
@@ -751,11 +752,10 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
     memset(&r, 0, sizeof(r));
     if (callee->ret) r.t = attr_type(callee->ret, p->name, callee->line);
     if (ret_hidden(callee)) {
-        if (r.t.k == TK_CHAR && r.t.len < 0) {
-            w_error("RETURNS(CHARACTER(*)) is not yet taken (P3)");
-            return v_bad();
-        }
-        r.v = frame_alloc(ty_bytes(r.t), ty_align(r.t));
+        /* a (*) result: a pair the callee fills, its generation's
+         * address and length */
+        if (ret_star(r.t)) r.v = frame_alloc(8, 4);
+        else r.v = frame_alloc(ty_bytes(r.t), ty_align(r.t));
         slots[ns++] = r.v;
     }
     if (call_ev) slots[ns++] = call_ev->vhi;            /* the value's link, always */
@@ -867,6 +867,25 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         }
     }
     r.len = iconst(0);
+    if (callee->ret && ret_star(r.t)) {
+        /* into a temporary of this statement's, and the generation
+         * freed */
+        int p;
+        int n;
+        int bytes;
+        int t;
+        p = hi_emit(HI_LOAD, TY_INT, r.v, -1, 0, NULL);
+        n = hi_emit(HI_LOAD, TY_INT, addi(r.v, 4), -1, 0, NULL);
+        bytes = r.t.k == TK_BIT ? bin(HI_SRL, addi(n, 7), iconst(3)) : n;
+        t = dyn_alloc(bytes);
+        call3("memmove", t, p, bytes);
+        call2("pli_free", p, iconst(wl_line));
+        if (r.t.k == TK_BIT) return v_bitmem(t, n, -1);
+        r.v = t;
+        r.len = n;
+        r.t = ty_char(-1, 0);
+        return r;
+    }
     if (callee->ret && ret_hidden(callee) && r.t.k != TK_FIXDEC) {
         /* the value is in the temporary, read as a variable of the
          * declared type would be */
@@ -1405,7 +1424,22 @@ static void w_return(Ast *s) {
             return;
         }
         if (rt.k == TK_CHAR || rt.k == TK_BIT) {
-            if (rt.k == TK_CHAR && rt.len < 0) { w_error("RETURNS(CHARACTER(*)) is not yet taken (P3)"); emit_return(-1); return; }
+            if (ret_star(rt)) {
+                /* RETURNS(CHARACTER(*)) or (BIT(*)): the value's own
+                 * length (G 6.4.10 Step 1.2.2, 7.3.5), in a generation
+                 * of the run time's the caller frees */
+                int bytes;
+                int p;
+                if (rt.k == TK_CHAR) x = x.t.k == TK_CHAR ? x : to_char_val(x);
+                else x = bit_mem(to_bits(x));
+                bytes = rt.k == TK_BIT ? bin(HI_SRL, addi(x.len, 7), iconst(3)) : x.len;
+                p = call2("pli_alloc", addi(bytes, 1), iconst(wl_line));
+                call3("memmove", p, x.v, bytes);
+                hi_emit(HI_STORE, TY_INT, ret_addr, p, 0, NULL);
+                hi_emit(HI_STORE, TY_INT, addi(ret_addr, 4), x.len, 0, NULL);
+                emit_return(-1);
+                return;
+            }
             if (rt.k == TK_BIT && rt.len == 1) { emit_return(bit_reg(to_bits(x))); return; }
             store_at(ret_addr, rt, x, NULL);
             emit_return(-1);
@@ -1497,6 +1531,16 @@ static void init_based(Sym *s, int p) {
     init_walk(s, s->at->init, 0, sym_nelem(s), init_based_one, &p);
 }
 
+/* a generation's bytes at p: with REFER, by what it holds */
+static int gen_bytes(Sym *s, int p) {
+    Sym *r;
+    r = s->refm;
+    if (!r || !r->referto) return iconst(sym_bytes(s));
+    refer_values(r, p);
+    return bin(HI_ADD, iconst(root_off(r)),
+               refer_bytes(r, r->referk == 1 ? r->lenv : bin(HI_ADD, r->extv[r->referk - 2], iconst(r->lo[r->referk - 2] - 1))));
+}
+
 /* an area variable's address, its reference read in env */
 static int area_addr(Ast *r, Blk *env) {
     Blk *save;
@@ -1549,6 +1593,8 @@ static void w_alloc(Ast *st) {
                 Blk *save;
                 int ar;
                 int sz;
+                int szv;
+                int refn;
                 save = cur_env;
                 if (!it->y) cur_env = s->blk;
                 if (!ref_addr(tgt, &addr, &t, &ts) || (t.k != TK_PTR && t.k != TK_OFFSET)) {
@@ -1564,8 +1610,26 @@ static void w_alloc(Ast *st) {
                     ar = area_addr(ts->at->offarea, ts->blk);
                 if (t.k == TK_OFFSET && ar < 0) { w_error("an OFFSET is set by ALLOCATE in an area"); continue; }
                 sz = sym_bytes(s) > 0 ? sym_bytes(s) : 1;
-                if (ar >= 0) p = call3("pli_area_alloc", ar, iconst(sz), iconst(wl_line));
-                else p = call2("pli_alloc", iconst(sz), iconst(wl_line));
+                szv = iconst(sz);
+                refn = -1;
+                if (s->refm && s->refm->referto) {
+                    /* REFER (G 7.3.5 Step 5, 7.3.8): the extent from its
+                     * expression, read where the structure is declared */
+                    Blk *sv2;
+                    Val nx;
+                    sv2 = cur_env;
+                    cur_env = s->blk;
+                    nx = ex(s->refm->referx);
+                    cur_env = sv2;
+                    if (!need_arith(nx, "a REFER extent")) continue;
+                    refn = to_int(nx);
+                    szv = bin(HI_ADD, iconst(root_off(s->refm)), refer_bytes(s->refm, refn));
+                }
+                if (ar >= 0) p = call3("pli_area_alloc", ar, szv, iconst(wl_line));
+                else p = call2("pli_alloc", szv, iconst(wl_line));
+                if (refn >= 0)
+                    store_at(addi(p, root_off(s->refm->referto)), s->refm->referto->ty,
+                             v_arith(refn, ty_fixbin(N_FIXBIN)), s->refm->referto);
                 if (t.k == TK_OFFSET) hi_emit(HI_STORE, TY_INT, addr, bin(HI_SUB, p, addi(ar, 8)), 0, NULL);
                 else hi_emit(HI_STORE, TY_INT, addr, p, 0, NULL);
             }
@@ -1593,14 +1657,14 @@ static void w_alloc(Ast *st) {
                 pv.v = bin(HI_ADD, addi(pv.vhi, 8), pv.v);
                 if (!it->rep) {
                     int args[4];
-                    args[0] = pv.vhi; args[1] = pv.v; args[2] = iconst(sym_bytes(s)); args[3] = iconst(wl_line);
+                    args[0] = pv.vhi; args[1] = pv.v; args[2] = gen_bytes(s, pv.v); args[3] = iconst(wl_line);
                     call_n("pli_area_free", 4, args);
                     continue;
                 }
             } else if (pv.t.k != TK_PTR) { w_error("a locator is a POINTER or an OFFSET"); continue; }
             if (it->rep) {
                 int args[4];
-                args[0] = area_addr(it->rep, cur_env); args[1] = pv.v; args[2] = iconst(sym_bytes(s)); args[3] = iconst(wl_line);
+                args[0] = area_addr(it->rep, cur_env); args[1] = pv.v; args[2] = gen_bytes(s, pv.v); args[3] = iconst(wl_line);
                 call_n("pli_area_free", 4, args);
             } else call2("pli_free", pv.v, iconst(wl_line));
         }
@@ -1697,6 +1761,10 @@ static void w_stmt1(Ast *s) {
                 ss = whole_struct(s->y);
                 if (!ss || !struct_same(ts, ss)) {
                     w_error("a structure is assigned a structure described alike in Subset G (G App. D.7.2 item 12)");
+                    return;
+                }
+                if (ts->refm || ss->refm) {
+                    w_error("a structure with REFER is assigned by its members here");
                     return;
                 }
                 call3("memmove", base_addr(ts), base_addr(ss), iconst(ts->size));
@@ -1890,6 +1958,10 @@ static void frame_begins(Ast *list) {
 /* A function returning FIXED DECIMAL, CHARACTER or BIT(n) gets its
  * result's address as a hidden first argument: the value does not fit
  * a register.  The caller's temporary has the declared type. */
+static int ret_star(PTy t) {
+    return (t.k == TK_CHAR || t.k == TK_BIT) && t.len < 0;
+}
+
 static int ret_hidden(Ast *proc) {
     PTy t;
     if (!proc->ret) return 0;

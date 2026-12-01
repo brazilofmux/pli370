@@ -187,6 +187,14 @@ struct Sym {
     Ast  *lenx;
     int   lov[MAX_DIM];
     int   extv[MAX_DIM];
+    /* REFER (G 4.7.3, 7.3.8, 7.7.5): a BASED structure's last member
+     * whose length (referk 1) or dimension's upper bound (2+d) is its
+     * generation's member referto; referx gives it at ALLOCATE.  The
+     * major structure's refm is that member. */
+    int   referk;
+    Sym  *referto;
+    Ast  *referx;
+    Sym  *refm;
     int   isext;         /* EXTERNAL: one variable for every compilation, by its name */
     int   lidx;          /* a label reached by longjmp: its number (1..), else 0 */
     int   size;          /* one element's bytes (a structure: laid out) */
@@ -304,6 +312,7 @@ static void sym_type(Sym *s, Attr *a, int line) {
         }
         n = 1;
         if (a->lenstar) n = -1;
+        else if (a->referk == 1) n = -1;      /* REFER: its generation's */
         else if (a->lenx && !const_int(a->lenx, &n)) {
             if (s->sc == SC_AUTO && !(a->has & AT_BIT) && !s->parent) {
                 /* an AUTOMATIC's length by an expression: on entry */
@@ -325,7 +334,7 @@ static void sym_type(Sym *s, Attr *a, int line) {
             if (a->has & AT_VARYING) pl_error_at(line, "BIT VARYING is not Subset G (G App. D.5.3)");
             s->ty = ty_bit(n);
         } else s->ty = ty_char(n, (a->has & AT_VARYING) != 0);
-        if (n < 0 && a->sc != SC_PARAM && s->pidx < 0 && !s->dynlen) {
+        if (n < 0 && a->sc != SC_PARAM && s->pidx < 0 && !s->dynlen && a->referk != 1) {
             sprintf(m, "%s: CHARACTER(*) is for parameters", s->name);
             pl_error_at(line, m);
         }
@@ -439,6 +448,11 @@ static void sym_dims(Sym *s, Attr *a, int line) {
                 pl_error_at(line, m);
             } else { s->dyn = 1; s->dimstar = 1; }
             hi = 1;
+        } else if (a->referk == 2 + i) {
+            /* REFER: the upper bound is its generation's */
+            if (a->lo[i] && !const_int(a->lo[i], &lo)) pl_error_at(line, "a lower bound beside REFER is a constant here");
+            s->dyn = 1;
+            hi = lo;
         } else if ((a->lo[i] && !const_int(a->lo[i], &lo)) || !const_int(a->hi[i], &hi)) {
             if (s->sc == SC_AUTO && !s->parent && s->ty.k != TK_STRUCT) {
                 s->dyn = 1;
@@ -740,7 +754,7 @@ static void struct_layout(Sym *s) {
         int sz;
         struct_layout(m);
         if (m->align > al) al = m->align;
-        sz = m->size * own_nelem(m);
+        sz = m->referk ? 0 : m->size * own_nelem(m);   /* REFER: the generation's */
         if (s->isunion) {
             m->off = 0;
             if (sz > max) max = sz;
@@ -753,6 +767,53 @@ static void struct_layout(Sym *s) {
     s->align = al;
     s->size = align_up(s->isunion ? max : off, al);
     if (s->size < 1) s->size = 1;
+}
+
+/* G 4.7.3 Step 2: REFER in a BASED structure, its member last, the
+ * member it names before it, FIXED BINARY, not in an array or union */
+static void refer_check(Sym *major, Decl *d0) {
+    Sym *r;
+    Sym *t;
+    Sym *o;
+    Ast *ref;
+    Decl *d;
+    char m[200];
+    r = major->refm;
+    ref = NULL;
+    for (d = d0; d; d = d->next) if (d->a.refer) { ref = d->a.refer; break; }
+    if (!(major->at && major->at->sc == SC_BASED) && major->sc != SC_BASED) {
+        pl_error_at(r->line, "REFER is in a BASED structure (G 4.7.2-4.7.6)");
+        return;
+    }
+    for (t = r; t != major; t = t->parent)
+        if (t->sib || (t != r && t->ndim) || t->parent->isunion) {
+            pl_error_at(r->line, "REFER's member is the structure's last, and not in an array or union (G 4.7.3 Steps 2.3, 2.5)");
+            return;
+        }
+    o = NULL;
+    if (ref && ref->k == E_REF && !ref->z && !ref->args) {
+        Sym *st[64];
+        int n;
+        n = 0;
+        st[n++] = major->members;
+        while (n > 0) {
+            Sym *x;
+            x = st[--n];
+            for (; x && x != r; x = x->sib) {
+                if (x->members && n < 64) st[n++] = x->members;
+                if (x->ty.k != TK_STRUCT && x->name && strcmp(x->name, ref->s) == 0) o = x;
+            }
+        }
+    }
+    if (!o) { sprintf(m, "%s: REFER names a member before it (G 4.7.3 Step 2.4)", r->name); pl_error_at(r->line, m); return; }
+    if (o->ty.k != TK_FIXBIN || o->ndim) {
+        sprintf(m, "%s: REFER's member %s is FIXED BINARY and not an array (G 4.7.3 Step 2.3)", r->name, o->name);
+        pl_error_at(r->line, m);
+        return;
+    }
+    for (t = o->parent; t && t != major; t = t->parent)
+        if (t->ndim || t->isunion) { pl_error_at(r->line, "REFER's member is not in an array or union (G 4.7.3 Step 2.3)"); return; }
+    r->referto = o;
 }
 
 /* Build the structure that begins at *dp (its level number the major
@@ -820,10 +881,18 @@ static Sym *struct_decl(Blk *b, Decl **dp) {
             sym_type(m, &d->a, d->line);
             sym_dims(m, &d->a, d->line);
             if (d->a.has & AT_UNION) pl_error_at(d->line, "UNION is for a structure with members");
+            if (d->a.refer) {
+                m->referk = d->a.referk;
+                m->referx = d->a.referx;
+                m->line = d->line;
+                if (major->refm) pl_error_at(d->line, "more than one REFER in a declaration (G 4.7.3 Step 1)");
+                major->refm = m;
+            }
         }
         if (!nx || nx->level <= (*dp)->level || nx->level == 0) break;
         d = nx;
     }
+    if (major->refm) refer_check(major, *dp);
     struct_layout(major);
     *dp = d;
     return major;

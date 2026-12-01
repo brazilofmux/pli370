@@ -215,8 +215,14 @@ a result past its precision truncated (decimal overflow is masked on
 the guest; checked against the run time and SLOW-32).  What the work
 field cannot hold stays a call; `PLI_NO_DECIN=1` makes every one a
 call.  Still to do: the other decimal operations (comparison by CP,
-the conversions by CVD and CVB) in line; FLOAT's printing exact on HFP
-(libc370's printf is not; fort370's `f77dtoa.c` is the model).
+the conversions by CVD and CVB) in line.  FLOAT's conversions are
+exact on HFP: out through fort370's `f77dtoa.c`, in through
+`s370_hfp.h` (`runtime/port.py`); 204 values printed at six precisions
+on the guest match their exact decimal expansions rounded half up, and
+text converted there is the host compiler's conversion bit for bit.
+The mathematical built-ins still call libc370's libm, which fort370
+replaced with its own `f77math.c` (libc370's `sqrt` took an operation
+exception); that is next once FLOAT compiles.
 
 **S2 -- up-level references and non-local GO TO**, designed with pli's
 P3.

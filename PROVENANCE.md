@@ -39,6 +39,7 @@ will.
 | `backend/hir.h`, `hir_ssa.h`, `hir_opt.h`, `hir_licm.h` | `backend/` -- the optimizer, target-independent, as fort370 has it |
 | `backend/hir_burg_s370.h`, `hir_regalloc_s370.h`, `hir_codegen_s370.h`, `s370_hfp.h`, `s370_rtnames.h` | `backend/` -- the S/370 target |
 | `backend/f77_shim.h`, `f77_contract.h`, `f77_arena.h` | `src/` -- the contract between fort370's front end and its back end, and its table arena |
+| `runtime/f77dtoa.c`, `runtime/f77dtoa.h` | `runtime/s370/` at `96cb407`: exact decimal digits of an HFP double (FLOAT's output, `runtime/port.py`); unchanged, SHA-256 `bd229107d5104abfb462661fc1f8234a1b309caa73f3a268e66f9a52f25f4edd` and `87757ab78424d7fda6daa16c7aa1c6bf102e1bfc84c58b5dfa064c9d906b6ffc` |
 | `tools/run370.py` | pasc370's `bench/run370.py` at `9c60113`: the job that puts a host-linked module aboard through fort370's HEXIN and runs it; SYSPRINT and its capture are this repository's (as `tools/plfrun` has PL/I (F)'s) |
 
 `s370/` (what fits pli's front end to that back end), `runtime/` and

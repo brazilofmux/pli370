@@ -32,8 +32,11 @@ What differs:
 - 64-bit arithmetic stays: fix_chars takes a long long, which a
   FIXED DECIMAL(15) needs (fort370 found cc370's long long unreliable
   in one conversion of its own; tests/p2/decimal.pli holds these).
-  FLOAT's printing through libc370's printf (inexact for hexadecimal
-  floating point) is not ported yet.
+- FLOAT's conversions are exact on hexadecimal floating point: out
+  through fort370's f77dtoa (runtime/f77dtoa.c: exact digits, half
+  up), in through the compiler's s370_hfp.h (decimal text to HFP).
+  libc370's printf and strtod are not exact, and a double built a
+  digit at a time (v * 10 + d) truncates at each.
 """
 import re, sys
 
@@ -109,6 +112,105 @@ rep('''    if (pli_sysprint.col > 0) put_linemark(&pli_sysprint);
     fflush(stdout);''', '''    if (pli_sysprint.col > 0) put_linemark(&pli_sysprint);
     if (pli_lnn > 0) pli_record(&pli_sysprint);
     fflush(stdout);''')
+
+# FLOAT's conversions exact on hexadecimal floating point
+HFP_HELPERS = r'''#include <time.h>
+
+#include "f77dtoa.h"     /* fort370's exact HFP to decimal (runtime/) */
+#include "s370_hfp.h"    /* decimal text to HFP, the compiler's (backend/) */
+
+/* x as printf's "%.(nd-1)e" would write it, the digits x's own:
+ * rounded half up at nd (rnd), or cut there -- pli_flt2char rounds at
+ * its precision from 21 digits, which must not have been rounded
+ * already */
+static int pli_etext(char *b, double x, int nd, int rnd) {
+    char m[260];
+    int neg;
+    int e;
+    int k;
+    int i;
+    int ex;
+    if (rnd) e = f77_fmt_e(x, nd, m, &neg);
+    else {
+        union { double d; unsigned int w[2]; } u;
+        char dg[260];
+        int n;
+        u.d = x;
+        n = f77_hfp_digits(u.w[0], u.w[1], dg, &e, &neg);
+        for (i = 0; i < nd; i++) m[i] = i < n ? dg[i] : '0';
+        m[nd] = 0;
+        if (n == 0) e = 0;
+    }
+    k = 0;
+    if (neg) b[k++] = '-';
+    b[k++] = m[0];
+    if (nd > 1) {
+        b[k++] = '.';
+        for (i = 1; i < nd; i++) b[k++] = m[i];
+    }
+    ex = m[0] == '0' ? 0 : e - 1;
+    b[k++] = 'e';
+    b[k++] = ex < 0 ? '-' : '+';
+    if (ex < 0) ex = -ex;
+    if (ex >= 100) b[k++] = (char)('0' + ex / 100);
+    b[k++] = (char)('0' + (ex / 10) % 10);
+    b[k++] = (char)('0' + ex % 10);
+    b[k] = 0;
+    return k;
+}
+
+/* the decimal digits d[n-1]..d[0] times 10^e10, as HFP */
+static double pli_dec_hfp(const unsigned char *d, int n, int neg, int e10) {
+    char t[300];
+    unsigned int hi;
+    unsigned int lo;
+    int k;
+    int i;
+    if (n <= 0) return 0.0;
+    if (n > 250) n = 250;
+    k = 0;
+    if (neg) t[k++] = '-';
+    for (i = n - 1; i >= 0; i--) t[k++] = (char)('0' + d[i]);
+    sprintf(t + k, "E%d", e10);
+    if (hfp_from_text(t, &hi, &lo) < 0) return 0.0;
+    return f77_hfp_make(hi, lo);
+}
+
+/* f77_fmt_f's text: up to 76 integer digits */
+static char pli_fbuf[320];
+'''
+rep('#include <time.h>\n', HFP_HELPERS)
+rep('''            v = 0;
+            for (k = x->n - 1; k >= 0; k--) v = v * 10 + x->d[k];
+            *fv = (neg ? -v : v) * pow(10.0, (double)(esign * e - x->q));''',
+    '''            (void)v; (void)k;
+            *fv = pli_dec_hfp(x->d, x->n, neg, esign * e - x->q);''')
+rep('''    dec_unpack(&x, a, ad);
+    v = 0;
+    for (i = x.n - 1; i >= 0; i--) v = v * 10 + x.d[i];
+    for (i = 0; i < x.q; i++) v = v / 10;
+    return x.neg ? -v : v;''', '''    dec_unpack(&x, a, ad);
+    (void)v; (void)i;
+    return pli_dec_hfp(x.d, x.n, x.neg, -x.q);''')
+rep('''        v = 0;
+        for (k = x.n - 1; k >= 0; k--) v = v * 10 + x.d[k];
+        for (k = 0; k < x.q; k++) v = v / 10;
+        return x.neg ? -v : v;''', '''        (void)v; (void)k;
+        return pli_dec_hfp(x.d, x.n, x.neg, -x.q);''')
+rep('''    snprintf(b, sizeof(b), "%.*f", q + 1, x < 0 ? -x : x);''',
+    '''    f77_fmt_f(x < 0 ? -x : x, q + 1, pli_fbuf);
+    if (strlen(pli_fbuf) >= sizeof(b)) memmove(pli_fbuf, pli_fbuf + strlen(pli_fbuf) - (sizeof(b) - 1), sizeof(b));
+    strcpy(b, pli_fbuf);''')
+rep('''    snprintf(t, sizeof(t), "%.20e", x < 0 ? -x : x);''',
+    '''    pli_etext(t, x < 0 ? -x : x, 21, 0);''')
+rep('''        snprintf(b, sizeof(b), "%.*e", n - 1, x);
+        return strtod(b, NULL);''', '''        pli_etext(b, x, n, 1);
+        {
+            unsigned int hi;
+            unsigned int lo;
+            if (hfp_from_text(b, &hi, &lo) < 0) return x;
+            return f77_hfp_make(hi, lo);
+        }''')
 
 # DATE and TIME: seconds from time()
 rep('#include <sys/time.h>\n', '')

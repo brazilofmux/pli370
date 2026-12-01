@@ -20,6 +20,69 @@
 #include <math.h>
 #include <time.h>
 
+#include "f77dtoa.h"     /* fort370's exact HFP to decimal (runtime/) */
+#include "s370_hfp.h"    /* decimal text to HFP, the compiler's (backend/) */
+
+/* x as printf's "%.(nd-1)e" would write it, the digits x's own:
+ * rounded half up at nd (rnd), or cut there -- pli_flt2char rounds at
+ * its precision from 21 digits, which must not have been rounded
+ * already */
+static int pli_etext(char *b, double x, int nd, int rnd) {
+    char m[260];
+    int neg;
+    int e;
+    int k;
+    int i;
+    int ex;
+    if (rnd) e = f77_fmt_e(x, nd, m, &neg);
+    else {
+        union { double d; unsigned int w[2]; } u;
+        char dg[260];
+        int n;
+        u.d = x;
+        n = f77_hfp_digits(u.w[0], u.w[1], dg, &e, &neg);
+        for (i = 0; i < nd; i++) m[i] = i < n ? dg[i] : '0';
+        m[nd] = 0;
+        if (n == 0) e = 0;
+    }
+    k = 0;
+    if (neg) b[k++] = '-';
+    b[k++] = m[0];
+    if (nd > 1) {
+        b[k++] = '.';
+        for (i = 1; i < nd; i++) b[k++] = m[i];
+    }
+    ex = m[0] == '0' ? 0 : e - 1;
+    b[k++] = 'e';
+    b[k++] = ex < 0 ? '-' : '+';
+    if (ex < 0) ex = -ex;
+    if (ex >= 100) b[k++] = (char)('0' + ex / 100);
+    b[k++] = (char)('0' + (ex / 10) % 10);
+    b[k++] = (char)('0' + ex % 10);
+    b[k] = 0;
+    return k;
+}
+
+/* the decimal digits d[n-1]..d[0] times 10^e10, as HFP */
+static double pli_dec_hfp(const unsigned char *d, int n, int neg, int e10) {
+    char t[300];
+    unsigned int hi;
+    unsigned int lo;
+    int k;
+    int i;
+    if (n <= 0) return 0.0;
+    if (n > 250) n = 250;
+    k = 0;
+    if (neg) t[k++] = '-';
+    for (i = n - 1; i >= 0; i--) t[k++] = (char)('0' + d[i]);
+    sprintf(t + k, "E%d", e10);
+    if (hfp_from_text(t, &hi, &lo) < 0) return 0.0;
+    return f77_hfp_make(hi, lo);
+}
+
+/* f77_fmt_f's text: up to 76 integer digits */
+static char pli_fbuf[320];
+
 struct pli_file {
     int col;        /* symbols on the current line */
     int line;       /* the current line of the page, from 1 */
@@ -690,10 +753,8 @@ double pli_dec2dbl(const unsigned char *a, int ad) {
     double v;
     int i;
     dec_unpack(&x, a, ad);
-    v = 0;
-    for (i = x.n - 1; i >= 0; i--) v = v * 10 + x.d[i];
-    for (i = 0; i < x.q; i++) v = v / 10;
-    return x.neg ? -v : v;
+    (void)v; (void)i;
+    return pli_dec_hfp(x.d, x.n, x.neg, -x.q);
 }
 
 /* CONVERT to FIXED DECIMAL: truncated toward zero at rd's scale */
@@ -706,7 +767,9 @@ void pli_dbl2dec(unsigned char *r, int rd, double x) {
     q = (rd >> 8) & 255;
     /* the digits exactly enough: %.*f rounds, so one more digit,
      * then cut */
-    snprintf(b, sizeof(b), "%.*f", q + 1, x < 0 ? -x : x);
+    f77_fmt_f(x < 0 ? -x : x, q + 1, pli_fbuf);
+    if (strlen(pli_fbuf) >= sizeof(b)) memmove(pli_fbuf, pli_fbuf + strlen(pli_fbuf) - (sizeof(b) - 1), sizeof(b));
+    strcpy(b, pli_fbuf);
     n = (int)strlen(b);
     z.n = 0;
     z.neg = x < 0;
@@ -734,7 +797,7 @@ int pli_flt2char(char *buf, int p, double x) {
     /* 21 significant digits, then rounded half up at p by hand
      * (G 9.6.1.6: floor(10^(p-e)*|x| + 0.5)) -- printf would round a
      * tie to even */
-    snprintf(t, sizeof(t), "%.20e", x < 0 ? -x : x);
+    pli_etext(t, x < 0 ? -x : x, 21, 0);
     e = strchr(t, 'e');
     ex = e ? atoi(e + 1) : 0;
     nd = 0;
@@ -861,8 +924,13 @@ double pli_math(int fn, double x, double y, int line) {
         n = (int)y;
         if (n < 1) n = 1;
         if (n > 17) n = 17;
-        snprintf(b, sizeof(b), "%.*e", n - 1, x);
-        return strtod(b, NULL);
+        pli_etext(b, x, n, 1);
+        {
+            unsigned int hi;
+            unsigned int lo;
+            if (hfp_from_text(b, &hi, &lo) < 0) return x;
+            return f77_hfp_make(hi, lo);
+        }
     }
     case MF_MOD:   /* u - w*floor(u/w) (G 9.5.4.49) */
         if (y == 0) raise_error("ZERODIVIDE", line);
@@ -933,9 +1001,8 @@ static int num_parse(const char *s, int n, Dec *x, double *fv, int *isflt) {
         {
             double v;
             int k;
-            v = 0;
-            for (k = x->n - 1; k >= 0; k--) v = v * 10 + x->d[k];
-            *fv = (neg ? -v : v) * pow(10.0, (double)(esign * e - x->q));
+            (void)v; (void)k;
+            *fv = pli_dec_hfp(x->d, x->n, neg, esign * e - x->q);
         }
     }
     while (i < n && s[i] == ' ') i++;
@@ -974,10 +1041,8 @@ double pli_char2dbl(const char *s, int n, int line) {
     {
         double v;
         int k;
-        v = 0;
-        for (k = x.n - 1; k >= 0; k--) v = v * 10 + x.d[k];
-        for (k = 0; k < x.q; k++) v = v / 10;
-        return x.neg ? -v : v;
+        (void)v; (void)k;
+        return pli_dec_hfp(x.d, x.n, x.neg, -x.q);
     }
 }
 

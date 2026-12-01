@@ -25,11 +25,15 @@ out/pli: $(SRC)
 runtime/plirt.c: runtime/port.py ref/slow32/libpli.c
 	python3 -I runtime/port.py ref/slow32/libpli.c $@
 
-runtime: out/rt/plirt.o
+runtime: out/rt/plirt.o out/rt/f77dtoa.o
 
-out/rt/plirt.o: runtime/plirt.c
+out/rt/plirt.o: runtime/plirt.c runtime/f77dtoa.h backend/s370_hfp.h
 	@mkdir -p out/rt
-	cc370 -O1 -c -o $@ runtime/plirt.c
+	cc370 -O1 -I runtime -I backend -c -o $@ runtime/plirt.c
+
+out/rt/f77dtoa.o: runtime/f77dtoa.c runtime/f77dtoa.h
+	@mkdir -p out/rt
+	cc370 -O1 -c -o $@ runtime/f77dtoa.c
 
 test:
 	@python3 -I runtime/port.py ref/slow32/libpli.c out/plirt.c.check && \

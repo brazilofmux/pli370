@@ -1,0 +1,49 @@
+ STRUCTS: PROCEDURE OPTIONS(MAIN);
+    DECLARE 1 EMP,
+              2 NAME CHARACTER(10),
+              2 PAY,
+                3 RATE FIXED DECIMAL(5,2),
+                3 HOURS FIXED BINARY(15),
+              2 CODES(3) FIXED BINARY(31);
+    DECLARE 1 COPY,
+              2 NAME CHARACTER(10),
+              2 PAY,
+                3 RATE FIXED DECIMAL(5,2),
+                3 HOURS FIXED BINARY(15),
+              2 CODES(3) FIXED BINARY(31);
+    DECLARE 1 TAB(3),
+              2 K FIXED BINARY(15),
+              2 V CHARACTER(2);
+    DECLARE 1 INIT STATIC,
+              2 X FIXED BINARY(15) INITIAL(7),
+              2 Y CHARACTER(3) INITIAL('ABC');
+    DECLARE I FIXED BINARY(31);
+    EMP.NAME = 'SMITH';
+    EMP.RATE = 12.50;
+    EMP.PAY.HOURS = 40;
+    DO I = 1 TO 3;
+       EMP.CODES(I) = I * 100;
+    END;
+    PUT SKIP LIST(EMP.NAME, EMP.RATE, EMP.HOURS, EMP.CODES(2));
+    PUT SKIP LIST(EMP);
+    COPY = EMP;
+    COPY.HOURS = 41;
+    PUT SKIP LIST(COPY);
+    DO I = 1 TO 3;
+       TAB(I).K = I;
+       TAB.V(I) = 'V' || CHAR(I);
+    END;
+    PUT SKIP LIST(TAB(2).K, TAB(3).V, K(1));
+    PUT SKIP LIST(TAB);
+    PUT SKIP LIST(INIT);
+    CALL SHOW(EMP);
+ SHOW: PROCEDURE(E);
+    DECLARE 1 E,
+              2 NAME CHARACTER(10),
+              2 PAY,
+                3 RATE FIXED DECIMAL(5,2),
+                3 HOURS FIXED BINARY(15),
+              2 CODES(3) FIXED BINARY(31);
+    PUT SKIP LIST('SHOW', E.NAME, E.RATE * E.HOURS);
+ END SHOW;
+ END STRUCTS;

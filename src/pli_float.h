@@ -1,0 +1,374 @@
+/* pli_float.h -- FLOAT in the attribute walk.
+ *
+ * FLOAT is the machine's (G 1.5.2 item 20): a short float, IEEE single,
+ * for FLOAT BINARY(p <= 21) and FLOAT DECIMAL(p <= 6) -- S/370's short
+ * hexadecimal form holds as much -- and a long one, IEEE double, past
+ * them.  A short value is a TY_FLOAT HIR value; a long one two words,
+ * v the low and vhi the high, as f77 carries DOUBLE PRECISION, its
+ * arithmetic the __fp64_* calls the back end makes FP instructions of.
+ * Arithmetic is done at the result's size; the libm functions and the
+ * conversions to and from decimal are the run time's, in double.
+ */
+
+#define FLT_SHORT_BIN 21
+#define FLT_SHORT_DEC 6
+
+static int flt_long(PTy t) {
+    return t.k == TK_FLTBIN ? t.p > FLT_SHORT_BIN : t.p > FLT_SHORT_DEC;
+}
+
+static PTy ty_flt(int k, int p) {
+    PTy t;
+    memset(&t, 0, sizeof(t));
+    t.k = k;
+    t.p = p;
+    return t;
+}
+
+static int ty_float(PTy t) { return t.k == TK_FLTBIN || t.k == TK_FLTDEC; }
+static int ty_bin(PTy t) { return t.k == TK_FIXBIN || t.k == TK_FLTBIN; }
+
+/* the converted precision of t for a float target of base `bin`
+ * (G 9.2.3.2, Figure 14) */
+static PTy ty_conv_flt(PTy t, int bin) {
+    int p;
+    if (bin) p = ty_bin(t) ? t.p : dig_dec2bin(t.p);
+    else p = ty_bin(t) ? dig_bin2dec(t.p) : t.p;
+    if (bin && p > N_FLTBIN) p = N_FLTBIN;
+    if (!bin && p > N_FLTDEC) p = N_FLTDEC;
+    if (p < 1) p = 1;
+    return ty_flt(bin ? TK_FLTBIN : TK_FLTDEC, p);
+}
+
+static Val v_flt(int lo, int hi, PTy t) {
+    Val r;
+    memset(&r, 0, sizeof(r));
+    r.v = lo;
+    r.vhi = hi;
+    r.t = t;
+    return r;
+}
+
+static Val flt_const(double d, PTy t) {
+    if (flt_long(t)) {
+        int w[2];
+        int lo;
+        memcpy(w, &d, 8);
+        lo = hi_emit(HI_ICONST, TY_INT, -1, -1, w[0], NULL);
+        return v_flt(lo, hi_emit(HI_ICONST, TY_INT, -1, -1, w[1], NULL), t);
+    } else {
+        float f;
+        int bits;
+        f = (float)d;
+        memcpy(&bits, &f, 4);
+        return v_flt(hi_emit(HI_ICONST, TY_FLOAT, -1, -1, bits, NULL), -1, t);
+    }
+}
+
+/* a call whose arguments carry ABI tags (a double as an aligned pair:
+ * 1, 2), returning a word or (with *hi) a double */
+static int call_t(char *name, int n, int *args, int *tags, int *hi) {
+    int cb;
+    int r;
+    int i;
+    cb = h_ncarg;
+    for (i = 0; i < n; i++) carg(args[i], tags[i]);
+    r = hi_emit(HI_CALL, TY_INT, -1, -1, n, name);
+    h_cbase[r] = cb;
+    if (hi) *hi = hi_emit(HI_CALLHI, TY_INT, r, -1, 0, NULL);
+    return r;
+}
+
+/* the __fp64_* pseudo-calls: plain words, no tags */
+static int fp64(char *name, int n, int a, int ahi, int b, int bhi, int *hi) {
+    int args[4];
+    int tags[4];
+    args[0] = a; args[1] = ahi; args[2] = b; args[3] = bhi;
+    tags[0] = tags[1] = tags[2] = tags[3] = 0;
+    return call_t(name, n, args, tags, hi);
+}
+
+/* x as a double: lo, *hi */
+static int flt_wide(Val x, int *hi);
+
+/* any arithmetic value to the float type t (G 9.6.1.3) */
+static Val to_flt(Val x, PTy t) {
+    int lo;
+    int hi;
+    if (ty_float(x.t)) {
+        if (flt_long(x.t) == flt_long(t)) { x.t = t; return x; }
+        if (flt_long(t)) {
+            lo = fp64("__fp64_cvt_ftoD", 1, x.v, 0, 0, 0, &hi);
+            return v_flt(lo, hi, t);
+        }
+        lo = fp64("__fp64_cvt_DtoF", 2, x.v, x.vhi, 0, 0, NULL);
+        h_ty[lo] = TY_FLOAT;
+        return v_flt(lo, -1, t);
+    }
+    if (x.t.k == TK_FIXDEC && x.isk) return flt_const((double)x.kv / (double)pow10ll(x.t.q), t);
+    if (x.t.k == TK_FIXBIN) {
+        if (h_kind[x.v] == HI_ICONST) return flt_const((double)h_val[x.v], t);
+        if (!flt_long(t)) return v_flt(hi_emit(HI_FCVT_ItoF, TY_FLOAT, x.v, -1, 0, NULL), -1, t);
+        lo = fp64("__fp64_cvt_itoD", 1, x.v, 0, 0, 0, &hi);
+        return v_flt(lo, hi, t);
+    }
+    if (x.t.k == TK_FIXDEC) {
+        int args[2];
+        int tags[2];
+        args[0] = dec_addr(&x); args[1] = ddesc(x.t);
+        tags[0] = tags[1] = 0;
+        lo = call_t("pli_dec2dbl", 2, args, tags, &hi);
+        return to_flt(v_flt(lo, hi, ty_flt(TK_FLTDEC, N_FLTDEC)), t);
+    }
+    return v_bad();
+}
+
+static int flt_wide(Val x, int *hi) {
+    Val w;
+    w = to_flt(x, ty_flt(TK_FLTBIN, N_FLTBIN));
+    *hi = w.vhi;
+    return w.v;
+}
+
+/* a float to FIXED BINARY: truncated toward zero */
+static int flt_to_int(Val x) {
+    int r;
+    if (!flt_long(x.t)) return hi_emit(HI_FCVT_FtoI, TY_INT, x.v, -1, 0, NULL);
+    r = fp64("__fp64_cvt_DtoI", 2, x.v, x.vhi, 0, 0, NULL);
+    return r;
+}
+
+/* a float to FIXED DECIMAL of type rt, by the run time */
+static Val flt_to_dec(Val x, PTy rt) {
+    Val r;
+    int args[4];
+    int tags[4];
+    int hi;
+    memset(&r, 0, sizeof(r));
+    r.t = rt;
+    r.v = dec_temp(rt);
+    args[0] = r.v; args[1] = ddesc(rt);
+    args[2] = flt_wide(x, &hi); args[3] = hi;
+    tags[0] = tags[1] = 0; tags[2] = 1; tags[3] = 2;
+    call_t("pli_dbl2dec", 4, args, tags, NULL);
+    return r;
+}
+
+/* CONVERT-TO-CHARACTER of a float (G 9.6.1.5 Case 2): its decimal
+ * precision's digits; p+6 characters, or p+7 past E+99 */
+static Val flt_to_char(Val x) {
+    Val r;
+    int p;
+    int args[4];
+    int tags[4];
+    int hi;
+    p = ty_conv_flt(x.t, 0).p;
+    memset(&r, 0, sizeof(r));
+    r.v = char_temp(p + 8);
+    args[0] = r.v; args[1] = iconst(p);
+    args[2] = flt_wide(x, &hi); args[3] = hi;
+    tags[0] = tags[1] = 0; tags[2] = 1; tags[3] = 2;
+    r.len = call_t("pli_flt2char", 4, args, tags, NULL);
+    r.t = ty_char(p + 7, 1);
+    return r;
+}
+
+/* CONVERT of characters to arithmetic (G 9.6.1.7 Case 3): the run
+ * time parses the numeric string, raising CONVERSION if it is none */
+static Val char_to_arith(Val x, PTy t) {
+    int args[5];
+    int tags[5];
+    if (t.k == TK_FIXBIN) {
+        args[0] = x.v; args[1] = x.len; args[2] = iconst(wl_line);
+        return v_arith(call_n("pli_char2int", 3, args), ty_fixbin(N_FIXBIN));
+    }
+    if (t.k == TK_FIXDEC) {
+        Val r;
+        memset(&r, 0, sizeof(r));
+        r.t = t;
+        r.v = dec_temp(t);
+        args[0] = r.v; args[1] = ddesc(t); args[2] = x.v; args[3] = x.len; args[4] = iconst(wl_line);
+        call_n("pli_char2dec", 5, args);
+        return r;
+    }
+    {
+        int lo;
+        int hi;
+        args[0] = x.v; args[1] = x.len; args[2] = iconst(wl_line);
+        tags[0] = tags[1] = tags[2] = 0;
+        lo = call_t("pli_char2dbl", 3, args, tags, &hi);
+        return to_flt(v_flt(lo, hi, ty_flt(TK_FLTBIN, N_FLTBIN)), t);
+    }
+}
+
+static void put_flt(int f, Val x) {
+    int args[4];
+    int tags[4];
+    int hi;
+    args[0] = f; args[1] = iconst(ty_conv_flt(x.t, 0).p);
+    args[2] = flt_wide(x, &hi); args[3] = hi;
+    tags[0] = tags[1] = 0; tags[2] = 1; tags[3] = 2;
+    call_t("pli_put_flt", 4, args, tags, NULL);
+}
+
+/* the result type of a float operation on x and y: the derived common
+ * base (binary if either is), max of the converted precisions */
+static PTy flt_common(PTy a, PTy b) {
+    int bin;
+    PTy x;
+    PTy y;
+    bin = ty_bin(a) || ty_bin(b);
+    x = ty_conv_flt(a, bin);
+    y = ty_conv_flt(b, bin);
+    return ty_flt(bin ? TK_FLTBIN : TK_FLTDEC, imax(x.p, y.p));
+}
+
+static Val flt_arith2(int op, Val x, Val y, PTy rt) {
+    x = to_flt(x, rt);
+    y = to_flt(y, rt);
+    if (!flt_long(rt)) {
+        int k;
+        k = op == T_PLUS ? HI_FADD : op == T_MINUS ? HI_FSUB : op == T_STAR ? HI_FMUL : HI_FDIV;
+        return v_flt(hi_emit(k, TY_FLOAT, x.v, y.v, 0, NULL), -1, rt);
+    }
+    {
+        int lo;
+        int hi;
+        lo = fp64(op == T_PLUS ? "__fp64_add" : op == T_MINUS ? "__fp64_sub" :
+                  op == T_STAR ? "__fp64_mul" : "__fp64_div", 4, x.v, x.vhi, y.v, y.vhi, &hi);
+        return v_flt(lo, hi, rt);
+    }
+}
+
+static Val flt_neg(Val x) {
+    int hi;
+    int lo;
+    if (!flt_long(x.t)) return v_flt(hi_emit(HI_FNEG, TY_FLOAT, x.v, -1, 0, NULL), -1, x.t);
+    lo = fp64("__fp64_neg", 2, x.v, x.vhi, 0, 0, &hi);
+    return v_flt(lo, hi, x.t);
+}
+
+/* a comparison of two arithmetic values, one at least a float */
+static int flt_compare(int op, Val x, Val y) {
+    PTy t;
+    int a;
+    int b;
+    int swap;
+    int k;
+    t = flt_common(x.t, y.t);
+    x = to_flt(x, t);
+    y = to_flt(y, t);
+    /* only EQ, LT, LE exist: GT and GE swap, NE negates */
+    swap = op == T_GT || op == T_GE || op == T_NLT;
+    k = op == T_EQ || op == T_NE ? 0 : (op == T_LT || op == T_GT) ? 1 : 2;
+    if (op == T_NGT) k = 2;      /* ^> is <= */
+    if (op == T_NLT) k = 2;      /* ^< is >=, swapped */
+    if (!flt_long(t)) {
+        a = swap ? y.v : x.v;
+        b = swap ? x.v : y.v;
+        k = hi_emit(k == 0 ? HI_FEQ : k == 1 ? HI_FLT : HI_FLE, TY_INT, a, b, 0, NULL);
+    } else {
+        Val p;
+        Val q;
+        p = swap ? y : x;
+        q = swap ? x : y;
+        k = fp64(k == 0 ? "__fp64_eq" : k == 1 ? "__fp64_lt" : "__fp64_le", 4, p.v, p.vhi, q.v, q.vhi, NULL);
+    }
+    if (op == T_NE) k = bin(HI_XOR, k, iconst(1));
+    return k;
+}
+
+/* the mathematical built-ins (G 9.5.4): x converted to float of its
+ * derived base, the result that type; computed in double by the run
+ * time's pli_math, which raises ERROR on a domain difficulty */
+#define MF_SQRT  0
+#define MF_EXP   1
+#define MF_LOG   2
+#define MF_LOG2  3
+#define MF_LOG10 4
+#define MF_SIN   5
+#define MF_COS   6
+#define MF_TAN   7
+#define MF_ASIN  8
+#define MF_ACOS  9
+#define MF_ATAN 10
+#define MF_SINH 11
+#define MF_COSH 12
+#define MF_TANH 13
+#define MF_ATANH 14
+#define MF_SIND 15
+#define MF_COSD 16
+#define MF_TAND 17
+#define MF_ATAND 18
+#define MF_ATAN2 19
+#define MF_ATAND2 20
+#define MF_POW  21
+#define MF_POWI 22
+#define MF_ABS  23
+#define MF_CEIL 24
+#define MF_FLOOR 25
+#define MF_TRUNC 26
+#define MF_ROUND 27   /* y: the digits */
+#define MF_MOD  28
+#define MF_MAX  29
+#define MF_MIN  30
+#define MF_SIGN 31
+
+static Val flt_math(int fn, Val x, Val *y, PTy rt) {
+    int args[6];
+    int tags[6];
+    int lo;
+    int hi;
+    args[0] = iconst(fn); tags[0] = 0;
+    args[1] = flt_wide(x, &hi); args[2] = hi; tags[1] = 1; tags[2] = 2;
+    if (y) { args[3] = flt_wide(*y, &hi); args[4] = hi; }
+    else { args[3] = iconst(0); args[4] = iconst(0); }
+    tags[3] = 1; tags[4] = 2;
+    args[5] = iconst(wl_line); tags[5] = 0;
+    lo = call_t("pli_math", 6, args, tags, &hi);
+    return to_flt(v_flt(lo, hi, ty_flt(TK_FLTBIN, N_FLTBIN)), rt);
+}
+
+static struct { char *name; int fn; int nargs; } math_bifs[] = {
+    { "SQRT", MF_SQRT, 1 }, { "EXP", MF_EXP, 1 }, { "LOG", MF_LOG, 1 }, { "LOG2", MF_LOG2, 1 },
+    { "LOG10", MF_LOG10, 1 }, { "SIN", MF_SIN, 1 }, { "COS", MF_COS, 1 }, { "TAN", MF_TAN, 1 },
+    { "ASIN", MF_ASIN, 1 }, { "ACOS", MF_ACOS, 1 }, { "ATAN", MF_ATAN, 2 }, { "SINH", MF_SINH, 1 },
+    { "COSH", MF_COSH, 1 }, { "TANH", MF_TANH, 1 }, { "ATANH", MF_ATANH, 1 }, { "SIND", MF_SIND, 1 },
+    { "COSD", MF_COSD, 1 }, { "TAND", MF_TAND, 1 }, { "ATAND", MF_ATAND, 2 }, { NULL, 0, 0 }
+};
+
+static Val fix_to(Val x, PTy rt);
+
+/* x ** y (G 9.4.2.15) */
+static Val ex_power(Val x, Val y) {
+    int yk;
+    /* Case 1: x fixed, y a positive integer constant, and the result's
+     * precision within N: fixed, by repeated multiplication */
+    yk = 0;
+    if (y.t.k == TK_FIXDEC && y.isk && y.t.q == 0 && y.kv > 0 && y.kv < 64) yk = (int)y.kv;
+    if (y.t.k == TK_FIXBIN && h_kind[y.v] == HI_ICONST && h_val[y.v] > 0 && h_val[y.v] < 64) yk = h_val[y.v];
+    if (ty_fixed(x.t) && yk > 0 && (x.t.p + 1) * yk - 1 <= nmax(x.t.k)) {
+        PTy rt;
+        Val r;
+        int i;
+        rt = ty_fixed_k(x.t.k, (x.t.p + 1) * yk - 1, x.t.q * yk);
+        if (x.t.k == TK_FIXBIN) {
+            int v;
+            v = x.v;
+            for (i = 1; i < yk; i++) v = bin(HI_MUL, v, x.v);
+            return v_arith(v, rt);
+        }
+        r = x;
+        for (i = 1; i < yk; i++) r = dec_op(DOP_MUL, rt, r, &x, 0);
+        if (yk == 1) r = fix_to(x, rt);
+        return r;
+    }
+    /* Case 2: y an integer (fixed, scale 0): float of x's base */
+    if (ty_fixed(y.t) && y.t.q == 0) {
+        PTy rt;
+        rt = ty_conv_flt(x.t, ty_bin(x.t));
+        return flt_math(MF_POWI, x, &y, rt);
+    }
+    /* Case 3: float of the common base */
+    return flt_math(MF_POW, x, &y, flt_common(x.t, y.t));
+}

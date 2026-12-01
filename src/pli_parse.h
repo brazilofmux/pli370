@@ -111,6 +111,7 @@ struct Ast {
 #define AT_STREAM   0x200000
 #define AT_OUTPUT   0x400000
 #define AT_INPUT    0x800000
+#define AT_UNION   0x1000000
 
 struct Attr {
     int   has;
@@ -138,6 +139,9 @@ struct Decl {
 
 /* an iteration factor in INITIAL: (n) item, or (n)(item, ...) */
 #define E_ITER    26   /* x: the factor (NULL for *), args: the items */
+/* a repetitive data item (G CH125, CH130): (items DO spec) -- args
+ * the items, cv x y z rep wh un the DO specification as S_DO has it */
+#define E_DOLIST  27
 
 /* --- Diagnostics ---------------------------------------------------- */
 
@@ -253,8 +257,12 @@ static Ast *p_list_after_lp(void) {
     }
 }
 
+/* A reference (G CH169-CH173): a name, its subscripts or arguments,
+ * and qualified names after it -- S(2).A.B: each component an E_REF,
+ * the next in z. */
 static Ast *p_ref(void) {
     Ast *r;
+    Ast *c;
     r = new_ast(E_REF, tline());
     r->s = tk_s[tp];
     adv();
@@ -263,9 +271,22 @@ static Ast *p_ref(void) {
         r->hasargs = 1;
         r->args = p_list_after_lp();
     }
-    if (tk() == T_DOT || tk() == T_ARROW) {
-        p_error("structure qualification and locators are not yet taken (P2, P3)");
+    c = r;
+    while (tk() == T_DOT && tk_at(tp + 1) == T_ID) {
+        Ast *q;
+        adv();
+        q = new_ast(E_REF, tline());
+        q->s = tk_s[tp];
+        adv();
+        if (tk() == T_LP) {
+            adv();
+            q->hasargs = 1;
+            q->args = p_list_after_lp();
+        }
+        c->z = q;
+        c = q;
     }
+    if (tk() == T_ARROW) p_error("locators (->) are not yet taken (P3)");
     return r;
 }
 
@@ -598,7 +619,13 @@ static void p_attrs(Attr *a) {
         else if (is_kw("COMPLEX") || is_kw("CPLX")) { at_bad(a, "COMPLEX (not Subset G: G App. D.5.3)", NULL); adv(); }
         else if (is_kw("LIKE")) { at_bad(a, "LIKE (not Subset G: G App. D.5.3)", NULL); adv(); if (tk() == T_ID) adv(); }
         else if (is_kw("REAL")) { adv(); }
-        else if (is_kw("AREA") || is_kw("OFFSET") || is_kw("UNION") || is_kw("CONDITION") ||
+        else if (is_kw("UNION")) { adv(); a->has |= AT_UNION; }
+        else if (is_kw("STRUCTURE") || is_kw("MEMBER")) {
+            /* G's own words, not to be written (G 2.4.11.3 Note) */
+            at_bad(a, tk_s[tp], NULL);
+            adv();
+        }
+        else if (is_kw("AREA") || is_kw("OFFSET") || is_kw("CONDITION") ||
                  is_kw("COND") || is_kw("FORMAT") || is_kw("ENVIRONMENT") || is_kw("ENV") ||
                  is_kw("RECORD") || is_kw("KEYED") || is_kw("DIRECT") || is_kw("SEQUENTIAL") ||
                  is_kw("SEQL") || is_kw("UPDATE") || is_kw("RESERVED") || is_kw("VALUE") ||
@@ -786,6 +813,73 @@ static Ast *p_do(int line) {
     return s;
 }
 
+/* Is the `(` at i a repetitive item: DO at its own depth before its `)`? */
+static int is_dolist(int i) {
+    int depth;
+    depth = 0;
+    for (; tk_at(i) != T_EOF && tk_at(i) != T_SEMI; i++) {
+        if (tk_at(i) == T_LP) depth = depth + 1;
+        else if (tk_at(i) == T_RP) { depth = depth - 1; if (depth == 0) return 0; }
+        else if (depth == 1 && kw_at(i, "DO")) return 1;
+    }
+    return 0;
+}
+
+/* one data item (G CH125, CH130): an expression, or (items DO spec),
+ * whose items are data items themselves */
+static Ast *p_data_item(void) {
+    Ast *e;
+    Ast *il;
+    if (!(tk() == T_LP && is_dolist(tp))) return p_expr();
+    e = new_ast(E_DOLIST, tline());
+    adv();
+    il = NULL;
+    for (;;) {
+        Ast *it;
+        it = p_data_item();
+        if (!it) return NULL;
+        if (il) il->next = it; else e->args = it;
+        il = it;
+        if (accept(T_COMMA)) continue;
+        break;
+    }
+    if (!is_kw("DO")) { p_error("expected DO in a repetitive item"); return NULL; }
+    adv();
+    if (tk() != T_ID) { p_error("expected a control variable"); return NULL; }
+    e->cv = p_ref();
+    if (!expect(T_EQ, "= in DO")) return NULL;
+    e->x = p_expr();
+    if (is_kw("TO")) { adv(); e->y = p_expr(); if (is_kw("BY")) { adv(); e->z = p_expr(); } }
+    else if (is_kw("BY")) { adv(); e->z = p_expr(); if (is_kw("TO")) { adv(); e->y = p_expr(); } }
+    else if (is_kw("REPEAT")) { adv(); e->rep = p_expr(); }
+    for (;;) {
+        if (is_kw("WHILE") && !e->wh) { adv(); if (expect(T_LP, "(")) { e->wh = p_expr(); expect(T_RP, ")"); } }
+        else if (is_kw("UNTIL") && !e->un) { adv(); if (expect(T_LP, "(")) { e->un = p_expr(); expect(T_RP, ")"); } }
+        else break;
+    }
+    expect(T_RP, ") after the DO specification");
+    return e;
+}
+
+/* a data list, the cursor past its `(` */
+static Ast *p_data_list(void) {
+    Ast *first;
+    Ast *last;
+    Ast *e;
+    first = NULL;
+    last = NULL;
+    if (accept(T_RP)) return NULL;
+    for (;;) {
+        e = p_data_item();
+        if (!e) return first;
+        if (last) last->next = e; else first = e;
+        last = e;
+        if (accept(T_COMMA)) continue;
+        expect(T_RP, ")");
+        return first;
+    }
+}
+
 /* PUT [FILE(f)] [PAGE] [SKIP[(n)]] [LINE(n)] [LIST(items)] in any order */
 static Ast *p_put(int line) {
     Ast *s;
@@ -809,7 +903,7 @@ static Ast *p_put(int line) {
             expect(T_RP, ")");
         } else if (is_kw("LIST") && tk_at(tp + 1) == T_LP) {
             adv(); adv();
-            s->args = p_list_after_lp();
+            s->args = p_data_list();
             s->hasargs = 1;
         } else if (is_kw("EDIT")) {
             p_error("PUT EDIT is not yet taken (P5)");

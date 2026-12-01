@@ -53,6 +53,8 @@
 #include "pli_parse.h"
 #include "pli_walk.h"
 #include "pli_lower.h"
+#include "pli_float.h"
+#include "pli_bits.h"
 #include "pli_stmt.h"
 #ifdef PLI_TARGET_S370
 #include "hir_codegen_s370.h"
@@ -129,6 +131,7 @@ int main(int argc, char **argv) {
     ext->link = proc_link(root, pl_outer);
     unit_add(root, pl_outer);
     if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
+    uplevel_layout();
 
     /* the units: every procedure, then the C entry */
     for (i = 0; i <= pu_n; i++) {

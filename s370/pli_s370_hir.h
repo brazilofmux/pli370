@@ -47,6 +47,20 @@ static void f77_alloca_add(int inst, int off) {
     hl_nalloca = hl_nalloca + 1;
 }
 
+/* The string pool holds the front end's character strings, which the
+ * back end writes in the system's code page, and its packed decimal
+ * and BIT constants, which it writes as their own bytes: those come in
+ * through here, marked (hir_codegen_s370.h, s370_emit_area). */
+static char s370_str_bin[LEX_MAX_STRINGS];
+static int pli_s370_intern_bin(char *b, int n) {
+    int i;
+    if (lex_str_count >= LEX_MAX_STRINGS || lex_strpool_len + n + 1 > LEX_STRPOOL_MAX)
+        pli_s370_limit("constants");
+    i = f77_intern_str(b, n);
+    s370_str_bin[i] = 1;
+    return i;
+}
+
 /* C's _Alignas on a global, and const: the S/370 data layout aligns
  * every object to a doubleword and has no read-only section, so the
  * front end's answers are kept and not read. */

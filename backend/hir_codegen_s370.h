@@ -2835,6 +2835,8 @@ static int s370_ebc_odd(int c) {
 #endif
 }
 
+static void s370_emit_image(unsigned char *p, int n);
+
 static void s370_emit_dc_string(char *label, unsigned char *s, int len) {
     /* CLn'...' with quotes and ampersands doubled, 40 characters per
      * statement so the line stays short: 40 as written, a doubled
@@ -3025,6 +3027,11 @@ static void s370_emit_area(void) {
     i = 0;
     while (i < lex_str_count) {
         if (s370_str_unit[i] == s370_cur_unit) {
+            if (s370_str_bin[i]) {
+                /* pli370: a packed or BIT constant, its own bytes */
+                asm_stmt(s370_lab('Q', s370_str_lbl[i]), "DS", "0C");
+                s370_emit_image((unsigned char *)lex_strpool + lex_str_off[i], lex_str_len[i]);
+            } else
             s370_emit_dc_string(s370_lab('Q', s370_str_lbl[i]),
                                 (unsigned char *)lex_strpool + lex_str_off[i], lex_str_len[i]);
         }

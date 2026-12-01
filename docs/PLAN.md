@@ -87,7 +87,16 @@ a test in `tests/p1` already:
 **Up-level references** -- an internal procedure using its parent's
 AUTOMATIC variables -- are P3 on both sides and refused by pli today.
 The choice (a static link in the frame, or a display) is made once,
-for both machines; when this side gets there first, write it here.
+for both machines.  Made (2026-12-01, pli's P3a, agreed here): a
+static link.  A procedure with internal procedures has one up-level
+area in its storage: word 0 its own incoming link, then the AUTOMATIC
+variables and the parameters' addresses (and CHARACTER(*) lengths)
+that inner procedures use.  Every internal procedure takes its
+parent's area as a hidden argument, after a function's result address
+and before the parameters; a level further is one load of word 0.  On
+S/370 the link is one more word of the OS parameter list, and the
+area an ALLOCA like any other: in a RECURSIVE parent's frame its
+address is stored at the call (S1).
 
 **Names.**  pli links an internal procedure as `HOST.NAME`, which
 IFOX00 does not take: internal procedures need local labels of eight
@@ -185,6 +194,15 @@ big-endian under `PLI_TARGET_S370` in its P2b, after the copy, and
 their characters are still the host's.  String constants are written
 in the system's code page (X'AD', X'BD', X'5F', X'6A' for `[ ] ^ |`,
 as pasc370 has them), so `chars` prints its brackets.
+
+**The pull of P2** (2026-12-01; PROVENANCE.md, `8a91f40a`): pli's
+data -- FIXED DECIMAL packed, FLOAT, BIT, structures -- and P3a-b.  P1
+and `tests/s370` all pass on MVS as before; `tests/p2` is the next
+work, with what pli asks of S/370 named in FRONTEND-NOTES.md: in-line
+AP/SP/MP/DP/ZAP/CP for `pli_dec` (packed constants now reach the back
+end as raw bytes), long FLOAT as one value (pli to supply the native
+form), and the run time's FLOAT and decimal conversions exact on HFP
+and without cc370's 64-bit arithmetic (`runtime/port.py`).
 
 **S2 -- up-level references and non-local GO TO**, designed with pli's
 P3.

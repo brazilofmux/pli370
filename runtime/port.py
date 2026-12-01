@@ -14,7 +14,8 @@ What differs:
 - External names.  cc370 cuts C names to eight characters with `_` as
   `@`, so pli_put_skip and pli_put_page would both be PLI@PUT@.  Every
   entry, and pli_sysprint, carries an asm label from the table the
-  compiler emits from (backend/s370_rtnames.h).
+  compiler emits from (backend/s370_rtnames.h, its pli_ entries); an
+  entry the SLOW-32 file defines that the table lacks stops the port.
 - SYSPRINT is a printer data set, RECFM=VBA as PL/I (F) has it: a
   record's first byte is its ASA carriage control.  The SLOW-32 file
   writes the standard's stream -- a linemark "\\n", a pagemark "\\f", a
@@ -26,14 +27,19 @@ What differs:
   pagemark ends is not written: the printer goes past it.
 - The C stack is 512K, not libc370's 256K: the PL/I stack is its
   first 256K (S1).
-- No 64-bit arithmetic: fort370 found cc370's long long unreliable on
-  the guest (its BACKEND.md), and its division wants millicode libc370
-  does not have.  A FIXED value is 32 bits here, as on SLOW-32.
+- DATE and TIME from time(): libc370 has no gettimeofday, so the
+  milliseconds are 000.
+- A FIXED BINARY value is 32 bits: fix_chars takes a long.  Packed
+  decimal's conversions keep their long long, which needs cc370's
+  64-bit millicode and which fort370 found unreliable on the guest;
+  that, and FLOAT's printing through libc370's printf (inexact for
+  hexadecimal floating point), are P2's on S/370, not ported yet.
 """
-import sys
+import re, sys
 
 src = sys.argv[1] if len(sys.argv) > 1 else 'ref/slow32/libpli.c'
 dst = sys.argv[2] if len(sys.argv) > 2 else 'runtime/plirt.c'
+names_h = 'backend/s370_rtnames.h'
 s = open(src).read()
 
 def rep(a, b, n=1):
@@ -43,32 +49,17 @@ def rep(a, b, n=1):
         sys.exit(f'port.py: expected {n} of {a!r}, found {c}')
     s = s.replace(a, b)
 
-NAMES = [
-    ('void', 'pli_start', '(void)', 'PLISTART'),
-    ('void', 'pli_finish', '(void)', 'PLIFINSH'),
-    ('void', 'pli_stop', '(void)', 'PLISTOP'),
-    ('void', 'pli_put_skip', '(struct pli_file *f, int w)', 'PLIPSKIP'),
-    ('void', 'pli_put_page', '(struct pli_file *f)', 'PLIPPAGE'),
-    ('void', 'pli_put_line', '(struct pli_file *f, int w)', 'PLIPLINE'),
-    ('void', 'pli_put_list', '(struct pli_file *f)', 'PLIPLIST'),
-    ('void', 'pli_put_char', '(struct pli_file *f, const char *s, int n)', 'PLIPCHAR'),
-    ('void', 'pli_put_bit1', '(struct pli_file *f, int v)', 'PLIPBIT1'),
-    ('void', 'pli_put_fixed', '(struct pli_file *f, int v, int p, int q)', 'PLIPFIX'),
-    ('void', 'pli_fix2char', '(char *buf, int v, int p, int q)', 'PLIF2C'),
-    ('void', 'pli_cmove', '(char *dst, int dlen, const char *src, int slen)', 'PLICMOVE'),
-    ('void', 'pli_vmove', '(char *dst, int max, const char *src, int slen)', 'PLIVMOVE'),
-    ('int', 'pli_cat', '(char *buf, const char *a, int al, const char *b, int bl)', 'PLICAT'),
-    ('int', 'pli_ccmp', '(const char *a, int al, const char *b, int bl)', 'PLICCMP'),
-    ('int', 'pli_index', '(const char *s, int sl, const char *t, int tl)', 'PLIINDEX'),
-    ('void', 'pli_select_error', '(int line)', 'PLISELER'),
-    ('void', 'pli_no_return', '(int line)', 'PLINORET'),
-]
+# the table: C name -> external name, the pli_ entries
+ext = dict(re.findall(r'"(pli_[a-z0-9_]+)",\s*"([A-Z0-9@#$]{1,8})"', open(names_h).read()))
 
-# every entry the SLOW-32 file defines has its name, and no other
-for ty, nm, args, ext in NAMES:
-    rep(f'\n{ty} {nm}{args} {{', f'\n{ty} {nm}{args} {{')
-
-decls = ''.join(f'{ty} {nm}{args} __asm__("{ext}");\n' for ty, nm, args, ext in NAMES)
+# every function the SLOW-32 file defines for others to call
+defs = re.findall(r'^((?:void|int|double)\s+\**)(pli_[a-z0-9_]+)(\([^)]*\))\s*\{', s, re.M)
+missing = [nm for _, nm, _ in defs if nm not in ext]
+if missing:
+    sys.exit('port.py: no external name in ' + names_h + ' for ' + ', '.join(missing))
+if 'pli_sysprint' not in ext:
+    sys.exit('port.py: no external name for pli_sysprint')
+decls = ''.join(f'{ty}{nm}{" ".join(args.split())} __asm__("{ext[nm]}");\n' for ty, nm, args in defs)
 
 rep('''#include <string.h>
 ''', '''#include <string.h>
@@ -79,7 +70,7 @@ rep('''#include <string.h>
 ''')
 
 rep('''struct pli_file pli_sysprint = {''', '''/* the external names (backend/s370_rtnames.h) */
-extern struct pli_file pli_sysprint __asm__("PLISYSPR");
+extern struct pli_file pli_sysprint __asm__("''' + ext['pli_sysprint'] + '''");
 ''' + decls + '''
 struct pli_file pli_sysprint = {''')
 
@@ -119,24 +110,45 @@ rep('''    if (pli_sysprint.col > 0) put_linemark(&pli_sysprint);
     if (pli_lnn > 0) pli_record(&pli_sysprint);
     fflush(stdout);''')
 
-# 32-bit FIXED values
-rep('static int fix_chars(char *buf, long long v, int p, int q) {',
-    'static int fix_chars(char *buf, long v, int p, int q) {')
-rep('    unsigned long long u;\n', '    unsigned long u;\n')
-rep('    u = neg ? (unsigned long long)(-(v + 1)) + 1 : (unsigned long long)v;',
-    '    u = neg ? (unsigned long)(-(v + 1)) + 1 : (unsigned long)v;')
+# 32-bit FIXED BINARY values
+rep('''static int fix_chars(char *buf, long long v, int p, int q) {''',
+    '''static int fix_chars(char *buf, long v, int p, int q) {''')
+i = s.index('static int fix_chars(char *buf, long v')
+j = s.index('\n}\n', i)
+body = s[i:j]
+for a, b in (('    unsigned long long u;\n', '    unsigned long u;\n'),
+             ('    u = neg ? (unsigned long long)(-(v + 1)) + 1 : (unsigned long long)v;',
+              '    u = neg ? (unsigned long)(-(v + 1)) + 1 : (unsigned long)v;')):
+    if body.count(a) != 1:
+        sys.exit(f'port.py: expected 1 of {a!r} in fix_chars')
+    body = body.replace(a, b)
+s = s[:i] + body + s[j:]
 
-# the C stack libc370's startup allocates (its weak external @@STKLEN;
-# the default is 256K): the PL/I stack is its first S370_PLI_STACK
-# bytes (256K, backend/hir_codegen_s370.h), C's own the rest
+# DATE and TIME: seconds from time()
+rep('#include <sys/time.h>\n', '')
+rep('''    struct timeval tv;
+    struct tm *t;
+    time_t now;
+    char b[32];
+    gettimeofday(&tv, NULL);
+    now = (time_t)tv.tv_sec;
+    t = localtime(&now);''', '''    struct tm *t;
+    time_t now;
+    char b[32];
+    now = time(NULL);
+    t = localtime(&now);''')
+rep('''t->tm_hour, t->tm_min, t->tm_sec, (int)(tv.tv_usec / 1000));''',
+    '''t->tm_hour, t->tm_min, t->tm_sec, 0);''')
+
+# the C stack libc370's startup allocates (its weak external @@STKLEN)
 s += """
 /* The C stack: the PL/I stack's 256K at its start, then the run
  * time's own frames. */
 int __stklen = 524288;
 """
 
-if 'long long' in s:
-    sys.exit('port.py: long long left in the run time')
 if 'out_of(f))' in s:
     sys.exit('port.py: a write to the stream not through pli_out')
+if 'gettimeofday' in s or 'tv_usec' in s:
+    sys.exit('port.py: gettimeofday left in the run time')
 open(dst, 'w').write(s)

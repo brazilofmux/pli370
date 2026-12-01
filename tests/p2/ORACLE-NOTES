@@ -1,0 +1,19 @@
+# Where an oracle prints other values than pli, and why.  One line per
+# NAME.ORACLE (.plif: IBM PL/I (F) on TK5; .iron: Iron Spring 1.4.1),
+# its reasons after it.  Subset G (X3.74-1987) is the authority.
+# No .plif for strings and g87 (1987's TRIM, SEARCH, TALLY, SUBTRACT,
+# UNION, HBOUND's default dimension and the like, which PL/I (F)
+# predates); no .iron for decimal (Iron Spring 1.4.1's compiler fails,
+# "Fatal compiler error in pass 2", on line 16), strings (no TALLY) or
+# g87 (no SUBTRACT).
+decimal.plif I + 0.5, I FIXED BINARY: PL/I (F) computes in binary and prints 7.50; G App. D.8 made a fractional decimal with an integral binary decimal, (13,1): 7.5.  AREA's value is typed at the call by the name's defaults (IEM0567I; see p1's fact.plif) and the program ends in IHE806I DATA INTERRUPT
+decbifs.plif ROUND(x,n) keeps x's precision there (12345.70, 3.0); G 9.5.4.61 makes the scale n: 12345.7, 3.  MOD(7.5,-2) is 1.5 there, -0.5 by G 9.5.4.49 (the divisor's sign)
+decbifs.iron MOD as PL/I (F) has it, and then far from it (6.9, -6.7); the program ends with SIGSEGV in Iron Spring's run time (_pli_CAC) before its last lines
+floats.plif FLOAT is S/370's hexadecimal there, chopped, and its conversion to decimal truncates (2.5E-03 prints 2.4E-03, 45 to one digit 4E+01, EXP(1) 2E+00); G 9.6.1.6 rounds half up.  FLOAT(5) is FLOAT DECIMAL(6) there, (F)'s default; G 9.5.4.32 gives the converted precision, 1.  HALF's value is typed by the name's defaults (IEM0567I), 6 digits for 16
+floats.iron exponents of four digits (G 1.5.2 item 23, the implementation's); 1.0E0/3 chopped in single (...134) where IEEE rounds (...343); 6.02E23 prints 6.02E+22 (a fault); 2**10 is two digits there, one by G 9.4.2.15 Case 2 (2 is FIXED DECIMAL(1)); 2**-1 raises ERROR in its EXP, where G 9.4.2.15 Step 2.3 gives 1/2, and the program ends there
+bits.plif UNSPEC of a FIXED BINARY(31) is the word big-endian on S/370, little-endian on SLOW-32 (G 1.5.2 items 10, 11)
+bits.iron ^A prints A unchanged there; A = 200 gives '00000000'B there, where G 9.6.1.4 converts DECIMAL(3) to ten bits and keeps the first eight, '00110010'B (PL/I (F) agrees with G)
+aggr.plif SUM of FIXED is FLOAT there (5.5E+01); G 9.5.4.72 gives FIXED (N,q).  CONVERSION's message is IHE604I there
+aggr.iron the repetitive item (I, I*10 DO I = 1 TO 3) prints nothing there; '1.5E2' converts to 0 there; and CONVERSION is raised with no comment on SYSPRINT
+structs.plif E.RATE * E.HOURS (DECIMAL(5,2) by BINARY(15)) is binary there, 500.000; decimal by G App. D.8, (12,2): 500.00
+structs.iron E.RATE * E.HOURS in the procedure given the structure prints 0.000 there (a fault with the structure parameter)

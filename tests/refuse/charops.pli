@@ -1,4 +1,4 @@
- /* EXPECT: takes character strings in Subset G */
+ /* EXPECT: two character strings or two bit strings in Subset G */
  R: PROCEDURE OPTIONS(MAIN);
     DCL C CHARACTER(4);
     C = 'AB' || 5;

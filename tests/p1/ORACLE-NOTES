@@ -7,3 +7,4 @@ bifs.iron MOD as PL/I (F) has it (above); and MAX(-X, Y) ends the program with S
 calls.plif PL/I (F) types TWICE(...) at the call by the name's default attributes (IEM0567I: T -> FLOAT), not the procedure's RETURNS, so Y is garbage; G gives the call the RETURNS type (G 2.4.13, App. D.5.2)
 fact.plif as calls.plif: F(I) is typed FLOAT DECIMAL at the call (IEM0567I) and prints garbage
 doloop.iron DO I = 7; executes once (G 6.4.4.4, Case 3.3: no TO, BY or REPEAT); Iron Spring 1.4.1 loops forever (recorded under IS_TIMEOUT)
+chars.plif (layout only, values agree) LENGTH and INDEX print narrower there: their result is integer-type, whose precision is the implementation's (G 9.2.2; 1.5.2 item 19); PL/I (F) makes it FIXED BINARY(15), pli FIXED BINARY(31) (docs/impl.md), so 9 characters there and 14 here

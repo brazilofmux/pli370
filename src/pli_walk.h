@@ -32,6 +32,7 @@
 #define TK_FILE    7
 #define TK_LABEL   8
 #define TK_ENTRY   9
+#define TK_STRUCT 10   /* a structure or union: its Sym has the members */
 
 /* The maximum precisions -- G's N for each base and scale, the
  * implementation's (G 1.5.2 item 18): PL/I (F)'s, so a program within
@@ -80,15 +81,22 @@ static PTy ty_conv_fixed(PTy t, int tk) {
     }
 }
 
+/* packed decimal: p digits and a sign, two to a byte */
+static int dec_bytes(PTy t) { return t.p / 2 + 1; }
+
 /* storage of a scalar of type t: size and alignment */
 static int ty_bytes(PTy t) {
     if (t.k == TK_FIXBIN) return t.p <= 15 ? 2 : 4;
+    if (t.k == TK_FIXDEC) return dec_bytes(t);
+    if (t.k == TK_FLTBIN) return t.p > 21 ? 8 : 4;
+    if (t.k == TK_FLTDEC) return t.p > 6 ? 8 : 4;
     if (t.k == TK_CHAR) return t.var ? 2 + t.len : t.len;
-    if (t.k == TK_BIT) return 1;     /* BIT(1) as a byte: P1 */
+    if (t.k == TK_BIT) return (t.len + 7) / 8;
     return 4;
 }
 static int ty_align(PTy t) {
     if (t.k == TK_FIXBIN) return t.p <= 15 ? 2 : 4;
+    if (t.k == TK_FIXDEC) return 1;
     if (t.k == TK_CHAR) return t.var ? 2 : 1;
     if (t.k == TK_BIT) return 1;
     return 4;
@@ -139,6 +147,16 @@ struct Sym {
     int   hblk;          /* SK_LABEL: HIR block */
     int   fn_gen;        /* the lowering these belong to */
     Sym  *next;
+    /* a structure (ty.k TK_STRUCT) and its members (G 2.4.11) */
+    Sym  *parent;        /* the structure a member is in */
+    Sym  *members;       /* the first member */
+    Sym  *sib;           /* the next member */
+    int   isunion;
+    int   off;           /* a member's offset in its parent */
+    int   upoff;         /* used by an inner procedure: its place in its
+                          * procedure's up-level area (0: not) */
+    int   size;          /* one element's bytes (a structure: laid out) */
+    int   align;
 };
 
 struct Blk {
@@ -148,7 +166,13 @@ struct Blk {
     Sym  *syms;
     char *link;          /* a procedure's block: the name it links by */
     int   done;          /* the environment is made */
+    int   upsize;        /* a procedure's block: its up-level area's bytes */
+    int   haskids;       /* ... and whether it has internal procedures */
+    Blk  *allnext;       /* every block, made in order */
 };
+
+static Blk *blk_all;
+static Blk *blk_all_tail;
 
 /* The block around the external procedure: its name alone, so that
  * it can call itself. */
@@ -248,11 +272,7 @@ static void sym_type(Sym *s, Attr *a, int line) {
         }
         if (a->has & AT_BIT) {
             if (a->has & AT_VARYING) pl_error_at(line, "BIT VARYING is not Subset G (G App. D.5.3)");
-            if (n != 1) {
-                sprintf(m, "%s: BIT(%d) is not yet taken (P2); BIT(1) is", s->name, n);
-                pl_error_at(line, m);
-            }
-            s->ty = ty_bit(1);
+            s->ty = ty_bit(n);
         } else s->ty = ty_char(n, (a->has & AT_VARYING) != 0);
         if (n < 0 && a->sc != SC_PARAM && s->pidx < 0) {
             sprintf(m, "%s: CHARACTER(*) is for parameters", s->name);
@@ -271,15 +291,43 @@ static void sym_type(Sym *s, Attr *a, int line) {
         return;
     }
     if (scale == AT_FLOAT) {
-        sprintf(m, "%s: FLOAT is not yet taken (P2)", s->name);
-        pl_error_at(line, m);
-        s->ty = ty_fixbin(15);
+        int n;
+        /* default precisions (G 1.5.2 item 17): PL/I (F)'s */
+        n = base == AT_BINARY ? N_FLTBIN : N_FLTDEC;
+        if (!(a->has & AT_PREC)) a->p = base == AT_BINARY ? 21 : 6;
+        if (a->p < 1 || a->p > n) {
+            sprintf(m, "%s: FLOAT %s(%d) is outside 1 to %d", s->name, base == AT_BINARY ? "BINARY" : "DECIMAL", a->p, n);
+            pl_error_at(line, m);
+            a->p = n;
+        }
+        if ((a->has & AT_PREC) && a->q != 0) {
+            sprintf(m, "%s: FLOAT has no scale factor", s->name);
+            pl_error_at(line, m);
+        }
+        memset(&s->ty, 0, sizeof(s->ty));
+        s->ty.k = base == AT_BINARY ? TK_FLTBIN : TK_FLTDEC;
+        s->ty.p = a->p;
         return;
     }
     if (base == AT_DECIMAL) {
-        sprintf(m, "%s: FIXED DECIMAL variables are not yet taken (P2)", s->name);
-        pl_error_at(line, m);
-        s->ty = ty_fixbin(15);
+        /* the default precision (G 1.5.2 item 17): PL/I (F)'s (5,0) */
+        if (!(a->has & AT_PREC)) { a->p = 5; a->q = 0; }
+        if (a->p < 1 || a->p > N_FIXDEC) {
+            sprintf(m, "%s: FIXED DECIMAL(%d) is outside 1 to %d", s->name, a->p, N_FIXDEC);
+            pl_error_at(line, m);
+            a->p = 15;
+        }
+        if (a->q < 0) {
+            sprintf(m, "%s: a negative scale factor is not Subset G (G App. D.5.1)", s->name);
+            pl_error_at(line, m);
+            a->q = 0;
+        }
+        if (a->q > a->p) {
+            sprintf(m, "%s: a scale factor past the precision is not yet taken", s->name);
+            pl_error_at(line, m);
+            a->q = a->p;
+        }
+        s->ty = ty_fixdec(a->p, a->q);
         return;
     }
     /* the default precisions (G 1.5.2 item 17): PL/I (F)'s */
@@ -324,6 +372,7 @@ static void sym_dims(Sym *s, Attr *a, int line) {
 }
 
 static void env_stmts(Blk *b, Ast *list);
+static Sym *struct_decl(Blk *b, Decl **dp);
 static char *proc_link(Ast *proc, Blk *b);
 
 /* Enter the declarations, labels and internal procedures one
@@ -344,7 +393,11 @@ static void env_stmt(Blk *b, Ast *s) {
         for (d = s->decls; d; d = d->next) {
             Sym *v;
             if (d->level) {
-                pl_error_at(d->line, "structures are not yet taken (P2)");
+                /* a structure: this declaration and those deeper after it */
+                Decl *dd;
+                dd = d;
+                struct_decl(b, &dd);
+                d = dd;
                 continue;
             }
             v = blk_find(b, d->name);
@@ -413,6 +466,8 @@ static Blk *blk_make(Ast *node, Blk *up) {
     if (!b) { fdputs("pli: out of memory\n", 2); exit(1); }
     b->up = up;
     b->node = node;
+    if (blk_all_tail) blk_all_tail->allnext = b; else blk_all = b;
+    blk_all_tail = b;
     b->proc = node->k == S_PROC ? node : up->proc;
     node->blk = b;
     if (node->k == S_PROC) b->link = proc_link(node, up);
@@ -501,6 +556,253 @@ static void units_in(Ast *list, Blk *up) {
         case S_WHEN: units_in(list->y, up); break;
         case S_IF: units_in(list->y, up); if (list->els) units_in(list->els, up); break;
         default: break;
+        }
+    }
+}
+
+/* --- structures and unions (G 2.4.11; App. B.2 item 3) --------------- */
+
+static int align_up(int v, int a) { return a > 1 ? (v + a - 1) / a * a : v; }
+
+static int own_nelem(Sym *s) {
+    int n;
+    int i;
+    n = 1;
+    for (i = 0; i < s->ndim; i++) n = n * s->ext[i];
+    return n;
+}
+
+/* Members laid out in order, each at its own alignment (a structure's
+ * the widest of its members'; a union's members all at 0), the size
+ * rounded to the alignment so that arrays of it stay aligned.  The
+ * storage of a structure is not G's to fix; this is S/370's habit. */
+static void struct_layout(Sym *s) {
+    Sym *m;
+    int off;
+    int al;
+    int max;
+    if (s->ty.k != TK_STRUCT) {
+        s->size = ty_bytes(s->ty);
+        s->align = ty_align(s->ty);
+        if (s->size < 1) s->size = 1;
+        return;
+    }
+    off = 0;
+    al = 1;
+    max = 0;
+    for (m = s->members; m; m = m->sib) {
+        int sz;
+        struct_layout(m);
+        if (m->align > al) al = m->align;
+        sz = m->size * own_nelem(m);
+        if (s->isunion) {
+            m->off = 0;
+            if (sz > max) max = sz;
+        } else {
+            off = align_up(off, m->align);
+            m->off = off;
+            off = off + sz;
+        }
+    }
+    s->align = al;
+    s->size = align_up(s->isunion ? max : off, al);
+    if (s->size < 1) s->size = 1;
+}
+
+/* Build the structure that begins at *dp (its level number the major
+ * structure's); *dp is left at its last declaration.  The major
+ * structure is the block's name; its members are reached through it. */
+static Sym *struct_decl(Blk *b, Decl **dp) {
+    Decl *d;
+    Sym *stack[64];
+    int lev[64];
+    int n;
+    Sym *major;
+    d = *dp;
+    major = blk_find(b, d->name);
+    if (major && major->pidx >= 0 && !major->at) {
+        /* a parameter's declaration: the structure it is */
+        major->line = d->line;
+        major->sc = SC_PARAM;
+    } else {
+        major = new_sym(b, d->name, SK_VAR, d->line);
+        major->sc = d->a.sc ? d->a.sc : SC_AUTO;
+    }
+    major->at = &d->a;
+    n = 0;
+    for (;;) {
+        Sym *m;
+        Decl *nx;
+        if (d == *dp) m = major;
+        else {
+            m = calloc(1, sizeof(Sym));
+            if (!m) { fdputs("pli: out of memory\n", 2); exit(1); }
+            m->name = d->name;
+            m->kind = SK_VAR;
+            m->line = d->line;
+            m->blk = b;
+            m->addr = -1; m->lenv = -1; m->hblk = -1; m->pidx = -1; m->gname = -1;
+            m->sc = major->sc;
+            while (n > 0 && lev[n - 1] >= d->level) n = n - 1;
+            if (n == 0) { pl_error_at(d->line, "a member's level is not below its structure's"); break; }
+            m->parent = stack[n - 1];
+            /* append in order */
+            {
+                Sym **pp;
+                pp = &stack[n - 1]->members;
+                while (*pp) pp = &(*pp)->sib;
+                *pp = m;
+            }
+            if (d->a.sc) pl_error_at(d->line, "a member has its structure's storage class");
+        }
+        nx = d->next;
+        if (nx && nx->level > d->level) {
+            /* d is a structure (or a union) */
+            if (d->a.has & ~(AT_UNION | AT_ALIGNED | AT_UNALIGNED | AT_INIT))
+                if (d->a.has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL | AT_CHAR | AT_BIT))
+                    pl_error_at(d->line, "a structure has no data type of its own");
+            m->ty.k = TK_STRUCT;
+            m->isunion = (d->a.has & AT_UNION) != 0;
+            m->at = &d->a;
+            sym_dims(m, &d->a, d->line);
+            if (n >= 64) { pl_error_at(d->line, "structures nest too deep"); break; }
+            stack[n] = m;
+            lev[n] = d->level;
+            n = n + 1;
+        } else {
+            if (d == *dp) pl_error_at(d->line, "a structure without members");
+            sym_type(m, &d->a, d->line);
+            sym_dims(m, &d->a, d->line);
+            if (d->a.has & AT_UNION) pl_error_at(d->line, "UNION is for a structure with members");
+        }
+        if (!nx || nx->level <= (*dp)->level || nx->level == 0) break;
+        d = nx;
+    }
+    struct_layout(major);
+    *dp = d;
+    return major;
+}
+
+/* the members named nm at any depth under s, the first found */
+static Sym *member_find(Sym *s, char *nm, int *count, Sym **found) {
+    Sym *m;
+    for (m = s->members; m; m = m->sib) {
+        if (strcmp(m->name, nm) == 0) {
+            *count = *count + 1;
+            if (!*found) *found = m;
+        }
+        if (m->ty.k == TK_STRUCT) member_find(m, nm, count, found);
+    }
+    return *found;
+}
+
+/* --- up-level references (G 4.x; a static link) ---------------------- */
+
+/* the procedure a procedure is declared in, NULL for the external one */
+static Ast *proc_parent(Ast *p) {
+    Blk *u;
+    u = p->blk->up;
+    if (!u || u == pl_outer) return NULL;
+    return u->proc;
+}
+
+static void up_ref(Ast *r, Blk *env, Ast *proc);
+
+static void up_tree(Ast *e, Blk *env, Ast *proc) {
+    for (; e; e = e->next) {
+        if (e->k == S_PROC) continue;              /* a unit of its own */
+        if (e->k == S_BEGIN) { up_tree(e->body, e->blk, proc); continue; }
+        if (e->k == E_REF) up_ref(e, env, proc);
+        else {
+            if (e->x) up_tree(e->x, env, proc);
+            if (e->z && e->k != E_REF) up_tree(e->z, env, proc);
+            if (e->args) up_tree(e->args, env, proc);
+        }
+        if (e->k == E_REF) continue;
+        if (e->y) up_tree(e->y, env, proc);
+        if (e->rep) up_tree(e->rep, env, proc);
+        if (e->wh) up_tree(e->wh, env, proc);
+        if (e->un) up_tree(e->un, env, proc);
+        if (e->cv) up_tree(e->cv, env, proc);
+        if (e->body && e->k != S_SELECT) up_tree(e->body, env, proc);
+        if (e->body && e->k == S_SELECT) up_tree(e->body, env, proc);
+        if (e->els) up_tree(e->els, env, proc);
+        if (e->k == S_DECL) {
+            Decl *d;
+            for (d = e->decls; d; d = d->next) {
+                int i;
+                if (d->a.lenx) up_tree(d->a.lenx, env, proc);
+                for (i = 0; i < d->a.ndim; i++) {
+                    if (d->a.lo[i]) up_tree(d->a.lo[i], env, proc);
+                    if (d->a.hi[i]) up_tree(d->a.hi[i], env, proc);
+                }
+                if (d->a.init) up_tree(d->a.init, env, proc);
+            }
+        }
+    }
+}
+
+/* a name used in proc: if it is another procedure's AUTOMATIC or
+ * parameter, that procedure keeps it in its up-level area */
+static void up_ref(Ast *r, Blk *env, Ast *proc) {
+    Blk *b;
+    Sym *s;
+    Ast *c;
+    s = NULL;
+    for (b = env; b && b != pl_outer && !s; b = b->up) {
+        Sym *t;
+        s = blk_find(b, r->s);
+        if (s) break;
+        for (t = b->syms; t && !s; t = t->next)
+            if (t->ty.k == TK_STRUCT) {
+                int cnt;
+                Sym *f;
+                cnt = 0;
+                f = NULL;
+                member_find(t, r->s, &cnt, &f);
+                if (f) s = t;     /* the major structure holds it */
+            }
+    }
+    if (s && s->kind == SK_VAR && (s->sc == SC_AUTO || s->sc == SC_PARAM) && s->blk->proc != proc)
+        s->upoff = 1;            /* placed below, when all are known */
+    for (c = r; c; c = c->z)
+        if (c->args) up_tree(c->args, env, proc);
+}
+
+/* Mark every up-level reference, then lay out each procedure's area:
+ * its incoming link at 0, then each variable so used -- an AUTOMATIC
+ * one itself, a parameter by its address (and a CHARACTER(*) one's
+ * length after it). */
+static void uplevel_layout(void) {
+    int u;
+    Blk *b;
+    for (u = 0; u < pu_n; u++) {
+        Ast *par;
+        up_tree(pu_ast[u]->body, pu_ast[u]->blk, pu_ast[u]);
+        par = proc_parent(pu_ast[u]);
+        if (par) par->blk->haskids = 1;
+    }
+    for (b = blk_all; b; b = b->allnext) {
+        Sym *s;
+        Blk *pb;
+        if (!b->proc) continue;
+        pb = b->proc->blk;
+        if (!pb->upsize) pb->upsize = 4;
+        for (s = b->syms; s; s = s->next) {
+            int sz;
+            int al;
+            if (!s->upoff) continue;
+            if (s->sc == SC_PARAM) {
+                sz = s->ty.k == TK_CHAR && s->ty.len < 0 ? 8 : 4;
+                al = 4;
+            } else {
+                sz = s->ty.k == TK_STRUCT ? s->size * own_nelem(s) : own_nelem(s) * ty_bytes(s->ty);
+                al = s->ty.k == TK_STRUCT ? s->align : ty_align(s->ty);
+                if (al < 4) al = al;     /* bytes keep their own boundary */
+            }
+            pb->upsize = align_up(pb->upsize, al > 0 ? al : 1);
+            s->upoff = pb->upsize;
+            pb->upsize = pb->upsize + (sz > 0 ? sz : 1);
         }
     }
 }

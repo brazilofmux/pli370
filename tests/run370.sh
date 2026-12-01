@@ -1,5 +1,5 @@
 #!/bin/bash
-# run370.sh [NAME ...] -- tests/{p1,s370}/NAME.pli through pli370 and run on MVS
+# run370.sh [NAME ...] -- tests/{p1,p2,p3,s370}/NAME.pli through pli370 and run on MVS
 # (tools/run370.py, through tk5-run; TK5 up), each held to what IBM PL/I
 # (F) printed for it, NAME.plif, byte for byte ("= F").  Where G and
 # PL/I (F) part (ORACLE-NOTES), what SLOW-32 printed, NAME.expected,
@@ -18,7 +18,7 @@ OUT="$P/out/tests"
 mkdir -p "$OUT"
 pass=0; fail=0; skip=0; asg=0
 run=()
-for src in "$T"/p1/*.pli "$T"/s370/*.pli; do
+for src in "$T"/p1/*.pli "$T"/p2/*.pli "$T"/p3/*.pli "$T"/s370/*.pli; do
     n="$(basename "${src%.pli}")"
     if [ $# -gt 0 ]; then
         hit=0; for a in "$@"; do [ "$a" = "$n" ] && hit=1; done

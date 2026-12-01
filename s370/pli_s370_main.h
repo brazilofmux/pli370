@@ -52,6 +52,81 @@ static int pli_s370_init(void) {
     return 0;
 }
 
+/* A FLOAT value's image in a STATIC INITIAL, as hexadecimal floating
+ * point: n = 8 long, n = 4 short (pli_lower.h, image_float).  The front
+ * end gives the value as the host's double.  An IEEE double's 53 bits
+ * fit a long fraction's 56 exactly, so the long image is the double's
+ * own value; a short one keeps the first 24 bits of the fraction,
+ * truncated, as an STE of the long value would.  The text the constant was
+ * written in has been rounded to a double on the way; s370_hfp.h's
+ * conversion from text, which FORTRAN H's constants agree with, would
+ * avoid that rounding, and the front end does not keep the text.  On
+ * MVS the host's double is HFP already. */
+static void pli_s370_float_image(unsigned char *o, double d, int n) {
+#ifdef __MVS__
+    if (n == 8) memcpy(o, &d, 8);
+    else memcpy(o, &d, 4);
+#else
+    int e;
+    int ex;
+    int neg;
+    double m;
+    double f;
+    unsigned int hi;
+    unsigned int lo;
+    int k;
+    for (k = 0; k < n; k++) o[k] = 0;
+    if (d == 0.0) return;
+    neg = d < 0.0;
+    if (neg) d = -d;
+    m = frexp(d, &e);                  /* d = m * 2^e, 1/2 <= m < 1 */
+    ex = e >= 0 ? (e + 3) / 4 : -((-e) / 4);    /* the least ex with 4ex >= e */
+    f = ldexp(m, e - 4 * ex);          /* d = f * 16^ex, 1/16 <= f < 1: exact */
+    if (ex + 64 > 127) { pl_error_at(wl_line, "a FLOAT constant past S/370's range"); return; }
+    if (ex + 64 < 0) return;           /* past the smallest: zero */
+    f = ldexp(f, 24);
+    hi = (unsigned int)f;              /* the fraction's first 24 bits */
+    lo = (unsigned int)ldexp(f - (double)hi, 32);   /* and the next 32: exact */
+    o[0] = (unsigned char)((neg ? 0x80 : 0) | (ex + 64));
+    o[1] = (unsigned char)(hi >> 16);
+    o[2] = (unsigned char)(hi >> 8);
+    o[3] = (unsigned char)hi;
+    if (n == 8) {
+        o[4] = (unsigned char)(lo >> 24);
+        o[5] = (unsigned char)(lo >> 16);
+        o[6] = (unsigned char)(lo >> 8);
+        o[7] = (unsigned char)lo;
+    }
+#endif
+}
+
+/* A character's code on the system: Hercules' default code page, which
+ * its card reader and printers translate by -- 1047's, but for the
+ * vertical bar, X'6A' -- as pasc370 has it (gen.pas, initebc) and as
+ * string constants are written (s370_ebc_odd: as370's code page 037
+ * agrees but for [ ] ^ |).  For the bytes the front end lays into a
+ * STATIC image itself (pli_lower.h, image_char).  A character outside
+ * ASCII's printable ones is '?', as in a string constant.  On MVS the
+ * compiler's characters are the system's already. */
+static const unsigned char pli_s370_ebc[95] = {
+    0x40, 0x5A, 0x7F, 0x7B, 0x5B, 0x6C, 0x50, 0x7D, 0x4D, 0x5D, 0x5C, 0x4E,
+    0x6B, 0x60, 0x4B, 0x61, 0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7,
+    0xF8, 0xF9, 0x7A, 0x5E, 0x4C, 0x7E, 0x6E, 0x6F, 0x7C, 0xC1, 0xC2, 0xC3,
+    0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6,
+    0xD7, 0xD8, 0xD9, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xAD,
+    0xE0, 0xBD, 0x5F, 0x6D, 0x79, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+    0x88, 0x89, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0xA2,
+    0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xC0, 0x6A, 0xD0, 0xA1,
+};
+static int pli_s370_char_image(int c) {
+#ifdef __MVS__
+    return c;
+#else
+    if (c < 32 || c > 126) return 0x6F;
+    return pli_s370_ebc[c - 32];
+#endif
+}
+
 /* A unit's storage is on the PL/I stack, a frame an activation, when
  * the procedure is RECURSIVE (G 6.3.1: only such a procedure may be
  * active twice at once); otherwise it is a static area, as fort370's

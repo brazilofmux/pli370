@@ -3,7 +3,10 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `214d6ffe` on 2026-12-01, its milestone P1.
+the SLOW-32 tree's commit `8a91f40a` on 2026-12-01: its milestone P2
+(PL/I's data) and P3a-b (up-level references, functions returning
+strings), with the S/370 hooks this side asked for.  First taken at
+`214d6ffe`, its milestone P1, and again at `96421976`, the same day.
 It is a copy, not a submodule: the S/370 port must be able to change
 without breaking SLOW-32, and the other way round.  Front-end fixes are
 made in pli first, gated there (`pli/tests/run-tests.sh`), and pulled
@@ -13,7 +16,7 @@ here by hand; each pull updates the commit and the table below.
 |---|---|
 | `src/pli.c`, `src/pli_*.h`, `src/pli_lexer.rl`, `src/gen_lexer.sh` | `pli/src/` -- the front end, unchanged |
 | `src/pli_lexer_gen.c` | `pli/src/`, generated there from the `.rl`; regenerate with `src/gen_lexer.sh` |
-| `tests/p1`, `tests/refuse`, `tests/run-tests.sh` | `pli/tests/`: the programs, their SLOW-32 output (`.expected`), what PL/I (F) (`.plif`) and Iron Spring (`.iron`) printed for them, and `ORACLE-NOTES` |
+| `tests/p1`, `tests/p2`, `tests/p3`, `tests/refuse`, `tests/run-tests.sh` | `pli/tests/`: the programs, their SLOW-32 output (`.expected`), what PL/I (F) (`.plif`) and Iron Spring (`.iron`) printed for them, and `ORACLE-NOTES` |
 | `tools/plfrun`, `tools/isrun`, `tools/ironspring.Containerfile`, `tools/README.md` | `pli/tools/`: the oracle runners |
 | `ref/slow32/` | `pli/runtime/libpli.c`, `pli/runtime/build.sh`, `pli/build.sh`, `pli/compile.sh`, `pli/README.md`, `pli/docs/impl.md`, as they were: the reference for `runtime/` and the build here |
 
@@ -79,23 +82,21 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `214d6ffe`,
-but for `src/pli.c`'s back-end selection (`docs/FRONTEND-NOTES.md`)
-and `src/pli_lexer_gen.c`'s `#line` directives, which pli's named by
-the path of the tree it was generated in; here it is generated from
-inside `src/` (`cd src && ragel -G2 -o pli_lexer_gen.c pli_lexer.rl`),
-so they name the `.rl` relatively.  Its SHA-256 at the copy (those
-two files' before the changes):
+The copied front end is byte-identical to its original at `8a91f40a`,
+but for `src/pli.c`'s back-end selection (`docs/FRONTEND-NOTES.md`).
+Its SHA-256 at the copy (`src/pli.c`'s before that change):
 
 ```
-065d652b5fd1f00d3e7c9d8c4b0730ecb2a3508cda3623e0fd68b19c2ebd2c94  src/gen_lexer.sh
-fba7c2fd87ccbb340ced9a4bfbe4b3347aa6ee0cca27e91747cd0646129b37fe  src/pli_lexer_gen.c
+6b19dd191f31ae0bd26198d5dccc77aad26793817e55ee5b9136781dc297a8be  src/gen_lexer.sh
+d5c6b14667c1e4507189cad08f7bd8f92d4f4ee770cabe2c68427fb1d48a652f  src/pli_lexer_gen.c
 4928ee115727c92a04630817930ebfa5a62f720528149eb00180ea8897b97b7f  src/pli_lexer.rl
-34a9a46ce2ccbcc42fe1cf68fe07339a6b938ca910d1765785213fe425394ddc  src/pli_lower.h
-9139971aa6f50f27cb3416012615c89d259a003f22aa0d293762a8d949346bbc  src/pli_parse.h
-cd985358771795b246d6191301df022f48ee7c92dfec2c6f2f745393b46ce455  src/pli_stmt.h
-ceec6ce30212b62b6627d1c8a1c126f9fd5ea8bbbefe47bd0e988d3c11f52479  src/pli_walk.h
-7e5c5d0e09be0d95a8259815a6886b2d48b49c4e132d931a8e1ba97d0d6c178f  src/pli.c
+0e851976e6bb35204da1c687a0f98eed243823eda959cf88295c38e6b25e397c  src/pli_bits.h
+21184a7052487d6fa4375c695eebcac6fa6cb6ca7113c894073726e7f66f6684  src/pli_float.h
+c27c0641490ff0c31e492f136f9b0554888545e559795a7c1270d10991a01b41  src/pli_lower.h
+bbf015327aeadc336b51fbd3b119ae91488e50df4edd2b242a840057e0691a71  src/pli_parse.h
+141dae83c636310903c4a83a07954324fd573af4192f5bcd3ac06b72a2402a4d  src/pli_stmt.h
+c51d3555944dae688b04c68c31e26923aca1ba5db430ad26d380c2c6efc1c861  src/pli_walk.h
+8e99a7e5a9df65a03c698fb2deeed9423d8f36cfad88b6e04976c20dd06ea9b2  src/pli.c
 ```
 
 To see what pli has changed since:

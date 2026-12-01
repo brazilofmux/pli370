@@ -2066,6 +2066,9 @@ static void s370_ccall(int i) {
 #define S370_DOP_SUB 1
 #define S370_DOP_MUL 2
 #define S370_DOP_DIV 3
+#define S370_DOP_NEG 7
+#define S370_DOP_ABS 8
+#define S370_DOP_MOVE 13   /* an assignment: to the target's precision and scale */
 static int s370_dec_const(int v, int *c) {
     int root;
     return v >= 0 && bg_const_imm_inst(v, c, &root) && hi_inst_remat(root);
@@ -2092,7 +2095,32 @@ static int s370_dec_inline(int i) {
     if (h_val[i] != 8) return 0;
     if (!s370_dec_const(h_carg[base], &op) || !s370_dec_const(h_carg[base + 2], &rd) ||
         !s370_dec_const(h_carg[base + 4], &ad) || !s370_dec_const(h_carg[base + 6], &bd)) return 0;
-    if (op < S370_DOP_ADD || op > S370_DOP_DIV) return 0;
+    if ((op < S370_DOP_ADD || op > S370_DOP_DIV) && op != S370_DOP_NEG && op != S370_DOP_ABS && op != S370_DOP_MOVE) return 0;
+    if (op == S370_DOP_NEG || op == S370_DOP_ABS || op == S370_DOP_MOVE) {
+        /* one operand: ZAP, SRP to the result's scale (down truncates),
+         * the sign turned or cleared, ZAP to the result's length -- which
+         * makes a zero positive, as the run time's pack does */
+        int sh;
+        pr = rd & 255; qr = (rd >> 8) & 255;
+        pa = ad & 255; qa = (ad >> 8) & 255;
+        if (pr < 1 || pr > 31 || pa < 1 || pa > 15) return 0;
+        sh = qr - qa;
+        if (sh > 0 && pa + sh > 30) return 0;
+        if (sh < -30) return 0;
+        lr = pr / 2 + 1; la = pa / 2 + 1;
+        s370_dec_addr(14, base + 3);
+        s370_dec_addr(1, base + 1);
+        f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(la); f_s(",14)"); asm_ins("ZAP", s370_line, 6);
+        if (sh != 0) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(sh > 0 ? sh : 64 + sh); f_s(",0"); asm_ins("SRP", s370_line, 6); }
+        if (op != S370_DOP_MOVE) {
+            /* ZAP's signs are C and D: the low bit is the sign */
+            f_reset(); f_s(s370_hdr(S370_HDR_DWRK + 15)); f_s(op == S370_DOP_NEG ? ",X'01'" : ",X'FE'");
+            asm_ins(op == S370_DOP_NEG ? "XI" : "NI", s370_line, 4);
+        }
+        f_reset(); f_s("0("); f_n(lr); f_s(",1),"); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
+        s370_scache_clear();
+        return 1;
+    }
     pr = rd & 255; qr = (rd >> 8) & 255;
     pa = ad & 255; qa = (ad >> 8) & 255;
     pb = bd & 255; qb = (bd >> 8) & 255;

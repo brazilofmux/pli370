@@ -1,0 +1,10 @@
+ FLT: PROCEDURE OPTIONS(MAIN);
+    DECLARE (X, S) FLOAT DECIMAL(16);
+    DECLARE I FIXED BINARY(31);
+    S = 0;
+    DO I = 1 TO 400000;
+       X = I;
+       S = S + SQRT(X) / (X + 1.0E0);
+    END;
+    PUT SKIP LIST(S);
+ END FLT;

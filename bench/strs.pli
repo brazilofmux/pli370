@@ -1,0 +1,14 @@
+ STRS: PROCEDURE OPTIONS(MAIN);
+    DECLARE S CHARACTER(100) VARYING;
+    DECLARE T CHARACTER(10);
+    DECLARE (I, N) FIXED BINARY(31);
+    N = 0;
+    DO I = 1 TO 200000;
+       S = 'ABCDEFGHIJ';
+       S = S || 'KLMNOPQRST' || S;
+       T = SUBSTR(S, 5, 10);
+       N = N + INDEX(S, 'QRS') + LENGTH(S);
+       IF T = 'EFGHIJKLMN' THEN N = N + 1;
+    END;
+    PUT SKIP LIST(N);
+ END STRS;

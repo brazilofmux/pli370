@@ -219,7 +219,19 @@ BINARY (`s370_dec_inline2`): CP on the operands aligned, its condition
 code made -1, 0 or 1 by BALR 15,0 and shifts, without a branch; CVD
 and SRP up; SRP down and CVB, for an integer part of nine digits at
 most (past that the run time, which wraps where CVB would trap).
-`tests/s370/decin.pli` holds them at their edges to G's answer.  FLOAT's conversions are
+`tests/s370/decin.pli` holds them at their edges to G's answer.
+And assignment (the run time's MOVE: to the target's precision and
+scale), negation and ABS, each a ZAP, an SRP and a turned or cleared
+sign.
+
+**Against PL/I (F)** (`bench/bench.sh`, `bench/results-2026-12-01.txt`):
+five programs of a checksum each, the GO step's CPU on TK5, (F) at its
+default and at OPT=2.  Recursion is six times faster here (a frame on
+the PL/I stack against (F)'s run-time DSA management), an integer sieve
+level, decimal arithmetic 1.6 times slower (it was thirteen before the
+assignments were in line), and strings and FLOAT with SQRT six and
+seven times slower: their operations are calls of the C run time where
+(F) works in line.  Those two are next.  FLOAT's conversions are
 exact on HFP: out through fort370's `f77dtoa.c`, in through
 `s370_hfp.h` (`runtime/port.py`); 204 values printed at six precisions
 on the guest match their exact decimal expansions rounded half up, and

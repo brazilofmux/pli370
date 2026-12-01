@@ -1,0 +1,15 @@
+ DECSUM: PROCEDURE OPTIONS(MAIN);
+    DECLARE (A, T) FIXED DECIMAL(15,2);
+    DECLARE R FIXED DECIMAL(7,4);
+    DECLARE C FIXED DECIMAL(3,2);
+    DECLARE I FIXED BINARY(31);
+    T = 0;
+    A = 0;
+    C = 0.01;
+    R = 1.0001;
+    DO I = 1 TO 300000;
+       A = A + C;
+       T = T + A * R;
+    END;
+    PUT SKIP LIST(A, T);
+ END DECSUM;

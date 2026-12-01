@@ -48,4 +48,23 @@
        I = A;
        PUT LIST(I);
     END;
+    /* negation, ABS, and assignment across scales */
+    A = 2.50;
+    C = -A;
+    PUT SKIP LIST(C, -C, ABS(C), ABS(A));
+    A = 0;
+    C = -A;
+    PUT SKIP LIST(C, ABS(C), -C = 0);
+    C = 12.345;
+    A = C;
+    PUT SKIP LIST(A);
+    C = -12.349;
+    A = C;
+    PUT SKIP LIST(A);
+    B = 12;
+    C = B;
+    PUT SKIP LIST(C);
+    D = 123456;
+    B = D;
+    PUT SKIP LIST(B);
  END DECIN;

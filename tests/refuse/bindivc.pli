@@ -1,0 +1,6 @@
+ /* EXPECT: FIXED BINARY with a fraction */
+ BINDIVC: PROCEDURE OPTIONS(MAIN);
+    DECLARE T FIXED;
+    T = 1234;
+    PUT LIST(T / 10);
+ END BINDIVC;

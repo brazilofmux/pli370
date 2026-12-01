@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `e77c9038` on 2026-12-01: its milestones P2
+the SLOW-32 tree's commit `ecea0844` on 2026-12-01: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -14,7 +14,13 @@ arrays of structures, BASED extents by expressions), with the S/370 forms this s
 FLOAT, FLOAT constants as their text, STATIC images in S/370's bytes,
 binary constants apart from text).  Taken first at `214d6ffe`, its
 milestone P1, then at `96421976`, `8a91f40a`, `ae945b3c`, `188b2639`,
-`9ec24657`, `e656fad5`, `5ee7e166`, `f066a8a5`, `41e3bd37` and `0a4e2761`, the same day.
+`9ec24657`, `e656fad5`, `5ee7e166`, `f066a8a5`, `41e3bd37`, `0a4e2761` and
+`e77c9038`, the same day.  At `ecea0844` (P7's first): external names of
+any length, which the back end hashes, and G's default base, BINARY
+(4.5.5.3 Step 2.1: FIXED alone is FIXED BINARY(15)), which changed
+nothing any test here compiles to; `tests/p7` and `tests/refuse/bindivc`
+came with it, and `tests/refuse/nomain` and `replace`, which pli
+dropped at its P6, went.
 `ref/slow32/libpli.c`, the run time's reference, is at `f7e3622c`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
 for a decimal result past its precision), neither of which changed
@@ -114,7 +120,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `e77c9038`,
+The copied front end is byte-identical to its original at `ecea0844`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -127,10 +133,10 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 0e851976e6bb35204da1c687a0f98eed243823eda959cf88295c38e6b25e397c  src/pli_bits.h
 4a0a734451be49b566c8500100e58b064c01ed3dab6af82dc8423132cf352ec9  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-008da7f4282b877a88527fcb87a177d1f822ca3f35564ede62409ed8e4447c3d  src/pli_lower.h
+0dfeb8f4a024b076da4ac855aa45d8c447c31a415703289825071007d4eeba9f  src/pli_lower.h
 a38848ab64681b75c136339d59b3ecdc88a221b7db5e8da62b8c8b3df918ee09  src/pli_parse.h
 d7441b0d8634183ecc8c0da63b47588ded4245faf9873c311721d1db1219f2ea  src/pli_stmt.h
-63bbc3a3b2570e2e2d8112296fcb8824229f8255126bb9cbd9cb4ba3df1a046d  src/pli_walk.h
+084de71d6668353087d49d0e90af8c40cdec94ee6204bc9d530a89f89c813b97  src/pli_walk.h
 3a94f1254687656ba45aca66d3d9870ec842fb8c23f66cbe6d776e08d4aaa096  src/pli.c
 ```
 

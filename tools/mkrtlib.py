@@ -217,7 +217,7 @@ def test_objects(work):
     """Every test program, compiled and assembled here: (name, object)."""
     progs = []
     srcs = sorted(glob.glob(os.path.join(REPO, 'tests', 'p[0-9]*', '*.pli')) + glob.glob(os.path.join(REPO, 'tests', 's370', '*.pli')) +
-                  glob.glob(os.path.join(REPO, 'tests', 'p3', 'lib', '*.pli')) + glob.glob(os.path.join(REPO, 'bench', '*.pli')))
+                  glob.glob(os.path.join(REPO, 'tests', 'p[0-9]*', 'lib', '*.pli')) + glob.glob(os.path.join(REPO, 'bench', '*.pli')))
     for src in srcs:
         a = os.path.join(work, 'chk.asm')
         o = os.path.join(work, 'chk.o')

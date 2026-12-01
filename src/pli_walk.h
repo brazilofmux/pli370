@@ -380,7 +380,11 @@ static void sym_type(Sym *s, Attr *a, int line) {
         return;
     }
     scale = (a->has & AT_FLOAT) ? AT_FLOAT : AT_FIXED;
-    base = (a->has & AT_BINARY) ? AT_BINARY : AT_DECIMAL;
+    /* G 4.5.5.3 Step 2.1: FIXED and BINARY where neither of their
+     * kind is given -- FIXED alone is FIXED BINARY, DECIMAL(14) is
+     * FIXED DECIMAL(14), FLOAT is FLOAT BINARY.  (IBM's compilers
+     * make the base DECIMAL; G does not.) */
+    base = (a->has & AT_DECIMAL) ? AT_DECIMAL : AT_BINARY;
     if (a->has & AT_AREA) {
         int n;
         memset(&s->ty, 0, sizeof(s->ty));
@@ -611,7 +615,6 @@ static void env_stmt(Blk *b, Ast *s) {
                     /* below */
                 } else if (v->kind == SK_VAR) {
                     if (v->sc != SC_STATIC) pl_error_at(d->line, "an EXTERNAL variable is STATIC (G 4.x)");
-                    if (strlen(v->name) > 8) pl_error_at(d->line, "an external name is at most 8 characters (pli370's linkage editor)");
                     v->isext = 1;
                 }
             }
@@ -620,10 +623,7 @@ static void env_stmt(Blk *b, Ast *s) {
                  * kept in; EXTERNAL unless INTERNAL (G 4.5.5), one for
                  * every compilation, by its name */
                 v->sc = SC_STATIC;
-                if (!(d->a.has & AT_INTERNAL)) {
-                    v->isext = 1;
-                    if (strlen(v->name) > 8) pl_error_at(d->line, "an external name is at most 8 characters (pli370's linkage editor)");
-                }
+                if (!(d->a.has & AT_INTERNAL)) v->isext = 1;
             }
             if (b->node && b->node->k == S_PACKAGE && v->kind == SK_VAR && v->sc != SC_STATIC && v->sc != SC_BASED)
                 pl_error_at(d->line, "a package holds STATIC and BASED variables and constants (G App. B.3 item 6)");
@@ -739,9 +739,9 @@ static char *pl_strcat3(char *a, char *b, char *c) {
     return p;
 }
 
-/* An external procedure links by its name, which must fit the S/370
- * linkage editor (8 characters); an internal one by HOST.NAME, local
- * to the object. */
+/* An external procedure links by its name, of any length (pli370's
+ * back end hashes one past 8 characters); an internal one by
+ * HOST.NAME, local to the object. */
 static int pkg_exports(Ast *pkg, char *name) {
     Ast *e;
     if (pkg->hasargs == 2) return 1;
@@ -756,11 +756,7 @@ static char *proc_link(Ast *proc, Blk *b) {
         if (!pkg_exports(b->node, proc->lbl[0])) return pl_strcat3(b->link, ".", proc->lbl[0]);
         b = pl_outer;
     }
-    if (b == pl_outer) {
-        if (strlen(proc->lbl[0]) > 8)
-            pl_error_at(proc->line, "an external name is at most 8 characters (pli370's linkage editor)");
-        return proc->lbl[0];
-    }
+    if (b == pl_outer) return proc->lbl[0];
     return pl_strcat3(b->proc->blk->link, ".", proc->lbl[0]);
 }
 
@@ -1142,7 +1138,6 @@ static void entry_decl(Blk *b, Decl *d) {
     Sym *p;
     p = new_sym(b, d->name, SK_PROC, d->line);
     p->ty.k = TK_ENTRY;
-    if (strlen(d->name) > 8) pl_error_at(d->line, "an external name is at most 8 characters (pli370's linkage editor)");
     p->proc = entry_shape(d, b);
     p->link = d->name;
 }

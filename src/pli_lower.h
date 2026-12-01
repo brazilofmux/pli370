@@ -1644,7 +1644,13 @@ static Val ex_arith2(int op, Val x, Val y) {
         break;
     case T_SLASH:
         if (k == TK_FIXBIN) {
-            w_error("/ between FIXED BINARY operands is not Subset G (G 9.4.2.5): DIVIDE or MOD");
+            /* both FIXED BINARY: 9.4.2.5's constraint; one an integral
+             * decimal: the quotient is FIXED BINARY with a scale of
+             * N-p+q-s, and a scale is FIXED DECIMAL's alone (App. D.5.1) */
+            if (x.t.k == TK_FIXBIN && y.t.k == TK_FIXBIN)
+                w_error("/ between FIXED BINARY operands is not Subset G (G 9.4.2.5): DIVIDE or MOD");
+            else
+                w_error("this / is FIXED BINARY with a fraction, not Subset G (G 9.4.2.5, App. D.5.1): DIVIDE or MOD");
             return v_bad();
         }
         r.p = N_FIXDEC;

@@ -29,11 +29,11 @@ What differs:
   first 256K (S1).
 - DATE and TIME from time(): libc370 has no gettimeofday, so the
   milliseconds are 000.
-- A FIXED BINARY value is 32 bits: fix_chars takes a long.  Packed
-  decimal's conversions keep their long long, which needs cc370's
-  64-bit millicode and which fort370 found unreliable on the guest;
-  that, and FLOAT's printing through libc370's printf (inexact for
-  hexadecimal floating point), are P2's on S/370, not ported yet.
+- 64-bit arithmetic stays: fix_chars takes a long long, which a
+  FIXED DECIMAL(15) needs (fort370 found cc370's long long unreliable
+  in one conversion of its own; tests/p2/decimal.pli holds these).
+  FLOAT's printing through libc370's printf (inexact for hexadecimal
+  floating point) is not ported yet.
 """
 import re, sys
 
@@ -109,20 +109,6 @@ rep('''    if (pli_sysprint.col > 0) put_linemark(&pli_sysprint);
     fflush(stdout);''', '''    if (pli_sysprint.col > 0) put_linemark(&pli_sysprint);
     if (pli_lnn > 0) pli_record(&pli_sysprint);
     fflush(stdout);''')
-
-# 32-bit FIXED BINARY values
-rep('''static int fix_chars(char *buf, long long v, int p, int q) {''',
-    '''static int fix_chars(char *buf, long v, int p, int q) {''')
-i = s.index('static int fix_chars(char *buf, long v')
-j = s.index('\n}\n', i)
-body = s[i:j]
-for a, b in (('    unsigned long long u;\n', '    unsigned long u;\n'),
-             ('    u = neg ? (unsigned long long)(-(v + 1)) + 1 : (unsigned long long)v;',
-              '    u = neg ? (unsigned long)(-(v + 1)) + 1 : (unsigned long)v;')):
-    if body.count(a) != 1:
-        sys.exit(f'port.py: expected 1 of {a!r} in fix_chars')
-    body = body.replace(a, b)
-s = s[:i] + body + s[j:]
 
 # DATE and TIME: seconds from time()
 rep('#include <sys/time.h>\n', '')

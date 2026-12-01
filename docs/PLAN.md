@@ -196,13 +196,19 @@ in the system's code page (X'AD', X'BD', X'5F', X'6A' for `[ ] ^ |`,
 as pasc370 has them), so `chars` prints its brackets.
 
 **The pull of P2** (2026-12-01; PROVENANCE.md, `8a91f40a`): pli's
-data -- FIXED DECIMAL packed, FLOAT, BIT, structures -- and P3a-b.  P1
-and `tests/s370` all pass on MVS as before; `tests/p2` is the next
-work, with what pli asks of S/370 named in FRONTEND-NOTES.md: in-line
-AP/SP/MP/DP/ZAP/CP for `pli_dec` (packed constants now reach the back
-end as raw bytes), long FLOAT as one value (pli to supply the native
-form), and the run time's FLOAT and decimal conversions exact on HFP
-and without cc370's 64-bit arithmetic (`runtime/port.py`).
+data -- FIXED DECIMAL packed, FLOAT, BIT, structures -- and P3a-b.  On
+MVS: all of `tests/p1`, `tests/s370` and `tests/p3` (functions
+returning strings; up-level references by pli's static link, on S1's
+frames with nothing added), and `tests/p2` but for long FLOAT, which
+waits on pli's native form (FRONTEND-NOTES.md).  What it took here:
+the run time's FIXED DECIMAL conversions keep their 64-bit arithmetic
+(a 32-bit `fix_chars` had cut a DECIMAL(15)); `memmove`, which pli
+calls for a structure's assignment, by C's convention; and internal
+procedures named `#` and a hash of HOST.NAME, since eight characters
+of HOST.NAME are not unique (and IFOX00 takes no dot).  Still to do:
+in-line AP/SP/MP/DP/ZAP/CP for `pli_dec`, as cobc370 emits them (the
+run time's decimal is correct, and slow); FLOAT's printing exact on
+HFP (libc370's printf is not; fort370's `f77dtoa.c` is the model).
 
 **S2 -- up-level references and non-local GO TO**, designed with pli's
 P3.

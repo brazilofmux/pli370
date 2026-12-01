@@ -268,17 +268,17 @@ void pli_put_bit1(struct pli_file *f, int v) {
  * the pictures '(2)B(p)-9', '-9V.(q)9' for p = q, 'B(n)-9V.(q)9'
  * with n = p-q otherwise.  The digits drift: leading zeros blank, the
  * sign just before the first digit. */
-static int fix_chars(char *buf, long v, int p, int q) {
+static int fix_chars(char *buf, long long v, int p, int q) {
     char d[40];
     int nd;
     int w;
     int neg;
-    unsigned long u;
+    unsigned long long u;
     int i;
     int k;
     int ip;    /* drifting integer positions */
     neg = v < 0;
-    u = neg ? (unsigned long)(-(v + 1)) + 1 : (unsigned long)v;
+    u = neg ? (unsigned long long)(-(v + 1)) + 1 : (unsigned long long)v;
     nd = 0;
     do { d[nd++] = (char)('0' + u % 10); u = u / 10; } while (u);
     while (nd < q + 1) d[nd++] = '0';     /* the 9 before V, and the fraction */

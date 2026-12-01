@@ -6,9 +6,11 @@
 # passes too ("= G"), framed as the printer frames it: SYSPRINT starts
 # at the top of a page, which the printer file shows as a line end
 # before the first line, and the job's next data set's page eject as
-# one after the last.  A NAME.exp370 is MVS's own answer, where EBCDIC
+# one after the last, and without trailing blanks, which the printer
+# drops.  A NAME.exp370 is MVS's own answer, where EBCDIC
 # or the hexadecimal floating point legitimately change one; it wins.
-# A program with none of them is skipped.  Every program, or the NAMEs
+# The reasons for each are in tests/EXP370-NOTES.  A program with none
+# of them is skipped.  Every program, or the NAMEs
 # given.
 set -uo pipefail
 T="$(cd "$(dirname "$0")" && pwd)"
@@ -54,7 +56,7 @@ for src in "${run[@]}"; do
     if [ -f "$d/$n.plif" ] && cmp -s "$d/$n.plif" "$OUT/$N.out"; then
         pass=$((pass + 1)); continue
     fi
-    { echo; cat "$d/$n.expected"; echo; } > "$OUT/$n.g" 2>/dev/null
+    { echo; cat "$d/$n.expected"; echo; } 2>/dev/null | sed 's/ *$//' > "$OUT/$n.g"
     if [ -f "$d/$n.expected" ] && cmp -s "$OUT/$n.g" "$OUT/$N.out"; then
         if [ -f "$d/$n.plif" ]; then echo "pass $n = G (PL/I (F) parts: ORACLE-NOTES)"
         else echo "pass $n = G"; fi

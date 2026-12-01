@@ -178,6 +178,7 @@ static int s370_rt_is_c(char *name) {
     if (name == 0) return 0;
     if (strncmp(name, "f77_", 4) == 0 || strncmp(name, "f77i_", 5) == 0) return 1;
     if (strncmp(name, "pli_", 4) == 0) return 1;     /* pli370 */
+    if (strcmp(name, "memmove") == 0) return 1;      /* pli370: a structure's assignment */
     if (strcmp(name, "exit") == 0) return 1;
     return s370_rt_libm(name);
 }

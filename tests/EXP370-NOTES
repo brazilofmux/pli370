@@ -1,0 +1,6 @@
+# Where MVS's answer is held instead of the oracles' (NAME.exp370 beside
+# NAME.pli, which tests/run370.sh prefers), and why.  Each was MVS's own
+# output, checked to differ from G's (SLOW-32's, .expected) and PL/I
+# (F)'s (.plif) only as said here; one line per file, the reason after.
+p2/bits.exp370 UNSPEC(N) of a FIXED BINARY(31) is the word big-endian, as PL/I (F) has it (ORACLE-NOTES, G 1.5.2 items 10, 11); LENGTH and INDEX print as pli's FIXED BINARY(31), not PL/I (F)'s (15) (p1 ORACLE-NOTES)
+p2/g87.exp370 U.B, the BIT(32) a UNION lays over FIXED BINARY(31) U.W = 1, shows the word big-endian (G 1.5.2 items 10, 11, as bits.exp370)

@@ -47,13 +47,16 @@ page.
 structures) with P3's first parts, pulled at `96421976` and again at
 `8a91f40a`, with the hooks this side asked for: STATIC images in the
 target's byte order and codes, packed and BIT constants apart from
-text.  Every program of `tests/p1` and `tests/s370` runs on MVS to its
-oracle's answer (`tests/run370.sh`: 15, 6 of them byte for byte
-PL/I (F)'s, the rest G's where PL/I (F) parts from G or cannot take
-the program), and of `tests/p2`'s nine, `decbifs` and `strings`.  The
-rest of P2 on S/370 is next: packed decimal in line, long FLOAT as
-one value (asked of pli: `docs/FRONTEND-NOTES.md`), BIT and
-structures; then S2, whose `tests/p3/uplevel.pli` fails today.
+text.  Of the 25 programs in `tests/`, 23 run on MVS to their
+oracle's answer (`tests/run370.sh`): 6 byte for byte PL/I (F)'s, 2
+MVS's own where UNSPEC shows a word big-endian (`tests/EXP370-NOTES`),
+the rest G's where PL/I (F) parts from G or cannot take the program --
+decimal, BIT strings, structures, functions returning strings, and
+up-level references (pli's static link, on S1's frames unchanged)
+among them.  The two others are long FLOAT, which pli makes as
+SLOW-32's word pairs; the native form is asked of it
+(`docs/FRONTEND-NOTES.md`).  Next: packed decimal in line, and
+FLOAT's printing exact on HFP.
 
     make                  # out/pli: PL/I in, IFOX00 assembler out
     make runtime          # out/rt/plirt.o, by cc370

@@ -39,7 +39,25 @@ def sh(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 def build(src, name, work):
-    """src -> work/NAME.xmit; None, or what went wrong"""
+    """src -> work/NAME.xmit; None, or what went wrong.  A .c source
+    is a C program linked with the run time (a test of the run time
+    itself), and a .xmit a module linked elsewhere, as pasc370's
+    run370.py takes them."""
+    if src.endswith('.xmit'):
+        # a module linked elsewhere: its member is its file's name
+        import shutil
+        dst = os.path.join(work, name + '.xmit')
+        if os.path.abspath(src) != os.path.abspath(dst): shutil.copy(src, dst)
+        return None
+    if src.endswith('.c'):
+        rt = [os.path.join(ROOT, 'out', 'rt', f) for f in RT]
+        xmit = os.path.join(work, name + '.xmit')
+        if os.path.exists(xmit): os.remove(xmit)
+        r = sh(['cc370', '-O1', '-o', name, os.path.abspath(src)] + rt +
+               ['-Wl,--sparse-text', '-flinker-output=xmit'], cwd=work)
+        if r.returncode != 0 or not os.path.exists(xmit):
+            return 'cc370: ' + r.stdout[-2000:] + r.stderr[-2000:]
+        return None
     asm = os.path.join(work, name + '.asm')
     if os.path.exists(asm): os.remove(asm)
     r = sh([PLI, src, asm])

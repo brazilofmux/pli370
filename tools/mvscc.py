@@ -8,14 +8,15 @@ out/mvs/PLI370.xmit (make mvs) is put aboard as tools/run370.py puts a
 program (fort370's HEXIN, RECEIVE).  For each program a step runs it
 with the source as SYSIN (cards, as a user on MVS gives it) and SYSPUNCH
 to a data set of cards, which the next step prints between markers;
-SYSTERM's messages come back the same way.  DIR/NAME.asm (NAME the program's
+SYSTERM's messages come back the same way; a program with %INCLUDE has
+the .inc files beside it as a PDS at SYSLIB.  DIR/NAME.asm (NAME the program's
 path, tests_p1_sieve) is what PLI370 wrote, DIR/NAME.host what out/pli-guest -- the host compiler with the
 guest's table sizes, F77_ROOM=1 -- writes for the same source, both
 without trailing blanks, and the two must be the same: the proof that
 the compiler on MVS is the compiler (fort370's bench/port-sweep.py is
 the model).
 """
-import importlib.util, os, re, subprocess, sys
+import glob, importlib.util, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location('run370', os.path.join(ROOT, 'tools', 'run370.py'))
@@ -55,12 +56,27 @@ def main():
                 f"//SYSUT1   DD DUMMY,DCB=(RECFM=FB,LRECL=80,BLKSIZE=3120)\n"
                 f"//SYSUT2   DD DSN=&&PCH{k},DISP=(NEW,PASS),UNIT=SYSDA,\n"
                 f"//            SPACE=(CYL,(5,5)),DCB=(RECFM=FB,LRECL=80,BLKSIZE=3120)\n")
+        # %INCLUDE's texts: the .inc files beside the program, a PDS at
+        # SYSLIB, a member each (DEFS.inc DEFS), as tools/clg370.py
+        incs = sorted(glob.glob(os.path.join(os.path.dirname(p), '*.inc')))
+        syslib = '%INCLUDE' in open(p).read().upper() and incs
+        if syslib:
+            jcl += (f"//N{k}       EXEC PGM=IEBUPDTE,PARM=NEW\n"
+                    "//SYSPRINT DD DUMMY\n"
+                    f"//SYSUT2   DD DSN=&&INC{k},DISP=(NEW,PASS),UNIT=SYSDA,\n"
+                    "//            SPACE=(TRK,(5,5,5)),DCB=(RECFM=FB,LRECL=80,BLKSIZE=3120)\n"
+                    "//SYSIN    DD *\n")
+            for f in incs:
+                jcl += f"./ ADD NAME={os.path.basename(f).split('.')[0].upper()[:8]}\n"
+                jcl += ''.join(l[:80] + '\n' for l in open(f).read().splitlines())
+            jcl += "./ ENDUP\n/*\n"
         jcl += (f"//C{k}       EXEC PGM=PLI370,REGION=8192K,COND=EVEN\n"
                 f"//STEPLIB  DD DSN=HERC01.PLI370.L0,DISP=SHR\n"
                 f"//SYSPUNCH DD DSN=&&PCH{k},DISP=(OLD,PASS)\n"
                 f"//SYSPRINT DD SYSOUT=Z\n"
                 f"//SYSTERM  DD SYSOUT=Z\n"
                 f"//SYSUDUMP DD {os.environ.get('DUMP', 'DUMMY')}\n"
+                + (f"//SYSLIB   DD DSN=&&INC{k},DISP=(OLD,DELETE)\n" if syslib else "") +
                 f"//SYSIN    DD *\n")
         for line in open(p).read().splitlines():
             if len(line) > 80: sys.exit(f'mvscc.py: {p}: a line past column 80, which a card cannot hold')

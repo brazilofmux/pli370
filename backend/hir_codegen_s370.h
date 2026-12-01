@@ -4747,6 +4747,19 @@ static void gen_program(Node *prog) {
         int has_main;
         has_main = 0;
         for (u = 0; u < f77_nunit; u++) if (f77_ukind[u] == F77_UNIT_PROGRAM) has_main = 1;
+        /* pli370: the compilation with OPTIONS(MAIN) has the C entry,
+         * `main'; its deck carries PLI@GO as fort370's F77@GO, which
+         * takes @@CRT0 in from PLIRT by automatic call */
+        for (fn = prog->body; fn; fn = fn->next) if (strcmp(fn->name, "main") == 0) has_main = 2;
+        if (has_main == 2) {
+            asm_stmt("PLI@GO", "CSECT", "");
+            asm_stmt("", "L", "15,8(,15)");
+            asm_stmt("", "BR", "15");
+            asm_stmt("", "DS", "0F");
+            asm_stmt("", "DC", "V(@@CRT0)");
+            asm_stmt("", "END", "PLI@GO");
+            return;
+        }
         if (has_main) {
             asm_stmt("F77@GO", "CSECT", "");
             asm_stmt("", "L", "15,8(,15)");

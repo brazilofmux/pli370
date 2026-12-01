@@ -36,11 +36,25 @@ for src in "$T"/p[0-9]*/*.pli "$T"/s370/*.pli; do
     if [ -f "$d/$n.in" ]; then run+=("$src:$d/$n.in"); else run+=("$src"); fi
 done
 [ ${#run[@]} -gt 0 ] || { echo "run370.sh: nothing to run"; exit 1; }
-# a job of twenty at most: each program is twelve steps, a job 255
+# a job of twenty at most: each program is twelve steps, a job 255.
+# CLG=1: each compiled, assembled, linked and run on MVS through
+# jcl/PLICLG.jcl (tools/clg370.py), PLI370 and PLIRT installed first
+# (make mvs); otherwise compiled on the host and run
+# there (tools/run370.py).
+CLG="${CLG:-0}"
+if [ "$CLG" = 1 ]; then
+    make -s -C "$P" mvs || exit 1
+fi
 i=0
 while [ $i -lt ${#run[@]} ]; do
-    python3 -I "$P/tools/run370.py" --out "$OUT" "${run[@]:$i:20}" > "$OUT/batch$i.log" 2>&1
-    i=$((i + 20))
+    if [ "$CLG" = 1 ]; then
+        inst=--no-install; [ $i = 0 ] && inst=
+        python3 -I "$P/tools/clg370.py" --out "$OUT" $inst "${run[@]:$i:10}" > "$OUT/batch$i.log" 2>&1
+        i=$((i + 10))     # ten: a run's work data sets live until its GO ends
+    else
+        python3 -I "$P/tools/run370.py" --out "$OUT" "${run[@]:$i:20}" > "$OUT/batch$i.log" 2>&1
+        i=$((i + 20))
+    fi
 done
 for arg in "${run[@]}"; do
     src="${arg%%:*}"

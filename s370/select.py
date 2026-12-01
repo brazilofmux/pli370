@@ -104,9 +104,11 @@ rep('''        unlink(argv[2]);''', '''#ifndef __MVS__
 #endif''')
 
 # %INCLUDE on MVS: an identifier text-name is a member of the PDS at
-# DD SYSLIB (upper case, eight characters at most), a string a data set
-# or DD:NAME as given; the directory of the including text means nothing
-# there.
+# DD SYSLIB (upper case, eight characters at most); a string is used as
+# given if it begins DD: or names a member in parentheses, and is
+# otherwise a member of SYSLIB too, named by its part before the first
+# point ('tail.inc' is SYSLIB(TAIL)); the directory of the including
+# text means nothing there.
 i = s.index('static char *pl_include_read(const char *dir, const char *name, int isstring, int *n, char **where) {')
 j = s.index('\n}\n', i) + len('\n}\n')
 s = (s[:i] + '''#ifdef __MVS__
@@ -116,9 +118,19 @@ static char *pl_include_read(const char *dir, const char *name, int isstring, in
     int k;
     FILE *fp;
     (void)dir;
-    if (isstring) {
+    if (isstring && (strncmp(name, "DD:", 3) == 0 || strncmp(name, "dd:", 3) == 0 || strchr(name, '('))) {
         for (i = 0; name[i] && i < 290; i++) path[i] = name[i];
         path[i] = 0;
+    } else if (isstring) {
+        /* a host-style name, 'tail.inc': its part before the first
+         * point names the member, as an identifier does */
+        strcpy(path, "DD:SYSLIB(");
+        k = (int)strlen(path);
+        for (i = 0; name[i] && name[i] != '.' && k < 18; i++)
+            if (isalnum((unsigned char)name[i]) || name[i] == '@' || name[i] == '#' || name[i] == '$')
+                path[k++] = (char)toupper((unsigned char)name[i]);
+        path[k++] = ')';
+        path[k] = 0;
     } else {
         strcpy(path, "DD:SYSLIB(");
         k = (int)strlen(path);

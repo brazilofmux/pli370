@@ -64,3 +64,7 @@ and REFER among them.
     make test             # host checks
     tests/run370.sh [NAME ...]   # run on MVS (TK5 up), against the oracles
     python3 -I tools/run370.py prog.pli   # one program on MVS
+    make mvs              # PLI370, the compiler as an MVS load module, and
+                          # PLIRT, the run time as a library for IEWL
+    CLG=1 tests/run370.sh # the same, all on MVS: jcl/PLICLG.jcl
+    python3 -I tools/clg370.py prog.pli   # one program through PLICLG

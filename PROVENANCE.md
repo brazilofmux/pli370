@@ -49,6 +49,8 @@ will.
 | `backend/f77_shim.h`, `f77_contract.h`, `f77_arena.h` | `src/` -- the contract between fort370's front end and its back end, and its table arena |
 | `runtime/f77dtoa.c`, `runtime/f77dtoa.h` | `runtime/s370/` at `96cb407`: exact decimal digits of an HFP double (FLOAT's output, `runtime/port.py`); unchanged, SHA-256 `bd229107d5104abfb462661fc1f8234a1b309caa73f3a268e66f9a52f25f4edd` and `87757ab78424d7fda6daa16c7aa1c6bf102e1bfc84c58b5dfa064c9d906b6ffc` |
 | `runtime/f77math.c`, `f77m.h`, `f77msum.h`, `f77xsum.asm` | `runtime/s370/` at `96cb407`: the mathematical functions' cores, written for HFP (`runtime/port.py`); unchanged, SHA-256 `3fd349f0c00df6d30c26cf997bbe17aff3db84a48a7d347121222760aa07409c`, `14c0633b973a6af865e444f51e133377e10239272b8534884b6558dab135a5f4`, `39ddc17945dbebcd4b82fe7042471710d13e7e2da428617752255a20960587a1`, `f11469708a7c2b5d6937a331985a5623ff1c2ec96ec463789be8c43905be167c` |
+| `tools/mkrtlib.py` | fort370's `bench/mkrtlib.py` at `1078982`: the run time as a PDS of object decks (PLIRT), IEBUPDTE input, zero-filled, libc370's names made private -- with `$`, not `#`, which pli370's internal names begin with; the probe a PL/I program; the proof every test main program |
+| `jcl/PLICLG.jcl` | fort370's `jcl/F77CLG.jcl` at `1078982`: compile, assemble, link, go |
 | `tools/run370.py` | pasc370's `bench/run370.py` at `9c60113`: the job that puts a host-linked module aboard through fort370's HEXIN and runs it; SYSPRINT and its capture are this repository's (as `tools/plfrun` has PL/I (F)'s) |
 
 `s370/` (what fits pli's front end to that back end), `runtime/` and
@@ -63,7 +65,10 @@ Changed here, each change marked `pli370:` in the file:
   (the PL/I stack, RECURSIVE procedures' frames on it, `HI_GETSP` and
   `HI_SETSP`); string constants in the system's code page; FIXED
   DECIMAL in line; internal procedures' names; `s370_pre_operand`, a
-  fix to fort370's `s370_hoist_bases` (below).
+  fix to fort370's `s370_hoist_bases` (below); and the compilation with
+  C's `main` (OPTIONS(MAIN)) given an entry point, `PLI@GO`, which goes
+  to libc370's `@@CRT0` and which its END card names, as fort370's
+  `F77@GO` for a main program, so that IEWL links it from PLIRT.
 - `backend/hir.h`: `HI_GETSP` and `HI_SETSP`, as SLOW-32's HIR has
   them; `HI_LINE`.
 - `backend/hir_opt.h`: a divide whose value is unused is kept (its

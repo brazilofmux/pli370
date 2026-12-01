@@ -323,10 +323,24 @@ PLI370 on TK5 and holds what it writes to `out/pli-guest` (the host
 compiler with the guest's table sizes): all 61 test sources give the
 same assembler byte for byte, once pli made a decimal constant
 converted to FLOAT its digits as text (`e77c9038`), where a double had
-been folded in the host's arithmetic -- IEEE on the host, HFP on MVS.  Still to do: the run time as a library
-on MVS and a CLG procedure, so that a program is compiled, assembled
-(IFOX00), linked (IEWL) and run with no host in the loop, as fort370's
-F77CLG and pasc370's PASCLG do.
+been folded in the host's arithmetic -- IEEE on the host, HFP on MVS.
+
+The run time as a library and a CLG procedure, the same day: PLIRT
+(`tools/mkrtlib.py`, fort370's method) is the seven run-time objects and
+the 175 libc370 members they and compiled code call, as object decks
+in a PDS for IEWL's automatic call; `plirt.o`, some 120 names, is
+member PLISTART, which every main program calls first.  The compilation
+with OPTIONS(MAIN) carries `PLI@GO`, which goes to `@@CRT0` and which
+its END card names.  `jcl/PLICLG.jcl` compiles with PLI370, assembles
+with IFOX00, links with IEWL and runs, and deletes the load module as
+GO ends.  A string `%INCLUDE` name on MVS ('tail.inc') is a SYSLIB
+member too, by its part before the point.  `CLG=1 tests/run370.sh`
+runs the suite that way, a program's %INCLUDE texts a PDS at
+//PLI.SYSLIB and its separately compiled procedures compiled and
+assembled on MVS first (`tools/clg370.py`): 54 of 54 pass, no host in
+the loop but to submit the job.  `tools/mvscc.py` gives %INCLUDE's texts the same
+way, and all 62 test sources, `incl.pli` now among them, compile on MVS
+to what the host writes.
 
 **S3 -- the compiler on MVS.**  PLI370, a load module built by cc370
 from the same C, compiles on MVS 3.8j and writes what the host writes

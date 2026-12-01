@@ -70,7 +70,13 @@ test:
 # __BYTE_ORDER__, neither of which cc370 defines, so on the guest its
 # @@NEGDI2 and @@MULDI3 swapped the halves (found here, -1 negated to
 # 2**32; the cause found by fort370, its 53bc08a).
-mvs: out/mvs/PLI370.xmit out/pli-guest
+mvs: out/mvs/PLI370.xmit out/mvs/PLIRT.upd out/pli-guest
+
+# the run time as a library for IEWL on MVS (jcl/PLICLG.jcl): object
+# decks for IEBUPDTE, proven to link every test main program
+out/mvs/PLIRT.upd: out/pli runtime tools/mkrtlib.py
+	@mkdir -p out/mvs
+	python3 -I tools/mkrtlib.py $@
 
 out/mvs/PLI370.xmit: $(SRC)
 	@mkdir -p out/mvs

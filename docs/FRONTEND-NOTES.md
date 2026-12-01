@@ -37,3 +37,12 @@ the image explicitly big-endian under `F77_TARGET_S370` (its
 BACKEND.md, "Values").  pli needs the same: the image's byte order is
 the target's, by a switch the S/370 build sets.  Not worked around
 here; it is S1's (STATIC), and the fix belongs in pli.
+
+## The generated scanner names a host path (2026-12-01)
+
+pli's `src/pli_lexer_gen.c` carries `#line` directives naming the
+`.rl` by the absolute path of the tree it was generated in, because
+`gen_lexer.sh` passes ragel absolute paths.  fort370's `gen_lexer.sh`
+runs ragel from inside `src/` so that they are relative; pli's should
+do the same.  Here the file was regenerated that way (only the
+`#line` directives changed); `gen_lexer.sh` is left as pli has it.

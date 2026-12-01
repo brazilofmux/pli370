@@ -76,8 +76,12 @@ To see what fort370 has changed since, or what this side has:
 ## Checking a copy
 
 The copied front end is byte-identical to its original at `214d6ffe`,
-but for `src/pli.c`'s back-end selection (`docs/FRONTEND-NOTES.md`).
-Its SHA-256 at the copy (`src/pli.c`'s before that change):
+but for `src/pli.c`'s back-end selection (`docs/FRONTEND-NOTES.md`)
+and `src/pli_lexer_gen.c`'s `#line` directives, which pli's named by
+the path of the tree it was generated in; here it is generated from
+inside `src/` (`cd src && ragel -G2 -o pli_lexer_gen.c pli_lexer.rl`),
+so they name the `.rl` relatively.  Its SHA-256 at the copy (those
+two files' before the changes):
 
 ```
 065d652b5fd1f00d3e7c9d8c4b0730ecb2a3508cda3623e0fd68b19c2ebd2c94  src/gen_lexer.sh

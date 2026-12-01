@@ -1,5 +1,5 @@
 
-#line 1 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 1 "pli_lexer.rl"
 /* pli_lexer.rl -- Ragel -G2 token scanner for PL/I.
  *
  * Build:  bash gen_lexer.sh   ->  pli_lexer_gen.c
@@ -131,11 +131,11 @@ static int lx_count_nl(char *ts, char *te) {
 }
 
 
-#line 188 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 188 "pli_lexer.rl"
 
 
 
-#line 139 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 139 "pli_lexer_gen.c"
 static const int plilex_start = 6;
 static const int plilex_first_final = 6;
 static const int plilex_error = -1;
@@ -143,7 +143,7 @@ static const int plilex_error = -1;
 static const int plilex_en_main = 6;
 
 
-#line 191 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 191 "pli_lexer.rl"
 
 /* Scan src[0..n) into the token array; T_EOF at its end. */
 static void pl_lex(char *src, int n) {
@@ -160,7 +160,7 @@ static void pl_lex(char *src, int n) {
     pe = p + n;
     eof = pe;
     
-#line 164 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 164 "pli_lexer_gen.c"
 	{
 	cs = plilex_start;
 	ts = 0;
@@ -168,20 +168,20 @@ static void pl_lex(char *src, int n) {
 	act = 0;
 	}
 
-#line 207 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 207 "pli_lexer.rl"
     
-#line 174 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 174 "pli_lexer_gen.c"
 	{
 	if ( p == pe )
 		goto _test_eof;
 	switch ( cs )
 	{
 tr0:
-#line 165 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 165 "pli_lexer.rl"
 	{{p = ((te))-1;}{ tk_add(T_OR, line, 0, 0); }}
 	goto st6;
 tr1:
-#line 155 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 155 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_CAT, line, 0, 0); }}
 	goto st6;
 tr2:
@@ -199,165 +199,165 @@ tr2:
 	}
 	goto st6;
 tr5:
-#line 149 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 149 "pli_lexer.rl"
 	{{p = ((te))-1;}{ tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); }}
 	goto st6;
 tr8:
-#line 181 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 181 "pli_lexer.rl"
 	{{p = ((te))-1;}{ pl_lex_error(line, "a comment is not closed");
                            p = pe - 1; }}
 	goto st6;
 tr11:
-#line 147 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 147 "pli_lexer.rl"
 	{te = p+1;{ line = line + lx_count_nl((char *)ts, (char *)te); }}
 	goto st6;
 tr12:
-#line 185 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 185 "pli_lexer.rl"
 	{te = p+1;{ pl_lex_error(line, "a character PL/I does not have");
                          }}
 	goto st6;
 tr14:
-#line 146 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 146 "pli_lexer.rl"
 	{te = p+1;{ line = line + 1; }}
 	goto st6;
 tr17:
-#line 180 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 180 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_PCT, line, 0, 0); }}
 	goto st6;
 tr20:
-#line 167 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 167 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_LP, line, 0, 0); }}
 	goto st6;
 tr21:
-#line 168 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 168 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_RP, line, 0, 0); }}
 	goto st6;
 tr23:
-#line 174 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 174 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_PLUS, line, 0, 0); }}
 	goto st6;
 tr24:
-#line 169 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 169 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_COMMA, line, 0, 0); }}
 	goto st6;
 tr29:
-#line 171 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 171 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_COLON, line, 0, 0); }}
 	goto st6;
 tr30:
-#line 170 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 170 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_SEMI, line, 0, 0); }}
 	goto st6;
 tr32:
-#line 173 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 173 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_EQ, line, 0, 0); }}
 	goto st6;
 tr36:
-#line 145 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 145 "pli_lexer.rl"
 	{te = p;p--;}
 	goto st6;
 tr37:
-#line 165 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 165 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_OR, line, 0, 0); }}
 	goto st6;
 tr38:
-#line 156 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 156 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_ORELSE, line, 0, 0); }}
 	goto st6;
 tr40:
-#line 148 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 148 "pli_lexer.rl"
 	{te = p;p--;{ lx_ident(line, (char *)ts, (char *)te); }}
 	goto st6;
 tr41:
-#line 166 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 166 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_AND, line, 0, 0); }}
 	goto st6;
 tr42:
-#line 157 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 157 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_ANDTHEN, line, 0, 0); }}
 	goto st6;
 tr43:
-#line 183 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 183 "pli_lexer.rl"
 	{te = p;p--;{ pl_lex_error(line, "a string is not closed");
                            p = pe - 1; }}
 	goto st6;
 tr44:
-#line 152 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 152 "pli_lexer.rl"
 	{te = p;p--;{ lx_string(T_STR, line, (char *)ts, (char *)te);
                            line = line + lx_count_nl((char *)ts, (char *)te); }}
 	goto st6;
 tr45:
-#line 150 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 150 "pli_lexer.rl"
 	{te = p+1;{ lx_string(T_BSTR, line, (char *)ts, (char *)te - 1);
                            line = line + lx_count_nl((char *)ts, (char *)te); }}
 	goto st6;
 tr46:
-#line 176 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 176 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_STAR, line, 0, 0); }}
 	goto st6;
 tr47:
-#line 154 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 154 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_POWER, line, 0, 0); }}
 	goto st6;
 tr48:
-#line 175 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 175 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_MINUS, line, 0, 0); }}
 	goto st6;
 tr49:
-#line 158 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 158 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_ARROW, line, 0, 0); }}
 	goto st6;
 tr50:
-#line 172 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 172 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_DOT, line, 0, 0); }}
 	goto st6;
 tr52:
-#line 149 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 149 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); }}
 	goto st6;
 tr54:
-#line 177 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 177 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_SLASH, line, 0, 0); }}
 	goto st6;
 tr56:
-#line 181 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 181 "pli_lexer.rl"
 	{te = p;p--;{ pl_lex_error(line, "a comment is not closed");
                            p = pe - 1; }}
 	goto st6;
 tr57:
-#line 178 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 178 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_LT, line, 0, 0); }}
 	goto st6;
 tr58:
-#line 159 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 159 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_LE, line, 0, 0); }}
 	goto st6;
 tr59:
-#line 179 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 179 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_GT, line, 0, 0); }}
 	goto st6;
 tr60:
-#line 160 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 160 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_GE, line, 0, 0); }}
 	goto st6;
 tr61:
-#line 164 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 164 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_NOT, line, 0, 0); }}
 	goto st6;
 tr62:
-#line 162 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 162 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_NLT, line, 0, 0); }}
 	goto st6;
 tr63:
-#line 161 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 161 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_NE, line, 0, 0); }}
 	goto st6;
 tr64:
-#line 163 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 163 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_NGT, line, 0, 0); }}
 	goto st6;
 tr65:
-#line 185 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 185 "pli_lexer.rl"
 	{te = p;p--;{ pl_lex_error(line, "a character PL/I does not have");
                          }}
 	goto st6;
@@ -369,7 +369,7 @@ st6:
 case 6:
 #line 1 "NONE"
 	{ts = p;}
-#line 373 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 373 "pli_lexer_gen.c"
 	switch( (*p) ) {
 		case 10u: goto tr14;
 		case 32u: goto st7;
@@ -429,7 +429,7 @@ st8:
 	if ( ++p == pe )
 		goto _test_eof8;
 case 8:
-#line 433 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 433 "pli_lexer_gen.c"
 	switch( (*p) ) {
 		case 33u: goto tr1;
 		case 58u: goto tr38;
@@ -472,14 +472,14 @@ case 10:
 tr19:
 #line 1 "NONE"
 	{te = p+1;}
-#line 183 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 183 "pli_lexer.rl"
 	{act = 36;}
 	goto st11;
 st11:
 	if ( ++p == pe )
 		goto _test_eof11;
 case 11:
-#line 483 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 483 "pli_lexer_gen.c"
 	if ( (*p) == 39u )
 		goto tr4;
 	goto st1;
@@ -493,14 +493,14 @@ case 1:
 tr4:
 #line 1 "NONE"
 	{te = p+1;}
-#line 152 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 152 "pli_lexer.rl"
 	{act = 7;}
 	goto st12;
 st12:
 	if ( ++p == pe )
 		goto _test_eof12;
 case 12:
-#line 504 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 504 "pli_lexer_gen.c"
 	switch( (*p) ) {
 		case 39u: goto st1;
 		case 66u: goto tr45;
@@ -536,7 +536,7 @@ st16:
 	if ( ++p == pe )
 		goto _test_eof16;
 case 16:
-#line 540 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 540 "pli_lexer_gen.c"
 	switch( (*p) ) {
 		case 69u: goto st2;
 		case 101u: goto st2;
@@ -584,7 +584,7 @@ st19:
 	if ( ++p == pe )
 		goto _test_eof19;
 case 19:
-#line 588 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 588 "pli_lexer_gen.c"
 	if ( (*p) == 42u )
 		goto st5;
 	goto st4;
@@ -612,7 +612,7 @@ st20:
 	if ( ++p == pe )
 		goto _test_eof20;
 case 20:
-#line 616 "/Users/sdennis/slow-32/pli/src/pli_lexer_gen.c"
+#line 616 "pli_lexer_gen.c"
 	switch( (*p) ) {
 		case 46u: goto tr51;
 		case 69u: goto st2;
@@ -714,7 +714,7 @@ case 24:
 
 	}
 
-#line 208 "/Users/sdennis/slow-32/pli/src/pli_lexer.rl"
+#line 208 "pli_lexer.rl"
     (void)act;
     (void)plilex_en_main;
     (void)plilex_error;

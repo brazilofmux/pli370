@@ -1291,6 +1291,21 @@ static void init_auto_one(Sym *s, int idx, Ast *item, void *cx) {
     store_at(addr, s->ty, x, s);
 }
 
+/* a run of one constant, AUTOMATIC: the first element stored, then
+ * copied over the rest by the run time (pli_replicate), where the elements
+ * lie one after another */
+static int init_auto_run(Sym *s, int idx, int k, Ast *item) {
+    int size;
+    int first;
+    size = ty_bytes(s->ty);
+    if (s->ty.k == TK_STRUCT || size <= 0 || s->dyn || s->dynlen) return 0;
+    first = elem_off(s, idx);
+    if (elem_off(s, idx + 1) - first != size || elem_off(s, idx + k - 1) - first != (k - 1) * size) return 0;
+    init_auto_one(s, idx, item, NULL);
+    call3("pli_replicate", addi(base_addr(s), first), iconst(size), iconst(k));
+    return 1;
+}
+
 static void block_init(Blk *b) {
     Sym *v[1024];
     int n;
@@ -1318,7 +1333,9 @@ static void block_init(Blk *b) {
         }
         if (s->at && (s->at->has & AT_INIT)) {
             wl_line = s->line;
+            init_run = init_auto_run;
             init_walk(s, s->at->init, 0, sym_nelem(s), init_auto_one, NULL);
+            init_run = NULL;
         }
     }
 }
@@ -1387,7 +1404,10 @@ static void branch_if(int c, int bexit) {
  * then WHILE before each pass, UNTIL after it, then the step -- for a
  * DO group and for a repetitive data item alike; body(s, cx) is the
  * pass.  Control leaves to bexit. */
+static int do_next = -1;   /* ITERATE's block, made by w_do for spec_loop */
+
 static void spec_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
+    int bnext;
     int cvaddr;
     PTy cvt;
     Sym *cs;
@@ -1411,7 +1431,11 @@ static void spec_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
     begin_blk(bhead);
     if (s->y) do_test_to(cvaddr, cvt, cs, to, by, bexit);
     if (s->wh) branch_unless(truth(s->wh), bexit);
+    bnext = do_next >= 0 ? do_next : hir_new_block();
+    do_next = -1;
     body(s, cx);
+    goto_blk(bnext);
+    begin_blk(bnext);
     wl_line = s->line;
     if (s->un) branch_if(truth(s->un), bexit);
     if (s->rep) {
@@ -1438,6 +1462,7 @@ static void w_do(Ast *s) {
     if (lv_n >= MAX_NEST) { w_error("DO groups nest too deep"); return; }
     lv_do[lv_n] = s;
     lv_exit[lv_n] = bexit;
+    lv_next[lv_n] = s->op == DO_SIMPLE ? -1 : hir_new_block();
     lv_n = lv_n + 1;
     switch (s->op) {
     case DO_SIMPLE:
@@ -1450,10 +1475,13 @@ static void w_do(Ast *s) {
         begin_blk(bhead);
         if (s->wh) branch_unless(truth(s->wh), bexit);
         w_stmts(s->body);
+        goto_blk(lv_next[lv_n - 1]);
+        begin_blk(lv_next[lv_n - 1]);
         if (s->un) { wl_line = s->line; branch_if(truth(s->un), bexit); }
         goto_blk(bhead);
         break;
     case DO_SPEC:
+        do_next = lv_next[lv_n - 1];
         spec_loop(s, bexit, do_body, 0);
         break;
     }
@@ -2448,6 +2476,51 @@ static void w_alloc(Ast *st) {
 
 static void w_stmt1(Ast *s);
 
+/* A, B, ... = e (full PL/I; beyond G): scalar targets' addresses
+ * first, then e once, then each target its own conversion of it.  An
+ * array or structure among them takes the value only when it is a
+ * constant, each as its own assignment then, nothing evaluated twice
+ * that could tell. */
+static void w_assign_many(Ast *s) {
+    int addr[64];
+    PTy t[64];
+    Sym *ts[64];
+    Ast *tg[64];
+    int n;
+    int i;
+    int scalar;
+    Ast *a;
+    Val x;
+    n = 0;
+    tg[n++] = s->x;
+    for (a = s->args; a && n < 64; a = a->next) tg[n++] = a;
+    if (a) { w_error("an assignment has at most 64 targets here"); return; }
+    scalar = 1;
+    for (i = 0; i < n && scalar; i++)
+        if (!ref_addr(tg[i], &addr[i], &t[i], &ts[i]) || !ts[i] || ts[i]->kind != SK_VAR) scalar = 0;
+    if (!scalar) {
+        Ast one;
+        if (s->y->k != E_NUM && s->y->k != E_STR && s->y->k != E_BSTR &&
+            !(s->y->k == E_UN && s->y->x && s->y->x->k == E_NUM)) {
+            w_error("several targets with an array or a structure among them take a constant here");
+            return;
+        }
+        for (i = 0; i < n; i++) {
+            one = *s;
+            one.x = tg[i];
+            one.args = NULL;
+            w_stmt1(&one);
+        }
+        return;
+    }
+    x = ex(s->y);
+    wl_line = s->line;
+    for (i = 0; i < n; i++) {
+        sym_fresh(ts[i]);
+        store_at(addr[i], t[i], x, ts[i]);
+    }
+}
+
 /* --- record I/O (G 8.7) ----------------------------------------------- */
 
 /* a record's variable: its address and bytes (8.7.5.11 EVALUATE-SIZE:
@@ -2651,6 +2724,7 @@ static void w_stmt1(Ast *s) {
         PTy t;
         Sym *ts;
         Val x;
+        if (s->args) { w_assign_many(s); return; }
         if (s->x->k == E_REF && strcmp(s->x->s, "PAGENO") == 0 && s->x->hasargs && s->x->args && !s->x->args->next &&
             (!lookup(cur_env, "PAGENO") || lookup(cur_env, "PAGENO")->kind == SK_BUILTIN)) {
             /* PAGENO(f) as a pseudo-variable (G 7.6.4.3) */
@@ -2791,6 +2865,20 @@ static void w_stmt1(Ast *s) {
     case S_FREE:
         w_alloc(s);
         return;
+    case S_ITERATE: {
+        /* to the END of the iterative DO group named, or the innermost
+         * one: its UNTIL, then its step (full PL/I; beyond G) */
+        int k;
+        for (k = lv_n - 1; k >= 0; k--) {
+            if (s->s) { if (lv_do[k]->nlbl && strcmp(lv_do[k]->lbl[0], s->s) == 0) break; }
+            else if (lv_next[k] >= 0) break;
+        }
+        if (k < 0) { w_error(s->s ? "ITERATE names no DO group around it" : "ITERATE outside an iterative DO group"); return; }
+        if (lv_next[k] < 0) { w_error("ITERATE names a DO group that does not repeat"); return; }
+        goto_blk(lv_next[k]);
+        dead_blk();
+        return;
+    }
     case S_LEAVE: {
         int k;
         for (k = lv_n - 1; k >= 0; k--)

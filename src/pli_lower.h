@@ -124,6 +124,7 @@ static int chain_to(Ast *T) {
 #define MAX_NEST 256
 static Ast *lv_do[MAX_NEST];
 static int  lv_exit[MAX_NEST];
+static int  lv_next[MAX_NEST];   /* ITERATE's: before UNTIL and the step; -1 for DO; */
 static int  lv_n;
 
 #define KCACHE 64
@@ -376,6 +377,20 @@ static int nelem_v(Sym *s) {
  * with each element's index and item (NULL to leave it). */
 typedef void (*init_fn)(Sym *s, int idx, Ast *item, void *cx);
 
+/* A run of k elements given one constant (an iteration factor over a
+ * single constant item), where a caller sets init_run: it takes the
+ * run whole -- AUTOMATIC INITIAL fills it at run time rather than with
+ * k stores -- and returns 0 when it cannot, the elements then given
+ * one at a time. */
+typedef int (*init_run_fn)(Sym *s, int idx, int k, Ast *item);
+static init_run_fn init_run;
+
+static int init_const_item(Ast *e) {
+    if (!e) return 0;
+    if (e->k == E_UN && (e->op == T_MINUS || e->op == T_PLUS)) e = e->x;
+    return e && (e->k == E_NUM || e->k == E_STR || e->k == E_BSTR);
+}
+
 static int init_walk(Sym *s, Ast *items, int idx, int n, init_fn fn, void *cx) {
     Ast *it;
     for (it = items; it && idx < n; it = it->next) {
@@ -386,6 +401,14 @@ static int init_walk(Sym *s, Ast *items, int idx, int n, init_fn fn, void *cx) {
             else if (!const_int(it->x, &k) || k < 0) {
                 pl_error_at(it->line, "an iteration factor not a constant is not yet taken (P3)");
                 k = 1;
+            }
+            if (init_run && k >= 16 && it->args && it->args->next == NULL && init_const_item(it->args)) {
+                int m;
+                m = k < n - idx ? k : n - idx;
+                if (init_run(s, idx, m, it->args)) {
+                    idx = idx + m;
+                    continue;
+                }
             }
             for (r = 0; r < k && idx < n; r++) {
                 if (it->args && it->args->next == NULL && it->args->k != E_ITER) {

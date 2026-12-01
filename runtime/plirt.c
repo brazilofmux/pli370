@@ -277,6 +277,7 @@ void *pli_alloc(int n, int line) __asm__("PLIALLOC");
 void pli_free(void *p, int line) __asm__("PLIFREE");
 void *pli_area_alloc(int *a, int n, int line) __asm__("PLIAALLO");
 void pli_area_free(int *a, char *p, int n, int line) __asm__("PLIAFREE");
+void pli_replicate(char *p, int size, int count) __asm__("PLIREPL");
 void pli_area_init(int *a, int size) __asm__("PLIAINIT");
 void pli_area_copy(int *d, const int *s, int line) __asm__("PLIACOPY");
 void pli_select_error(int line) __asm__("PLISELER");
@@ -2482,6 +2483,21 @@ void pli_area_free(int *a, char *p, int n, int line) {
     at = (int)(p - (char *)(a + 2));
     if (at < 0 || at >= a[0]) raise_error("FREE IN an area the generation is not in", line);
     if (at + n >= a[1]) a[1] = at;
+}
+
+/* AUTOMATIC INITIAL's run of one constant: element 0 at p, already
+ * set, copied over elements 1 to count-1, the filled part doubling */
+void pli_replicate(char *p, int size, int count) {
+    long total;
+    long done;
+    long n;
+    total = (long)size * count;
+    done = size;
+    while (done < total) {
+        n = done < total - done ? done : total - done;
+        memcpy(p + done, p, (size_t)n);
+        done = done + n;
+    }
 }
 
 void pli_area_init(int *a, int size) {

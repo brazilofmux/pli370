@@ -17,7 +17,9 @@
 #    there fails.  A difference is a question, not a verdict: Subset G
 #    (X3.74-1987) is the authority, and the notes say which section.
 # 3. refuse/NAME.pli: must not compile, and must say what its first
-#    line's EXPECT: names.
+#    line's EXPECT: names.  A first line "STRICT EXPECT:" marks what
+#    pli takes beyond Subset G: refused so under --strict, compiled
+#    without it.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PDIR="$(cd "$HERE/.." && pwd)"
@@ -82,7 +84,15 @@ if [ $# -eq 0 ]; then
     for f in "$HERE"/refuse/*.pli; do
         n=$(basename "$f" .pli)
         want=$(sed -n '1s/.*EXPECT: \(.*\) \*\//\1/p' "$f")
-        if "$PDIR/out/pli" "$f" "$W/r.s" 2>"$W/r.err"; then report "refuse/$n" 1 "compiled"
+        # STRICT EXPECT: what pli takes beyond G -- refused under
+        # --strict alone, and compiled without it
+        st=(); if head -1 "$f" | grep -q "STRICT EXPECT:"; then
+            st=(--strict)
+            if ! "$PDIR/out/pli" "$f" "$W/r.s" 2>"$W/r.err"; then
+                report "refuse/$n" 1 "beyond G, but refused: $(head -1 "$W/r.err")"; continue
+            fi
+        fi
+        if "$PDIR/out/pli" ${st[@]+"${st[@]}"} "$f" "$W/r.s" 2>"$W/r.err"; then report "refuse/$n" 1 "compiled"
         elif grep -qF -- "$want" "$W/r.err"; then report "refuse/$n" 0
         else report "refuse/$n" 1 "said: $(head -1 "$W/r.err")"; fi
     done

@@ -2255,6 +2255,21 @@ void pli_area_free(int *a, char *p, int n, int line) {
     if (at + n >= a[1]) a[1] = at;
 }
 
+/* AUTOMATIC INITIAL's run of one constant: element 0 at p, already
+ * set, copied over elements 1 to count-1, the filled part doubling */
+void pli_replicate(char *p, int size, int count) {
+    long total;
+    long done;
+    long n;
+    total = (long)size * count;
+    done = size;
+    while (done < total) {
+        n = done < total - done ? done : total - done;
+        memcpy(p + done, p, (size_t)n);
+        done = done + n;
+    }
+}
+
 void pli_area_init(int *a, int size) {
     a[0] = size;
     a[1] = 0;

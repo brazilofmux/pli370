@@ -162,6 +162,7 @@ static char *s370_rt_map[] = {
     "pli_area_alloc",    "PLIAALLO",
     "pli_area_free",     "PLIAFREE",
     "pli_area_init",     "PLIAINIT",
+    "pli_replicate",     "PLIREPL",     /* pli370: AUTOMATIC INITIAL's runs (pli 64e02e7b) */
     "pli_area_copy",     "PLIACOPY",
     /* the conditions (pli's P4) */
     "pli_blk_enter",     "PLIBENTR",

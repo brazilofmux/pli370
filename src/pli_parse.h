@@ -241,6 +241,7 @@ struct Decl {
 #define S_WRITE   48
 #define S_REWRITE 49
 #define S_DELETE  50
+#define S_ITERATE 51
 #define FK_F 1
 #define FK_E 2
 #define FK_P 3
@@ -289,6 +290,14 @@ static int tk_at(int i) { return i < tk_n ? tk_kind[i] : T_EOF; }
 static int tline(void) { return tk_line[tp]; }
 static void adv(void) { if (tk_kind[tp] != T_EOF) tp = tp + 1; }
 static void p_error(char *msg) { pl_error_at(tline(), msg); }
+
+/* Beyond Subset G: pli takes another spelling of what G already has,
+ * from full PL/I (X3.74's parent, X3.53-1976) or IBM's -- DO FOREVER,
+ * PUT (list), A, B = e, ITERATE, *PROCESS -- and nothing that changes
+ * a G program's meaning.  --strict refuses them with G's reasons
+ * (docs/impl.md, "Beyond G"). */
+static int pl_strict;
+static void p_beyond(char *msg) { if (pl_strict) p_error(msg); }
 
 /* the current token is the identifier w (or its abbreviation a) */
 static int is_kw(char *w) { return tk() == T_ID && strcmp(tk_s[tp], w) == 0; }
@@ -1006,7 +1015,7 @@ static Ast *p_do(int line) {
         return s;
     }
     if (is_kw("FOREVER") && tk_at(tp + 1) == T_SEMI) {
-        p_error("DO FOREVER is not Subset G: G spells it DO LOOP");
+        p_beyond("DO FOREVER is not Subset G: G spells it DO LOOP");
         adv(); adv();
         s->op = DO_LOOP;
         return s;
@@ -1281,6 +1290,12 @@ static Ast *p_put(int line) {
             adv(); adv();
             s->cv = p_ref();
             expect(T_RP, ")");
+        } else if (tk() == T_LP) {
+            /* PUT (list): LIST understood (beyond G) */
+            p_beyond("PUT (list) is not Subset G: G spells it PUT LIST (list)");
+            adv();
+            s->args = p_data_list();
+            s->hasargs = 1;
         } else {
             p_error("expected FILE, PAGE, SKIP, LINE or LIST in PUT");
             skip_stmt();
@@ -1617,9 +1632,16 @@ static Ast *p_stmt(void) {
         s = new_ast(S_ASSIGN, line);
         s->x = p_ref();
         if (tk() == T_COMMA) {
-            p_error("an assignment has one target in Subset G (G App. D.3.1)");
-            skip_stmt();
-            return s;
+            /* A, B = e: full PL/I's (beyond G); the targets in args */
+            Ast *last;
+            p_beyond("an assignment has one target in Subset G (G App. D.3.1)");
+            last = NULL;
+            while (accept(T_COMMA)) {
+                Ast *t;
+                t = p_ref();
+                if (last) last->next = t; else s->args = t;
+                last = t;
+            }
         }
         expect(T_EQ, "=");
         s->y = p_expr();
@@ -1806,6 +1828,11 @@ static Ast *p_stmt(void) {
                 p_error("GET DATA is not Subset G (G App. D.4.3)");
                 skip_stmt();
                 break;
+            } else if (tk() == T_LP) {
+                p_beyond("GET (list) is not Subset G: G spells it GET LIST (list)");
+                adv();
+                s->args = p_data_list();
+                s->hasargs = 1;
             } else {
                 p_error("expected FILE, STRING, SKIP or LIST in GET");
                 skip_stmt();
@@ -1862,9 +1889,12 @@ static Ast *p_stmt(void) {
         s = p_declare(line);
         s->flags |= 1;
     } else if (is_kw("ITERATE")) {
-        p_error("ITERATE is not Subset G (G 2.4.5, CH6)");
-        skip_stmt();
-        return NULL;
+        /* ITERATE [label]: to the END of the iterative DO group (beyond G) */
+        p_beyond("ITERATE is not Subset G (G 2.4.5, CH6)");
+        adv();
+        s = new_ast(S_ITERATE, line);
+        if (tk() == T_ID) { s->s = tk_s[tp]; adv(); }
+        if (!expect(T_SEMI, ";")) skip_stmt();
     } else if (is_kw("END")) {
         p_error("END with no group or block to close");
         skip_stmt();

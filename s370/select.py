@@ -88,17 +88,16 @@ static char *read_file(char *path, int *np) {
 }
 #else
 ''' + s[i:j] + '#endif\n' + s[j:])
-rep('''    if (argc != 3) {
-        fdputs("usage: pli source.pli output.s\\n", 2);''', '''#ifdef __MVS__
+rep('''    if (argc == 4 && strcmp(argv[1], "--strict") == 0) {''', '''#ifdef __MVS__
     if (argc < 3) {
-        /* on MVS with no PARM: SYSIN to SYSPUNCH */
+        /* on MVS with no PARM, or PARM='--strict': SYSIN to SYSPUNCH */
         static char *dflt[3] = { "pli", "SYSIN", "dd:SYSPUNCH" };
-        argv = dflt;
-        argc = 3;
+        static char *dfls[4] = { "pli", "--strict", "SYSIN", "dd:SYSPUNCH" };
+        if (argc == 2 && strcmp(argv[1], "--strict") == 0) { argv = dfls; argc = 4; }
+        else { argv = dflt; argc = 3; }
     }
 #endif
-    if (argc != 3) {
-        fdputs("usage: pli source.pli output.s\\n", 2);''')
+    if (argc == 4 && strcmp(argv[1], "--strict") == 0) {''')
 rep('''        unlink(argv[2]);''', '''#ifndef __MVS__
         unlink(argv[2]);
 #endif''')

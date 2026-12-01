@@ -1,4 +1,4 @@
- /* EXPECT: ITERATE is not Subset G */
+ /* STRICT EXPECT: ITERATE is not Subset G */
  R: PROCEDURE OPTIONS(MAIN);
     DCL I FIXED BINARY(31);
     DO I = 1 TO 2;

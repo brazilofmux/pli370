@@ -1,0 +1,5 @@
+# Where an oracle prints other values than pli, and why (as in
+# p5/ORACLE-NOTES).  p7 holds what pli takes beyond Subset G
+# (docs/impl.md, "Beyond G"); PL/I (F) has none of it but SKIP and
+# the multiple assignment, so there is no .plif.
+beyond.iron every value agrees but the last: GET (list) from SYSIN raises ERROR in _pli_Get there, as p5's files.iron does for GET LIST, so 42 is missing

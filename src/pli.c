@@ -360,6 +360,34 @@ static char *read_file(char *path, int *np) {
 }
 #endif
 
+/* *PROCESS and %PROCESS lines (IBM's, beyond G): compiler options,
+ * not PL/I; blanked to their line end, so the lines keep their numbers.
+ * *PROCESS is in column 1; %PROCESS may follow blanks. */
+static void process_lines(char *src, int n) {
+    int i;
+    int j;
+    int k;
+    int ok;
+    int line;
+    i = 0;
+    line = 1;
+    while (i < n) {
+        j = i;
+        while (j < n && (src[j] == ' ' || src[j] == '\t')) j++;
+        ok = j + 8 <= n && (src[j] == '%' || (src[j] == '*' && j == i));
+        for (k = 0; ok && k < 7; k++)
+            if (toupper((unsigned char)src[j + 1 + k]) != "PROCESS"[k]) ok = 0;
+        if (ok && j + 8 < n && (isalnum((unsigned char)src[j + 8]) || src[j + 8] == '_')) ok = 0;
+        if (ok) {
+            if (pl_strict) pl_error_at(line, "*PROCESS is not PL/I: a compiler's options");
+            while (j < n && src[j] != '\n') src[j++] = ' ';
+        }
+        while (i < n && src[i] != '\n') i++;
+        i++;
+        line++;
+    }
+}
+
 int main(int argc, char **argv) {
     char *src;
     int n;
@@ -370,14 +398,20 @@ int main(int argc, char **argv) {
 
 #ifdef __MVS__
     if (argc < 3) {
-        /* on MVS with no PARM: SYSIN to SYSPUNCH */
+        /* on MVS with no PARM, or PARM='--strict': SYSIN to SYSPUNCH */
         static char *dflt[3] = { "pli", "SYSIN", "dd:SYSPUNCH" };
-        argv = dflt;
-        argc = 3;
+        static char *dfls[4] = { "pli", "--strict", "SYSIN", "dd:SYSPUNCH" };
+        if (argc == 2 && strcmp(argv[1], "--strict") == 0) { argv = dfls; argc = 4; }
+        else { argv = dflt; argc = 3; }
     }
 #endif
+    if (argc == 4 && strcmp(argv[1], "--strict") == 0) {
+        pl_strict = 1;
+        argv++;
+        argc--;
+    }
     if (argc != 3) {
-        fdputs("usage: pli source.pli output.s\n", 2);
+        fdputs("usage: pli [--strict] source.pli output.s\n", 2);
         return 2;
     }
     pl_inname = argv[1];
@@ -391,6 +425,7 @@ int main(int argc, char **argv) {
         fdputc('\n', 2);
         return 1;
     }
+    process_lines(src, n);
     pl_lex(src, n);
     pl_preprocess(argv[1]);
     if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }

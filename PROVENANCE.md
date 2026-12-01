@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `ecea0844` on 2026-12-01: its milestones P2
+the SLOW-32 tree's commit `64e02e7b` on 2026-12-01: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -20,8 +20,13 @@ any length, which the back end hashes, and G's default base, BINARY
 (4.5.5.3 Step 2.1: FIXED alone is FIXED BINARY(15)), which changed
 nothing any test here compiles to; `tests/p7` and `tests/refuse/bindivc`
 came with it, and `tests/refuse/nomain` and `replace`, which pli
-dropped at its P6, went.
-`ref/slow32/libpli.c`, the run time's reference, is at `f7e3622c`
+dropped at its P6, went.  At `64e02e7b`: IBM's spellings of what G has
+(*PROCESS, DO FOREVER, PUT (list), A, B = e, ITERATE), refused under
+`--strict`; and AUTOMATIC INITIAL's runs of one constant replicated at
+run time (`pli_replicate`, here `PLIREPL`).  `tests/p7/beyond`,
+`initrun` and the refusals' STRICT EXPECT: came with it;
+`tests/refuse.sh` checks the refusals here by pli's rule.
+`ref/slow32/libpli.c`, the run time's reference, is at `64e02e7b`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
 for a decimal result past its precision), neither of which changed
 `pli/src/`; `tests/p2/power0.pli` and `tests/p4/fofl.pli` came with them.
@@ -70,6 +75,8 @@ Changed here, each change marked `pli370:` in the file:
 
 - `backend/s370_rtnames.h`: the PL/I run time's entry points, called
   by C's convention; `main` is C's `MAIN`, not fort370's `F77MAIN`.
+  On MVS, `s370/select.py` makes PLI370's PARM `--strict` alone mean
+  --strict with SYSIN and SYSPUNCH.
 - `backend/hir_codegen_s370.h`: data another module defines (the run
   time's `pli_sysprint`) is declared `EXTRN`; the storage model of S1
   (the PL/I stack, RECURSIVE procedures' frames on it, `HI_GETSP` and
@@ -120,7 +127,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `ecea0844`,
+The copied front end is byte-identical to its original at `64e02e7b`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -133,11 +140,11 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 0e851976e6bb35204da1c687a0f98eed243823eda959cf88295c38e6b25e397c  src/pli_bits.h
 4a0a734451be49b566c8500100e58b064c01ed3dab6af82dc8423132cf352ec9  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-0dfeb8f4a024b076da4ac855aa45d8c447c31a415703289825071007d4eeba9f  src/pli_lower.h
-a38848ab64681b75c136339d59b3ecdc88a221b7db5e8da62b8c8b3df918ee09  src/pli_parse.h
-d7441b0d8634183ecc8c0da63b47588ded4245faf9873c311721d1db1219f2ea  src/pli_stmt.h
+e7c13d145c2a41ab89be25267f5de9ab353e2e601909e9020b62c93167960aba  src/pli_lower.h
+31ac66f59d61f0d9439615f89524de08207c880df54a2cfe0ac74ed0041c1f64  src/pli_parse.h
+5ffc73fd396206a5da37421409e59811fed0186e6534c685b520dc049592dea8  src/pli_stmt.h
 084de71d6668353087d49d0e90af8c40cdec94ee6204bc9d530a89f89c813b97  src/pli_walk.h
-3a94f1254687656ba45aca66d3d9870ec842fb8c23f66cbe6d776e08d4aaa096  src/pli.c
+33a04730828de10a9cc9b861595f3925ff1a49ec974a90e394f1e6ed9b0c59e4  src/pli.c
 ```
 
 To see what pli has changed since:

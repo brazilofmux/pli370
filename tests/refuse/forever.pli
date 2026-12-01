@@ -1,4 +1,4 @@
- /* EXPECT: DO FOREVER is not Subset G */
+ /* STRICT EXPECT: DO FOREVER is not Subset G */
  R: PROCEDURE OPTIONS(MAIN);
     DO FOREVER;
     END;

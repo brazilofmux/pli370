@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: PUT (list) is not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    PUT ('NOT G');
+ END R;

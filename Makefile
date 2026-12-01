@@ -59,9 +59,10 @@ out/rt/f77xsum.o: runtime/f77xsum.asm
 	@mkdir -p out/rt
 	as370 -o $@ runtime/f77xsum.asm >/dev/null
 
-test:
+test: out/pli
 	@python3 -I runtime/port.py ref/slow32/libpli.c out/plirt.c.check && \
 	  cmp runtime/plirt.c out/plirt.c.check && echo "port: runtime/plirt.c is port.py's"
+	@bash tests/refuse.sh
 
 # The compiler on MVS: the same C by cc370, at -Os -- at -O1 its
 # assembler passes as370's 131,071 statements, and the symbols defined

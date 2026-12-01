@@ -1,4 +1,4 @@
- /* EXPECT: one target in Subset G */
+ /* STRICT EXPECT: one target in Subset G */
  R: PROCEDURE OPTIONS(MAIN);
     DCL (A, B) FIXED BINARY;
     A, B = 0;

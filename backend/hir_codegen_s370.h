@@ -272,7 +272,11 @@ static char s370_nbuf[12];
 /* pli370: an internal procedure, which pli names HOST.NAME: IFOX00
  * takes no dot, and eight characters of HOST.NAME are not unique.  Its
  * name is # and seven base-36 digits of a hash of the whole (FNV-1a,
- * over its ASCII characters), the same every compile and on MVS; two in one program with one hash are refused. */
+ * over its ASCII characters), the same every compile and on MVS; two in
+ * one program with one hash are refused.  An external name longer than
+ * eight characters (G leaves the limit to the implementation, 1.5.2) is
+ * named the same way, so that every compilation that refers to it
+ * agrees; no PL/I name has a #, so none is taken from a short one. */
 #define S370_MAX_INAME 512
 static char *s370_iname_of[S370_MAX_INAME];
 static char s370_iname[S370_MAX_INAME][9];
@@ -292,14 +296,14 @@ static char *s370_internal_name(char *name) {
 #else
     for (p = name; *p; p++) { h = h ^ (unsigned char)*p; h = h * 16777619u; }
 #endif
-    if (s370_niname == S370_MAX_INAME) { fdputs("pli: too many internal procedures\n", 2); exit(F77_RC_LIMIT); }
+    if (s370_niname == S370_MAX_INAME) { fdputs("pli: too many hashed external names\n", 2); exit(F77_RC_LIMIT); }
     k = s370_niname;
     s370_iname[k][0] = '#';
     for (i = 7; i >= 1; i--) { s370_iname[k][i] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[h % 36]; h = h / 36; }
     s370_iname[k][8] = 0;
     for (i = 0; i < k; i++)
         if (strcmp(s370_iname[i], s370_iname[k]) == 0) {
-            fdputs("pli: two internal procedures with one external name: ", 2);
+            fdputs("pli: two names with one external name: ", 2);
             fdputs(name, 2); fdputs(", ", 2); fdputs(s370_iname_of[i], 2); fdputc('\n', 2);
             exit(F77_RC_LIMIT);
         }
@@ -333,6 +337,7 @@ static char *s370_extname(char *name) {
         if (strcmp(map[i], name) == 0) return map[i + 1];
         i = i + 2;
     }
+    if (strlen(name) > 8) return s370_internal_name(name);     /* pli370 */
     i = 0;
     while (name[i] && i < 8) {
         s370_nbuf[i] = (char)toupper((unsigned char)name[i]);   /* fort370: not - 32, which is ASCII's */

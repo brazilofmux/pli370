@@ -71,7 +71,10 @@ Changed here, each change marked `pli370:` in the file:
   fix to fort370's `s370_hoist_bases` (below); and the compilation with
   C's `main` (OPTIONS(MAIN)) given an entry point, `PLI@GO`, which goes
   to libc370's `@@CRT0` and which its END card names, as fort370's
-  `F77@GO` for a main program, so that IEWL links it from PLIRT.
+  `F77@GO` for a main program, so that IEWL links it from PLIRT.  An
+  external name longer than eight characters is hashed as an internal
+  procedure's is (# and seven base-36 digits), so that every
+  compilation that names it agrees.
 - `backend/hir.h`: `HI_GETSP` and `HI_SETSP`, as SLOW-32's HIR has
   them; `HI_LINE`.
 - `backend/hir_opt.h`: a divide whose value is unused is kept (its

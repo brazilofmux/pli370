@@ -271,8 +271,8 @@ static int s370_crt_on(void) {
 static char s370_nbuf[12];
 /* pli370: an internal procedure, which pli names HOST.NAME: IFOX00
  * takes no dot, and eight characters of HOST.NAME are not unique.  Its
- * name is # and seven base-36 digits of a hash of the whole (FNV-1a),
- * the same every compile; two in one program with one hash are refused. */
+ * name is # and seven base-36 digits of a hash of the whole (FNV-1a,
+ * over its ASCII characters), the same every compile and on MVS; two in one program with one hash are refused. */
 #define S370_MAX_INAME 512
 static char *s370_iname_of[S370_MAX_INAME];
 static char s370_iname[S370_MAX_INAME][9];
@@ -284,7 +284,14 @@ static char *s370_internal_name(char *name) {
     char *p;
     for (k = 0; k < s370_niname; k++) if (strcmp(s370_iname_of[k], name) == 0) return s370_iname[k];
     h = 2166136261u;
+    /* over the characters, not their codes: on MVS (EBCDIC) each is
+     * taken as the host's (ASCII) through the scanner's table, so the
+     * compiler there names a procedure as the host does */
+#ifdef __MVS__
+    for (p = name; *p; p++) { h = h ^ pli_s370_ascii_of[(unsigned char)*p]; h = h * 16777619u; }
+#else
     for (p = name; *p; p++) { h = h ^ (unsigned char)*p; h = h * 16777619u; }
+#endif
     if (s370_niname == S370_MAX_INAME) { fdputs("pli: too many internal procedures\n", 2); exit(F77_RC_LIMIT); }
     k = s370_niname;
     s370_iname[k][0] = '#';
@@ -3209,7 +3216,9 @@ static void s370_layout_blocks(void) {
  * system's already. */
 static int s370_ebc_odd(int c) {
 #ifdef __MVS__
-    (void)c;
+    /* the same bytes on MVS, where the characters are the system's
+     * already, written as the host writes them: X'..' */
+    if (c == 0xAD || c == 0xBD || c == 0x5F || c == 0x6A) return c;
     return -1;
 #else
     if (c == '[') return 0xAD;
@@ -3246,7 +3255,9 @@ static void s370_emit_dc_string(char *label, unsigned char *s, int len) {
             if ((c == '\'' || c == '&') && n + 2 > 40) break;
             if (n + 1 > 40) break;
             x = s370_ebc_odd(c);
-#ifndef __MVS__
+#ifdef __MVS__
+            if (x < 0 && pli_s370_ascii_of[c] == 0x3F && c != 0x6F) x = c;   /* the table's ASCII '?' */   /* pli370: a byte not a character, as itself */
+#else
             if (x < 0 && (c < 32 || c > 126)) x = c;   /* pli370: a byte not a character (a NUL pli counts in), as itself */
 #endif
             if (x >= 0) {

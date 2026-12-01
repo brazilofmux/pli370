@@ -23,9 +23,9 @@ What differs:
   PRINT file (SYSPRINT RECFM=VBA, as PL/I (F) has it) begins each
   record with its ASA carriage control: '1' after a pagemark (and for
   the first line), ' ' after a linemark, '+' after a carriage return.
-- A TITLE is a DD name: open_dataset opens DD:NAME, NAME the title in
-  upper case up to its first character a DD name cannot hold, cut to
-  eight (G 8.6.1.3 Step 9 leaves it to the implementation).
+- A TITLE is a DD name: dataset_path makes DD:NAME of it, NAME its
+  characters a DD name can hold, in upper case, eight at most (G
+  8.6.1.3 Step 9 leaves it to the implementation).
 - The C stack is 512K, not libc370's 256K: the PL/I stack is its
   first 256K (S1).
 - DATE and TIME from time(): libc370 has no gettimeofday, so the
@@ -141,28 +141,32 @@ rep("""    if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT) && f->col > 0) p
     if (f->fp && f->fp != stdout && f->fp != stdin) fclose((FILE *)f->fp);""")
 
 # A title is a DD name on MVS (G 8.6.1.3 Step 9 leaves the mapping to
-# the implementation): upper case, up to its first character that cannot
-# be in one, cut to eight -- TITLE('FILES.DAT') is //FILES.
-rep("""static void *open_dataset(const char *title, int attrs) {
+# the implementation): its characters a DD name can hold, in upper
+# case, the others skipped, eight at most -- TITLE('FILES.DAT') is
+# //FILESDAT, TITLE('RECS.SEQ') //RECSSEQ.  dataset_path is the one
+# place a title becomes a dataset (open_dataset, and record I/O's
+# rewriting at CLOSE).
+rep("""static const char *dataset_path(const char *title) {
     char env[64];
     const char *path;
     if (strlen(title) + 4 < sizeof(env)) {
         strcpy(env, "DD_");
         strcat(env, title);
         path = getenv(env);
-        if (path && *path) title = path;
-    }""", """static void *open_dataset(const char *title, int attrs) {
-    char dd[16];
+        if (path && *path) return path;
+    }
+    return title;
+}""", """static const char *dataset_path(const char *title) {
+    static char dd[16];
     int n;
     strcpy(dd, "DD:");
     n = 3;
-    while (*title && n < 11 && (isalnum((unsigned char)*title) || *title == '@' || *title == '#' || *title == '$')) {
-        dd[n++] = (char)toupper((unsigned char)*title);
-        title++;
-    }
+    for (; *title && n < 11; title++)
+        if (isalnum((unsigned char)*title) || *title == '@' || *title == '#' || *title == '$')
+            dd[n++] = (char)toupper((unsigned char)*title);
     dd[n] = 0;
-    if (n == 3) return NULL;
-    title = dd;""")
+    return dd;
+}""")
 
 # FLOAT's conversions exact on hexadecimal floating point
 HFP_HELPERS = r'''#include <time.h>

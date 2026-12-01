@@ -3,17 +3,17 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `41e3bd37` on 2026-12-01: its milestones P2
-(PL/I's data), P3 (storage and procedures), P4 (conditions) and P5a-b
-(stream files, OPEN and CLOSE, GET LIST, GET and PUT STRING, EDIT and
-numeric pictures) (storage and procedures: up-level references,
+the SLOW-32 tree's commit `0a4e2761` on 2026-12-01: its milestones P2
+(PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
+I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
+seams this side asked for to run the compiler on MVS (storage and procedures: up-level references,
 BASED, DEFINED, separate compilation, non-local GO TO, ENTRY
 variables, AREA and OFFSET, RETURNS(CHARACTER(*)), REFER, INITIAL in
 arrays of structures, BASED extents by expressions), with the S/370 forms this side asked for (native long
 FLOAT, FLOAT constants as their text, STATIC images in S/370's bytes,
 binary constants apart from text).  Taken first at `214d6ffe`, its
 milestone P1, then at `96421976`, `8a91f40a`, `ae945b3c`, `188b2639`,
-`9ec24657`, `e656fad5`, `5ee7e166` and `f066a8a5`, the same day.
+`9ec24657`, `e656fad5`, `5ee7e166`, `f066a8a5` and `41e3bd37`, the same day.
 It is a copy, not a submodule: the S/370 port must be able to change
 without breaking SLOW-32, and the other way round.  Front-end fixes are
 made in pli first, gated there (`pli/tests/run-tests.sh`), and pulled
@@ -98,7 +98,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `41e3bd37`,
+The copied front end is byte-identical to its original at `0a4e2761`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -106,16 +106,16 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 
 ```
 6b19dd191f31ae0bd26198d5dccc77aad26793817e55ee5b9136781dc297a8be  src/gen_lexer.sh
-d5c6b14667c1e4507189cad08f7bd8f92d4f4ee770cabe2c68427fb1d48a652f  src/pli_lexer_gen.c
-4928ee115727c92a04630817930ebfa5a62f720528149eb00180ea8897b97b7f  src/pli_lexer.rl
+1ad7d717625da9c8652556e9e3087d575939b9c53f172dfb1f96ea5231d6de1f  src/pli_lexer_gen.c
+6dc6a798eb7dfb7caac200147b20b2d390727026801633c414a2e0bb4a204e93  src/pli_lexer.rl
 0e851976e6bb35204da1c687a0f98eed243823eda959cf88295c38e6b25e397c  src/pli_bits.h
 2864e17cffb5958670a7554444143fafb595cb9c1f9534cf944787514c5aefb5  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-884e7162fbbf1b607f7c33d53cb93aeac284d6eed2feea13f48b9751f7f89a39  src/pli_lower.h
-bb6db56f4c613644cb53961ba3cc3c95f8873c557f5c5f4c57edb02a0214eb94  src/pli_parse.h
-9ebcf64c9062bff6e8ba8f43d748417679b3003bcbb94758a02f764868e3e484  src/pli_stmt.h
-82f7cce365768f09879e7ad2644e35555ff8b512cf9acb3de03cb50133c812d1  src/pli_walk.h
-5fd66dd4cce764299ccf179fcdfe557498cf723807f06ff2ac03c49411c5b0eb  src/pli.c
+008da7f4282b877a88527fcb87a177d1f822ca3f35564ede62409ed8e4447c3d  src/pli_lower.h
+a38848ab64681b75c136339d59b3ecdc88a221b7db5e8da62b8c8b3df918ee09  src/pli_parse.h
+d7441b0d8634183ecc8c0da63b47588ded4245faf9873c311721d1db1219f2ea  src/pli_stmt.h
+63bbc3a3b2570e2e2d8112296fcb8824229f8255126bb9cbd9cb4ba3df1a046d  src/pli_walk.h
+3a94f1254687656ba45aca66d3d9870ec842fb8c23f66cbe6d776e08d4aaa096  src/pli.c
 ```
 
 To see what pli has changed since:

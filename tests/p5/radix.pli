@@ -1,0 +1,12 @@
+ RADIX: PROCEDURE OPTIONS(MAIN);
+    DECLARE B BIT(10) INITIAL('1011011101'B);
+    DECLARE C BIT(8);
+    DECLARE R CHARACTER(30) VARYING;
+    PUT EDIT(B, B, B) (B1, X(1), B4, X(1), B3(5));
+    GET EDIT(C) (B4(2));
+    PUT SKIP LIST(C);
+    GET SKIP EDIT(R) (L);
+    PUT SKIP LIST('[' || R || ']');
+    GET EDIT(R) (L);
+    PUT SKIP LIST('[' || R || ']');
+ END RADIX;

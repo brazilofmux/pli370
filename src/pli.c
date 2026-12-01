@@ -18,9 +18,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef __MVS__
 #include <unistd.h>
 #include <fcntl.h>
+#endif
 #include <math.h>
+#include <ctype.h>
 
 /* The back end: SLOW-32's (fortran/src), or with -DPLI_TARGET_S370
  * fort370's S/370 one for IFOX00, and the headers that fit pli's front
@@ -63,6 +66,262 @@
 #include "hir_codegen.h"
 #endif
 
+static char *read_file(char *path, int *np);
+
+/* --- %INCLUDE and %REPLACE, between the lexer and the parser ----------
+ *
+ * %INCLUDE text-name; (G CL23-CL24): the text-name's form is the
+ * implementation's (G 1.5.1 item 9) -- an identifier, looked for as
+ * NAME, NAME.pli, name.pli, NAME.inc and name.inc beside the file that
+ * includes it, or a string, a path from there.  The file's tokens take
+ * the place of the statement, its own % statements done, each with the
+ * line of the %INCLUDE (an error inside it names that line).
+ * %REPLACE name BY constant; is not Subset G: PL/I-80's and IBM's,
+ * taken as an extension -- every later name token is the constant. */
+
+typedef struct { int *k; int *l; char **s; int *n; int cnt; int cap; } TokArr;
+
+static void tok_take(TokArr *t) {
+    t->k = tk_kind; t->l = tk_line; t->s = tk_s; t->n = tk_len; t->cnt = tk_n; t->cap = tk_cap;
+    tk_kind = NULL; tk_line = NULL; tk_s = NULL; tk_len = NULL; tk_n = 0; tk_cap = 0;
+}
+
+static void tok_put(TokArr *t) {
+    tk_kind = t->k; tk_line = t->l; tk_s = t->s; tk_len = t->n; tk_n = t->cnt; tk_cap = t->cap;
+}
+
+#define MAX_REPL 256
+static char *repl_name[MAX_REPL];
+static int repl_tok0[MAX_REPL];     /* its constant's tokens, in repl_t */
+static int repl_ntok[MAX_REPL];
+static int n_repl;
+static TokArr repl_t;
+
+static char *dir_of(char *path) {
+    char *d;
+    char *sl;
+    d = pl_save(path, (int)strlen(path));
+    sl = strrchr(d, '/');
+    if (sl) sl[1] = 0; else d[0] = 0;
+    return d;
+}
+
+/* the one place %INCLUDE's text is found and read, with stdio:
+ * NULL if it is not there.  An identifier is looked for beside the
+ * including file as NAME, NAME.pli, name.pli, NAME.inc, name.inc; a
+ * string is a path from there.  pli370 replaces it (a PDS member of
+ * SYSLIB on MVS); *where is the file found, for its own inclusions */
+static char *slurp(FILE *fp, int *n) {
+    char *buf;
+    int cap;
+    int k;
+    int c;
+    cap = 4096;
+    buf = malloc((size_t)cap + 1);
+    if (!buf) { fdputs("pli: out of memory\n", 2); exit(1); }
+    k = 0;
+    while ((c = getc(fp)) != EOF) {
+        if (k == cap) {
+            cap = cap * 2;
+            buf = realloc(buf, (size_t)cap + 1);
+            if (!buf) { fdputs("pli: out of memory\n", 2); exit(1); }
+        }
+        buf[k++] = (char)c;
+    }
+    buf[k] = 0;
+    *n = k;
+    return buf;
+}
+
+#ifdef __MVS__
+static char *pl_include_read(const char *dir, const char *name, int isstring, int *n, char **where) {
+    static char path[300];
+    int i;
+    int k;
+    FILE *fp;
+    (void)dir;
+    if (isstring) {
+        for (i = 0; name[i] && i < 290; i++) path[i] = name[i];
+        path[i] = 0;
+    } else {
+        strcpy(path, "DD:SYSLIB(");
+        k = (int)strlen(path);
+        for (i = 0; name[i] && i < 8; i++) path[k++] = (char)toupper((unsigned char)name[i]);
+        path[k++] = ')';
+        path[k] = 0;
+    }
+    fp = fopen(path, "r");
+    if (!fp) return NULL;
+    {
+        char *b;
+        b = slurp(fp, n);
+        fclose(fp);
+        *where = pl_save(path, (int)strlen(path));
+        return b;
+    }
+}
+#else
+static char *pl_include_read(const char *dir, const char *name, int isstring, int *n, char **where) {
+    static char path[1024];
+    char low[256];
+    int i;
+    FILE *fp;
+    static const char *form[5] = { "%s%s", "%s%s.pli", "%s%s.pli", "%s%s.inc", "%s%s.inc" };
+    if (isstring) {
+        if (name[0] == '/') snprintf(path, sizeof(path), "%s", name);
+        else snprintf(path, sizeof(path), "%s%s", dir, name);
+        fp = fopen(path, "r");
+    } else {
+        for (i = 0; name[i] && i < 255; i++) low[i] = (char)tolower((unsigned char)name[i]);
+        low[i] = 0;
+        fp = NULL;
+        for (i = 0; i < 5 && !fp; i++) {
+            snprintf(path, sizeof(path), form[i], dir, (i == 2 || i == 4) ? low : name);
+            fp = fopen(path, "r");
+        }
+    }
+    if (!fp) return NULL;
+    {
+        char *b;
+        b = slurp(fp, n);
+        fclose(fp);
+        *where = pl_save(path, (int)strlen(path));
+        return b;
+    }
+}
+#endif
+
+static void pp_tokens(TokArr *in, char *path, int depth, int atline);
+
+/* the tokens of in, the % statements done, appended to the globals */
+static void pp_tokens(TokArr *in, char *path, int depth, int atline) {
+    int i;
+    char m[300];
+    i = 0;
+    while (i < in->cnt && in->k[i] != T_EOF) {
+        int line;
+        line = atline > 0 ? atline : in->l[i];
+        if (in->k[i] == T_PCT && i + 1 < in->cnt && in->k[i + 1] == T_ID && strcmp(in->s[i + 1], "INCLUDE") == 0) {
+            char *nm;
+            int isstr;
+            char *file;
+            char *src;
+            int n;
+            TokArr out;
+            TokArr sub;
+            if (i + 3 >= in->cnt || (in->k[i + 2] != T_ID && in->k[i + 2] != T_STR) || in->k[i + 3] != T_SEMI) {
+                pl_error_at(in->l[i], "%INCLUDE text-name; (G CL23)");
+                i = i + 2;
+                continue;
+            }
+            isstr = in->k[i + 2] == T_STR;
+            nm = in->s[i + 2];
+            src = depth < 16 ? pl_include_read(dir_of(path), nm, isstr, &n, &file) : NULL;
+            if (!src) {
+                sprintf(m, depth < 16 ? "%%INCLUDE %.200s: no such text" : "%%INCLUDE nests too deep", nm);
+                pl_error_at(in->l[i], m);
+                i = i + 4;
+                continue;
+            }
+            tok_take(&out);
+            pl_lex(src, n);
+            tok_take(&sub);
+            tok_put(&out);
+            pp_tokens(&sub, file, depth + 1, line);
+            i = i + 4;
+            continue;
+        }
+        if (in->k[i] == T_PCT && i + 1 < in->cnt && in->k[i + 1] == T_ID && strcmp(in->s[i + 1], "REPLACE") == 0) {
+            /* %REPLACE name BY constant; */
+            int j;
+            if (i + 4 >= in->cnt || in->k[i + 2] != T_ID || in->k[i + 3] != T_ID || strcmp(in->s[i + 3], "BY") != 0) {
+                pl_error_at(in->l[i], "%REPLACE name BY constant;");
+                i = i + 2;
+                continue;
+            }
+            j = i + 4;
+            while (j < in->cnt && in->k[j] != T_SEMI && in->k[j] != T_EOF) j++;
+            if (j - (i + 4) < 1 || j - (i + 4) > 2 || n_repl >= MAX_REPL) {
+                pl_error_at(in->l[i], "%REPLACE's value is a constant, signed or not");
+                i = j + 1;
+                continue;
+            }
+            {
+                TokArr save;
+                int t;
+                repl_name[n_repl] = in->s[i + 2];
+                tok_take(&save);
+                tok_put(&repl_t);
+                repl_tok0[n_repl] = tk_n;
+                for (t = i + 4; t < j; t++) tk_add(in->k[t], in->l[t], in->s[t], in->n[t]);
+                repl_ntok[n_repl] = j - (i + 4);
+                tok_take(&repl_t);
+                tok_put(&save);
+                n_repl = n_repl + 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        if (in->k[i] == T_ID && n_repl > 0) {
+            int r;
+            for (r = n_repl - 1; r >= 0; r--)
+                if (strcmp(repl_name[r], in->s[i]) == 0) break;
+            if (r >= 0) {
+                int t;
+                for (t = 0; t < repl_ntok[r]; t++)
+                    tk_add(repl_t.k[repl_tok0[r] + t], line, repl_t.s[repl_tok0[r] + t], repl_t.n[repl_tok0[r] + t]);
+                i++;
+                continue;
+            }
+        }
+        tk_add(in->k[i], line, in->s[i], in->n[i]);
+        i++;
+    }
+}
+
+static void pl_preprocess(char *path) {
+    TokArr in;
+    int i;
+    int any;
+    any = 0;
+    for (i = 0; i < tk_n; i++)
+        if (tk_kind[i] == T_PCT) any = 1;
+    if (!any) return;
+    tok_take(&in);
+    pp_tokens(&in, path, 0, 0);
+    tk_add(T_EOF, in.cnt > 0 ? in.l[in.cnt - 1] : 1, 0, 0);
+}
+
+#ifdef __MVS__
+/* the source through stdio: SYSIN is standard input */
+static char *read_file(char *path, int *np) {
+    FILE *fp;
+    int cap;
+    int n;
+    char *buf;
+    fp = strcmp(path, "SYSIN") == 0 ? stdin : fopen(path, "r");
+    if (!fp) return NULL;
+    cap = 1 << 16;
+    buf = malloc((size_t)cap + 1);
+    if (!buf) { fdputs("pli: out of memory\n", 2); exit(1); }
+    n = 0;
+    for (;;) {
+        size_t r;
+        if (n == cap) {
+            cap = cap * 2;
+            buf = realloc(buf, (size_t)cap + 1);
+            if (!buf) { fdputs("pli: out of memory\n", 2); exit(1); }
+        }
+        r = fread(buf + n, 1, (size_t)(cap - n), fp);
+        if (r == 0) break;
+        n = n + (int)r;
+    }
+    if (fp != stdin) fclose(fp);
+    buf[n] = 0;
+    *np = n;
+    return buf;
+}
+#else
 static char *read_file(char *path, int *np) {
     int fd;
     int cap;
@@ -89,6 +348,7 @@ static char *read_file(char *path, int *np) {
     *np = n;
     return buf;
 }
+#endif
 
 int main(int argc, char **argv) {
     char *src;
@@ -98,6 +358,14 @@ int main(int argc, char **argv) {
     Ast *root;
     Sym *ext;
 
+#ifdef __MVS__
+    if (argc < 3) {
+        /* on MVS with no PARM: SYSIN to SYSPUNCH */
+        static char *dflt[3] = { "pli", "SYSIN", "dd:SYSPUNCH" };
+        argv = dflt;
+        argc = 3;
+    }
+#endif
     if (argc != 3) {
         fdputs("usage: pli source.pli output.s\n", 2);
         return 2;
@@ -114,6 +382,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     pl_lex(src, n);
+    pl_preprocess(argv[1]);
     if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
     root = pl_parse();
     if (!root || pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
@@ -182,7 +451,9 @@ int main(int argc, char **argv) {
 #endif
     if (pl_nerr > 0) {
         fdputs("pli: compilation failed\n", 2);
+#ifndef __MVS__
         unlink(argv[2]);
+#endif
         return 1;
     }
     return 0;

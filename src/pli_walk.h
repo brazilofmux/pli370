@@ -36,6 +36,7 @@
 #define TK_PTR    11   /* POINTER: an address in a word */
 #define TK_AREA   12   /* AREA(n): a size word, a word in use, n bytes; len is n */
 #define TK_OFFSET 13   /* OFFSET(a): a word, from a's bytes */
+#define TK_PIC    14   /* PICTURE (G 9.6.2): its len characters; its value FIXED DECIMAL(p,q) */
 
 /* AREA's default size (G 1.5.2 item 26): PL/I (F)'s */
 #define AREA_DEFAULT 1000
@@ -57,6 +58,7 @@ typedef struct {
     int p, q;      /* arithmetic precision */
     int len;       /* string: maximum length; -1 for (*) */
     int var;       /* string: VARYING */
+    char *pic;     /* PICTURE: the expanded picture (p, q its digits, len its characters) */
 } PTy;
 
 static PTy ty_fixbin(int p) { PTy t; memset(&t, 0, sizeof(t)); t.k = TK_FIXBIN; t.p = p; return t; }
@@ -96,6 +98,7 @@ static int ty_bytes(PTy t) {
     if (t.k == TK_FIXDEC) return dec_bytes(t);
     if (t.k == TK_PTR) return 4;
     if (t.k == TK_FILE) return 4;
+    if (t.k == TK_PIC) return t.len;
     if (t.k == TK_OFFSET) return 4;
     if (t.k == TK_AREA) return 8 + (t.len > 0 ? (t.len + 3) & ~3 : 0);
     if (t.k == TK_LABEL) return 8;
@@ -111,6 +114,7 @@ static int ty_align(PTy t) {
     if (t.k == TK_FIXDEC) return 1;
     if (t.k == TK_CHAR) return t.var ? 2 : 1;
     if (t.k == TK_BIT) return 1;
+    if (t.k == TK_PIC) return 1;
     return 4;
 }
 
@@ -129,6 +133,7 @@ static void ty_name(PTy t, char *b) {
     case TK_PTR: strcpy(b, "POINTER"); break;
     case TK_AREA: strcpy(b, "AREA"); break;
     case TK_OFFSET: strcpy(b, "OFFSET"); break;
+    case TK_PIC: strcpy(b, "PICTURE"); break;
     case TK_STRUCT: strcpy(b, "a structure"); break;
     default: strcpy(b, "(no type)"); break;
     }
@@ -319,6 +324,20 @@ static void sym_type(Sym *s, Attr *a, int line) {
         return;
     }
     if (a->has & AT_BUILTIN) { s->kind = SK_BUILTIN; return; }
+    if (a->pic) {
+        /* PICTURE (G 4.6.6): checked when parsed */
+        Pic pc;
+        if (a->has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL | AT_CHAR | AT_BIT)) {
+            sprintf(m, "%s: PICTURE is the data type alone", s->name);
+            pl_error_at(line, m);
+        }
+        memset(&s->ty, 0, sizeof(s->ty));
+        s->ty.k = TK_PIC;
+        s->ty.pic = a->pic;
+        if (pic_parse(&pc, a->pic, (int)strlen(a->pic))) { s->ty.p = pc.p; s->ty.q = pc.q; s->ty.len = pc.nc; }
+        else s->ty.len = 1;
+        return;
+    }
     if (a->has & (AT_CHAR | AT_BIT)) {
         int n;
         if (a->has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL)) {

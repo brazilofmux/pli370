@@ -1,0 +1,5 @@
+ /* EXPECT: PICTURE is the data type alone */
+ PA: PROCEDURE OPTIONS(MAIN);
+    DECLARE P PICTURE '999' FIXED DECIMAL;
+    P = 1;
+ END PA;

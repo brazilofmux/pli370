@@ -206,6 +206,24 @@ static char *s370_rt_map[] = {
     "pli_eout_bits",     "PLIEOBIT",
     "pli_fmt_ctl",       "PLIFMTC",
     "pli_ein",           "PLIEIN",
+    /* PICTURE variables (pli's P5c) */
+    "pli_pic_value",     "PLIPICV",
+    "pli_pic_store",     "PLIPICS",
+    "pli_pic_valid",     "PLIPICOK",
+    "pli_pic_len",       "PLIPICL",
+    "pli_edit_dec",      "PLIEDDEC",
+    "pli_edit_dbl",      "PLIEDDBL",
+    "pli_edit_char",     "PLIEDCHR",
+    /* record I/O (pli's P6) */
+    "pli_rec_begin",     "PLIRBEG",
+    "pli_read",          "PLIREAD",
+    "pli_read_into",     "PLIRINTO",
+    "pli_read_set",      "PLIRSET",
+    "pli_read_keyto",    "PLIRKEYT",
+    "pli_write",         "PLIWRITE",
+    "pli_rewrite",       "PLIREWRT",
+    "pli_delete",        "PLIDELET",
+    "pli_onkey",         "PLIONKEY",
     /* pli370: non-local GO TO (pli's P3g): libc370's, whose setjmp is
      * the macro for __setj */
     "setjmp",            "@@SETJ",

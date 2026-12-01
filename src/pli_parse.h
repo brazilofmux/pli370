@@ -207,6 +207,7 @@ struct Attr {
     Ast  *value;         /* VALUE(e): a named constant's (DEFINE CONSTANT) */
     Ast  *offarea;       /* OFFSET(area): the area reference */
     int   fattrs;        /* FILE: its attributes, FA_* */
+    char *pic;           /* PICTURE: the expanded picture */
     Ast  *refer;         /* REFER(member): the member (G CH36) */
     Ast  *referx;        /* ... the extent expression it is beside */
     int   referk;        /* ... which extent: 1 the length, 2+d dimension d's upper bound */
@@ -235,6 +236,11 @@ struct Decl {
                         * iteration factor, args its list (op FK_ITER); z R's name */
 #define E_PAIR    29   /* an EDIT pair: args the data list, y the format list */
 #define S_FORMAT  46   /* label: FORMAT(list); args the format list */
+#define S_READ    47   /* record I/O (G CH104-CH114): x FILE, y INTO or FROM,
+                        * z SET, rep KEY or KEYFROM, cv KEYTO, wh SIZETO */
+#define S_WRITE   48
+#define S_REWRITE 49
+#define S_DELETE  50
 #define FK_F 1
 #define FK_E 2
 #define FK_P 3
@@ -803,7 +809,20 @@ static void p_attrs(Attr *a) {
             a->value = p_expr();
             expect(T_RP, ")");
         }
-        else if (is_kw2("PICTURE", "PIC")) { adv(); at_bad(a, "PICTURE", "P2"); if (tk() == T_STR) adv(); }
+        else if (is_kw2("PICTURE", "PIC")) {
+            /* PICTURE 'picture' (G CH37, 4.6.6): expanded and checked now */
+            char buf[PIC_MAX * 2];
+            int k;
+            Pic pc;
+            adv();
+            if (tk() != T_STR) p_error("PICTURE is followed by a picture string");
+            else {
+                k = pic_expand(tk_s[tp], tk_len[tp], buf, (int)sizeof(buf));
+                if (k < 0 || !pic_parse(&pc, buf, k)) p_error("this picture is not a numeric picture G takes (G 4.6.6.1)");
+                else a->pic = pl_save(buf, k);
+                adv();
+            }
+        }
         else if (is_kw("CONTROLLED") || is_kw("CTL")) { at_bad(a, "CONTROLLED (not Subset G: G App. D.5.3)", NULL); adv(); }
         else if (is_kw("COMPLEX") || is_kw("CPLX")) { at_bad(a, "COMPLEX (not Subset G: G App. D.5.3)", NULL); adv(); }
         else if (is_kw("LIKE")) { at_bad(a, "LIKE (not Subset G: G App. D.5.3)", NULL); adv(); if (tk() == T_ID) adv(); }
@@ -855,6 +874,7 @@ static void merge_attr(Attr *into, Attr *from) {
     if (from->defref) into->defref = from->defref;
     if (from->value) into->value = from->value;
     if (from->offarea) into->offarea = from->offarea;
+    if (from->pic) into->pic = from->pic;
     if (from->refer) { into->refer = from->refer; into->referx = from->referx; into->referk = from->referk; }
     if (from->hasdesc) { into->desc = from->desc; into->ndesc = from->ndesc; into->hasdesc = 1; }
     if (from->ndim && !into->ndim) {
@@ -1586,7 +1606,7 @@ static Ast *p_stmt(void) {
         adv();
         s = new_ast(S_NULL, line);
     } else if (tk() == T_PCT) {
-        p_error("%INCLUDE is not yet taken (P6); %REPLACE is not Subset G");
+        p_error("a % statement other than %INCLUDE and %REPLACE");
         skip_stmt();
         return NULL;
     } else if (tk() != T_ID) {
@@ -1737,6 +1757,32 @@ static Ast *p_stmt(void) {
             if (!accept(T_COMMA)) break;
         }
         if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("READ") || is_kw("WRITE") || is_kw("REWRITE") || is_kw("DELETE")) {
+        /* the record statements, their options in any order */
+        char *w;
+        w = tk_s[tp];
+        adv();
+        s = new_ast(w[0] == 'R' ? (w[2] == 'A' ? S_READ : S_REWRITE) : w[0] == 'W' ? S_WRITE : S_DELETE, line);
+        while (tk() == T_ID) {
+            int isread;
+            isread = s->k == S_READ;
+            if (is_kw("FILE") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->x = p_ref(); expect(T_RP, ")"); }
+            else if (isread && is_kw("INTO") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->y = p_ref(); expect(T_RP, ")"); }
+            else if ((s->k == S_WRITE || s->k == S_REWRITE) && is_kw("FROM") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->y = p_ref(); expect(T_RP, ")"); }
+            else if (isread && is_kw("SET") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->z = p_ref(); expect(T_RP, ")"); }
+            else if (isread && is_kw("SIZETO") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->wh = p_ref(); expect(T_RP, ")"); }
+            else if (isread && is_kw("KEYTO") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->cv = p_ref(); expect(T_RP, ")"); }
+            else if (s->k != S_WRITE && is_kw("KEY") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->rep = p_expr(); expect(T_RP, ")"); }
+            else if (s->k == S_WRITE && is_kw("KEYFROM") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->rep = p_expr(); expect(T_RP, ")"); }
+            else if (is_kw2("ENVIRONMENT", "ENV")) { adv(); if (tk() == T_LP) tp = match_paren(tp); }
+            else { p_error("an option this record statement does not take"); skip_stmt(); return s; }
+        }
+        if (!expect(T_SEMI, ";")) skip_stmt();
+        if (!s->x) pl_error_at(line, "a record statement needs FILE(f) (G CH104-CH111)");
+        if (s->k == S_READ && !!s->y == !!s->z) pl_error_at(line, "READ has INTO or SET, one of them (G CH106)");
+        if (s->k == S_READ && s->rep && s->cv) pl_error_at(line, "READ has KEY or KEYTO, not both (G CH106)");
+        if (s->k == S_READ && s->wh && !s->z) pl_error_at(line, "SIZETO goes with SET (G CH106)");
+        if (s->k == S_WRITE && !s->y) pl_error_at(line, "WRITE needs FROM (G CH111)");
     } else if (is_kw("GET")) {
         adv();
         s = new_ast(S_GET, line);
@@ -1831,7 +1877,7 @@ static Ast *p_stmt(void) {
         char m[200];
         static char *later[] = {
              
-            "READ", "P6", "WRITE", "P6", "REWRITE", "P6", "DELETE", "P6",
+            
             
             "LOCATE", NULL, "ENTRY", NULL, "DEFAULT", NULL, "DISPLAY", NULL, 0 };
         int i;

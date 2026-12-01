@@ -65,6 +65,7 @@ static int flt_long(PTy t);
 static Val to_flt(Val x, PTy t);
 static int flt_to_int(Val x);
 static Val flt_to_dec(Val x, PTy rt);
+static int char_temp(int n);
 static Val flt_to_char(Val x);
 static PTy flt_common(PTy a, PTy b);
 static Val flt_arith2(int op, Val x, Val y, PTy rt);
@@ -549,6 +550,28 @@ static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
             strcpy(t + 1, e->s);
             image_float(ps_ginit_pool + base, d, t, sz);
         } else image_float(ps_ginit_pool + base, d, e->s, sz);
+    } else if (s->ty.k == TK_PIC) {
+        /* edited now, as pli_pic_store would (G 9.6.2.1) */
+        long long v;
+        int q;
+        Pic pc;
+        char dig[32];
+        char out[PIC_MAX * 2];
+        int t;
+        unsigned long long u;
+        if (!const_dec(item, &v, &q)) {
+            pl_error_at(item->line, "STATIC INITIAL takes constants");
+            return;
+        }
+        while (q > s->ty.q) { v = v / 10; q = q - 1; }
+        while (q < s->ty.q) { v = v * 10; q = q + 1; }
+        if (!pic_parse(&pc, s->ty.pic, (int)strlen(s->ty.pic))) return;
+        u = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v;
+        for (t = pc.p - 1; t >= 0; t--) { dig[t] = (char)('0' + u % 10); u = u / 10; }
+        dig[pc.p] = 0;
+        if (u) pl_error_at(item->line, "this INITIAL has more digits than the picture holds");
+        if (!pic_edit(&pc, dig, v < 0 ? -1 : 1, out)) pl_error_at(item->line, "this picture has no place for the INITIAL's sign");
+        for (t = 0; t < pc.nc; t++) ps_ginit_pool[base + t] = image_char(out[t]);
     } else if (s->ty.k == TK_FIXDEC) {
         long long v;
         int q;
@@ -590,7 +613,7 @@ static void init_static_members(Sym *st, int base) {
         int b;
         b = base + m->off;
         if (m->ty.k == TK_STRUCT) { init_static_members(m, b); continue; }
-        if (m->ty.k == TK_CHAR && !m->ty.var) {
+        if ((m->ty.k == TK_CHAR && !m->ty.var) || m->ty.k == TK_PIC) {
             int k;
             int e;
             for (e = 0; e < path_nelem(m); e++)
@@ -630,7 +653,7 @@ static void init_static(Sym *s, int g) {
     n = sym_nelem(s);
     /* the elements not given: zero, and a CHARACTER one blank */
     for (k = 0; k < sz; k++) ps_ginit_pool[ps_ginit_pool_len + k] = 0;
-    if (s->ty.k == TK_CHAR && !s->ty.var)
+    if ((s->ty.k == TK_CHAR && !s->ty.var) || s->ty.k == TK_PIC)
         for (k = 0; k < sz; k++) ps_ginit_pool[ps_ginit_pool_len + k] = image_char(' ');
     if (s->ty.k == TK_AREA) area_images(ps_ginit_pool + ps_ginit_pool_len, s->ty, n);
     else init_walk(s, s->at->init, 0, n, init_static_one, NULL);
@@ -810,6 +833,22 @@ static Val load_at(int addr, PTy t, Sym *s) {
         /* a file value: the run time's file */
         r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
         break;
+    case TK_PIC: {
+        /* a pictured value is its FIXED DECIMAL(p,q), the characters
+         * validated (G 9.6.2.3; CONVERSION if they are not valid) */
+        int a[5];
+        PTy d;
+        d = ty_fixdec(t.p, t.q);
+        r.t = d;
+        r.v = char_temp(ty_bytes(d));
+        a[0] = r.v;
+        a[1] = ddesc(d);
+        a[2] = addr;
+        a[3] = hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(t.pic, (int)strlen(t.pic) + 1), NULL);
+        a[4] = iconst(wl_line);
+        call_n("pli_pic_value", 5, a);
+        return r;
+    }
     case TK_OFFSET:
         /* the offset, and its declared area's address beside it */
         r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
@@ -947,6 +986,25 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
         hi_emit(HI_STORE, TY_INT, addi(addr, 4), x.vhi, 0, NULL);
         return;
+    case TK_PIC: {
+        /* the value as FIXED DECIMAL(p,q), edited (G 9.6.1 Case 4) */
+        int a[6];
+        PTy d;
+        if (x.t.k == TK_CHAR) x = char_to_arith(x, ty_fixdec(t.p, t.q));
+        if (x.t.k == TK_BIT) x = bit_to_fix(x);
+        if (!ty_arith(x.t)) { w_error("a PICTURE variable is assigned an arithmetic value"); return; }
+        d = ty_fixdec(t.p, t.q);
+        if (ty_float(x.t)) x = flt_to_dec(x, d);
+        else x = fix_to(x, d);
+        a[0] = addr;
+        a[1] = hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(t.pic, (int)strlen(t.pic) + 1), NULL);
+        a[2] = dec_addr(&x);
+        a[3] = ddesc(x.t);
+        a[4] = iconst(cond_enabled(C_SIZE));
+        a[5] = iconst(wl_line);
+        call_n("pli_pic_store", 6, a);
+        return;
+    }
     case TK_FILE:
         if (x.t.k != TK_FILE) { w_error("a FILE variable is assigned a file"); return; }
         hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);

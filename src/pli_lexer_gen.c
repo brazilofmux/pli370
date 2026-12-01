@@ -53,6 +53,12 @@
 #define T_ORELSE  30   /* |: */
 #define T_PCT     31   /* %  */
 
+/* the character class decisions are ASCII's; a host whose source is
+ * in another code maps it here (pli370's pli_s370.h, for EBCDIC) */
+#ifndef PLI_LEX_KEY
+#define PLI_LEX_KEY(c) (c)
+#endif
+
 /* === The token array === */
 
 static int   *tk_kind;
@@ -119,7 +125,7 @@ static void lx_ident(int line, char *ts, char *te) {
     int i;
     s = pl_save(ts, (int)(te - ts));
     for (i = 0; s[i]; i++)
-        if (s[i] >= 'a' && s[i] <= 'z') s[i] = (char)(s[i] - 'a' + 'A');
+        if (islower((unsigned char)s[i])) s[i] = (char)toupper((unsigned char)s[i]);
     tk_add(T_ID, line, s, (int)(te - ts));
 }
 
@@ -131,11 +137,11 @@ static int lx_count_nl(char *ts, char *te) {
 }
 
 
-#line 188 "pli_lexer.rl"
+#line 197 "pli_lexer.rl"
 
 
 
-#line 139 "pli_lexer_gen.c"
+#line 145 "pli_lexer_gen.c"
 static const int plilex_start = 6;
 static const int plilex_first_final = 6;
 static const int plilex_error = -1;
@@ -143,7 +149,7 @@ static const int plilex_error = -1;
 static const int plilex_en_main = 6;
 
 
-#line 191 "pli_lexer.rl"
+#line 200 "pli_lexer.rl"
 
 /* Scan src[0..n) into the token array; T_EOF at its end. */
 static void pl_lex(char *src, int n) {
@@ -160,7 +166,7 @@ static void pl_lex(char *src, int n) {
     pe = p + n;
     eof = pe;
     
-#line 164 "pli_lexer_gen.c"
+#line 170 "pli_lexer_gen.c"
 	{
 	cs = plilex_start;
 	ts = 0;
@@ -168,20 +174,20 @@ static void pl_lex(char *src, int n) {
 	act = 0;
 	}
 
-#line 207 "pli_lexer.rl"
+#line 216 "pli_lexer.rl"
     
-#line 174 "pli_lexer_gen.c"
+#line 180 "pli_lexer_gen.c"
 	{
 	if ( p == pe )
 		goto _test_eof;
 	switch ( cs )
 	{
 tr0:
-#line 165 "pli_lexer.rl"
+#line 174 "pli_lexer.rl"
 	{{p = ((te))-1;}{ tk_add(T_OR, line, 0, 0); }}
 	goto st6;
 tr1:
-#line 155 "pli_lexer.rl"
+#line 164 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_CAT, line, 0, 0); }}
 	goto st6;
 tr2:
@@ -199,165 +205,165 @@ tr2:
 	}
 	goto st6;
 tr5:
-#line 149 "pli_lexer.rl"
+#line 158 "pli_lexer.rl"
 	{{p = ((te))-1;}{ tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); }}
 	goto st6;
 tr8:
-#line 181 "pli_lexer.rl"
+#line 190 "pli_lexer.rl"
 	{{p = ((te))-1;}{ pl_lex_error(line, "a comment is not closed");
                            p = pe - 1; }}
 	goto st6;
 tr11:
-#line 147 "pli_lexer.rl"
+#line 156 "pli_lexer.rl"
 	{te = p+1;{ line = line + lx_count_nl((char *)ts, (char *)te); }}
 	goto st6;
 tr12:
-#line 185 "pli_lexer.rl"
+#line 194 "pli_lexer.rl"
 	{te = p+1;{ pl_lex_error(line, "a character PL/I does not have");
                          }}
 	goto st6;
 tr14:
-#line 146 "pli_lexer.rl"
+#line 155 "pli_lexer.rl"
 	{te = p+1;{ line = line + 1; }}
 	goto st6;
 tr17:
-#line 180 "pli_lexer.rl"
+#line 189 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_PCT, line, 0, 0); }}
 	goto st6;
 tr20:
-#line 167 "pli_lexer.rl"
+#line 176 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_LP, line, 0, 0); }}
 	goto st6;
 tr21:
-#line 168 "pli_lexer.rl"
+#line 177 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_RP, line, 0, 0); }}
 	goto st6;
 tr23:
-#line 174 "pli_lexer.rl"
+#line 183 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_PLUS, line, 0, 0); }}
 	goto st6;
 tr24:
-#line 169 "pli_lexer.rl"
+#line 178 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_COMMA, line, 0, 0); }}
 	goto st6;
 tr29:
-#line 171 "pli_lexer.rl"
+#line 180 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_COLON, line, 0, 0); }}
 	goto st6;
 tr30:
-#line 170 "pli_lexer.rl"
+#line 179 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_SEMI, line, 0, 0); }}
 	goto st6;
 tr32:
-#line 173 "pli_lexer.rl"
+#line 182 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_EQ, line, 0, 0); }}
 	goto st6;
 tr36:
-#line 145 "pli_lexer.rl"
+#line 154 "pli_lexer.rl"
 	{te = p;p--;}
 	goto st6;
 tr37:
-#line 165 "pli_lexer.rl"
+#line 174 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_OR, line, 0, 0); }}
 	goto st6;
 tr38:
-#line 156 "pli_lexer.rl"
+#line 165 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_ORELSE, line, 0, 0); }}
 	goto st6;
 tr40:
-#line 148 "pli_lexer.rl"
+#line 157 "pli_lexer.rl"
 	{te = p;p--;{ lx_ident(line, (char *)ts, (char *)te); }}
 	goto st6;
 tr41:
-#line 166 "pli_lexer.rl"
+#line 175 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_AND, line, 0, 0); }}
 	goto st6;
 tr42:
-#line 157 "pli_lexer.rl"
+#line 166 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_ANDTHEN, line, 0, 0); }}
 	goto st6;
 tr43:
-#line 183 "pli_lexer.rl"
+#line 192 "pli_lexer.rl"
 	{te = p;p--;{ pl_lex_error(line, "a string is not closed");
                            p = pe - 1; }}
 	goto st6;
 tr44:
-#line 152 "pli_lexer.rl"
+#line 161 "pli_lexer.rl"
 	{te = p;p--;{ lx_string(T_STR, line, (char *)ts, (char *)te);
                            line = line + lx_count_nl((char *)ts, (char *)te); }}
 	goto st6;
 tr45:
-#line 150 "pli_lexer.rl"
+#line 159 "pli_lexer.rl"
 	{te = p+1;{ lx_string(T_BSTR, line, (char *)ts, (char *)te - 1);
                            line = line + lx_count_nl((char *)ts, (char *)te); }}
 	goto st6;
 tr46:
-#line 176 "pli_lexer.rl"
+#line 185 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_STAR, line, 0, 0); }}
 	goto st6;
 tr47:
-#line 154 "pli_lexer.rl"
+#line 163 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_POWER, line, 0, 0); }}
 	goto st6;
 tr48:
-#line 175 "pli_lexer.rl"
+#line 184 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_MINUS, line, 0, 0); }}
 	goto st6;
 tr49:
-#line 158 "pli_lexer.rl"
+#line 167 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_ARROW, line, 0, 0); }}
 	goto st6;
 tr50:
-#line 172 "pli_lexer.rl"
+#line 181 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_DOT, line, 0, 0); }}
 	goto st6;
 tr52:
-#line 149 "pli_lexer.rl"
+#line 158 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); }}
 	goto st6;
 tr54:
-#line 177 "pli_lexer.rl"
+#line 186 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_SLASH, line, 0, 0); }}
 	goto st6;
 tr56:
-#line 181 "pli_lexer.rl"
+#line 190 "pli_lexer.rl"
 	{te = p;p--;{ pl_lex_error(line, "a comment is not closed");
                            p = pe - 1; }}
 	goto st6;
 tr57:
-#line 178 "pli_lexer.rl"
+#line 187 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_LT, line, 0, 0); }}
 	goto st6;
 tr58:
-#line 159 "pli_lexer.rl"
+#line 168 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_LE, line, 0, 0); }}
 	goto st6;
 tr59:
-#line 179 "pli_lexer.rl"
+#line 188 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_GT, line, 0, 0); }}
 	goto st6;
 tr60:
-#line 160 "pli_lexer.rl"
+#line 169 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_GE, line, 0, 0); }}
 	goto st6;
 tr61:
-#line 164 "pli_lexer.rl"
+#line 173 "pli_lexer.rl"
 	{te = p;p--;{ tk_add(T_NOT, line, 0, 0); }}
 	goto st6;
 tr62:
-#line 162 "pli_lexer.rl"
+#line 171 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_NLT, line, 0, 0); }}
 	goto st6;
 tr63:
-#line 161 "pli_lexer.rl"
+#line 170 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_NE, line, 0, 0); }}
 	goto st6;
 tr64:
-#line 163 "pli_lexer.rl"
+#line 172 "pli_lexer.rl"
 	{te = p+1;{ tk_add(T_NGT, line, 0, 0); }}
 	goto st6;
 tr65:
-#line 185 "pli_lexer.rl"
+#line 194 "pli_lexer.rl"
 	{te = p;p--;{ pl_lex_error(line, "a character PL/I does not have");
                          }}
 	goto st6;
@@ -369,8 +375,8 @@ st6:
 case 6:
 #line 1 "NONE"
 	{ts = p;}
-#line 373 "pli_lexer_gen.c"
-	switch( (*p) ) {
+#line 379 "pli_lexer_gen.c"
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 10u: goto tr14;
 		case 32u: goto st7;
 		case 33u: goto tr15;
@@ -395,17 +401,17 @@ case 6:
 		case 126u: goto st23;
 		case 194u: goto st24;
 	}
-	if ( (*p) < 48u ) {
-		if ( (*p) > 13u ) {
-			if ( 35u <= (*p) && (*p) <= 36u )
+	if ( ( PLI_LEX_KEY(*p)) < 48u ) {
+		if ( ( PLI_LEX_KEY(*p)) > 13u ) {
+			if ( 35u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 36u )
 				goto st9;
-		} else if ( (*p) >= 9u )
+		} else if ( ( PLI_LEX_KEY(*p)) >= 9u )
 			goto st7;
-	} else if ( (*p) > 57u ) {
-		if ( (*p) > 90u ) {
-			if ( 97u <= (*p) && (*p) <= 122u )
+	} else if ( ( PLI_LEX_KEY(*p)) > 57u ) {
+		if ( ( PLI_LEX_KEY(*p)) > 90u ) {
+			if ( 97u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 122u )
 				goto st9;
-		} else if ( (*p) >= 64u )
+		} else if ( ( PLI_LEX_KEY(*p)) >= 64u )
 			goto st9;
 	} else
 		goto tr28;
@@ -414,11 +420,11 @@ st7:
 	if ( ++p == pe )
 		goto _test_eof7;
 case 7:
-	switch( (*p) ) {
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 9u: goto st7;
 		case 32u: goto st7;
 	}
-	if ( 11u <= (*p) && (*p) <= 13u )
+	if ( 11u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 13u )
 		goto st7;
 	goto tr36;
 tr15:
@@ -429,8 +435,8 @@ st8:
 	if ( ++p == pe )
 		goto _test_eof8;
 case 8:
-#line 433 "pli_lexer_gen.c"
-	switch( (*p) ) {
+#line 439 "pli_lexer_gen.c"
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 33u: goto tr1;
 		case 58u: goto tr38;
 		case 124u: goto tr1;
@@ -441,23 +447,23 @@ st0:
 	if ( ++p == pe )
 		goto _test_eof0;
 case 0:
-	if ( (*p) == 166u )
+	if ( ( PLI_LEX_KEY(*p)) == 166u )
 		goto tr1;
 	goto tr0;
 st9:
 	if ( ++p == pe )
 		goto _test_eof9;
 case 9:
-	if ( (*p) == 95u )
+	if ( ( PLI_LEX_KEY(*p)) == 95u )
 		goto st9;
-	if ( (*p) < 48u ) {
-		if ( 35u <= (*p) && (*p) <= 36u )
+	if ( ( PLI_LEX_KEY(*p)) < 48u ) {
+		if ( 35u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 36u )
 			goto st9;
-	} else if ( (*p) > 57u ) {
-		if ( (*p) > 90u ) {
-			if ( 97u <= (*p) && (*p) <= 122u )
+	} else if ( ( PLI_LEX_KEY(*p)) > 57u ) {
+		if ( ( PLI_LEX_KEY(*p)) > 90u ) {
+			if ( 97u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 122u )
 				goto st9;
-		} else if ( (*p) >= 64u )
+		} else if ( ( PLI_LEX_KEY(*p)) >= 64u )
 			goto st9;
 	} else
 		goto st9;
@@ -466,42 +472,42 @@ st10:
 	if ( ++p == pe )
 		goto _test_eof10;
 case 10:
-	if ( (*p) == 58u )
+	if ( ( PLI_LEX_KEY(*p)) == 58u )
 		goto tr42;
 	goto tr41;
 tr19:
 #line 1 "NONE"
 	{te = p+1;}
-#line 183 "pli_lexer.rl"
+#line 192 "pli_lexer.rl"
 	{act = 36;}
 	goto st11;
 st11:
 	if ( ++p == pe )
 		goto _test_eof11;
 case 11:
-#line 483 "pli_lexer_gen.c"
-	if ( (*p) == 39u )
+#line 489 "pli_lexer_gen.c"
+	if ( ( PLI_LEX_KEY(*p)) == 39u )
 		goto tr4;
 	goto st1;
 st1:
 	if ( ++p == pe )
 		goto _test_eof1;
 case 1:
-	if ( (*p) == 39u )
+	if ( ( PLI_LEX_KEY(*p)) == 39u )
 		goto tr4;
 	goto st1;
 tr4:
 #line 1 "NONE"
 	{te = p+1;}
-#line 152 "pli_lexer.rl"
+#line 161 "pli_lexer.rl"
 	{act = 7;}
 	goto st12;
 st12:
 	if ( ++p == pe )
 		goto _test_eof12;
 case 12:
-#line 504 "pli_lexer_gen.c"
-	switch( (*p) ) {
+#line 510 "pli_lexer_gen.c"
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 39u: goto st1;
 		case 66u: goto tr45;
 		case 98u: goto tr45;
@@ -511,21 +517,21 @@ st13:
 	if ( ++p == pe )
 		goto _test_eof13;
 case 13:
-	if ( (*p) == 42u )
+	if ( ( PLI_LEX_KEY(*p)) == 42u )
 		goto tr47;
 	goto tr46;
 st14:
 	if ( ++p == pe )
 		goto _test_eof14;
 case 14:
-	if ( (*p) == 62u )
+	if ( ( PLI_LEX_KEY(*p)) == 62u )
 		goto tr49;
 	goto tr48;
 st15:
 	if ( ++p == pe )
 		goto _test_eof15;
 case 15:
-	if ( 48u <= (*p) && (*p) <= 57u )
+	if ( 48u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 57u )
 		goto tr51;
 	goto tr50;
 tr51:
@@ -536,44 +542,44 @@ st16:
 	if ( ++p == pe )
 		goto _test_eof16;
 case 16:
-#line 540 "pli_lexer_gen.c"
-	switch( (*p) ) {
+#line 546 "pli_lexer_gen.c"
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 69u: goto st2;
 		case 101u: goto st2;
 	}
-	if ( 48u <= (*p) && (*p) <= 57u )
+	if ( 48u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 57u )
 		goto tr51;
 	goto tr52;
 st2:
 	if ( ++p == pe )
 		goto _test_eof2;
 case 2:
-	switch( (*p) ) {
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 43u: goto st3;
 		case 45u: goto st3;
 	}
-	if ( 48u <= (*p) && (*p) <= 57u )
+	if ( 48u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 57u )
 		goto st17;
 	goto tr5;
 st3:
 	if ( ++p == pe )
 		goto _test_eof3;
 case 3:
-	if ( 48u <= (*p) && (*p) <= 57u )
+	if ( 48u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 57u )
 		goto st17;
 	goto tr5;
 st17:
 	if ( ++p == pe )
 		goto _test_eof17;
 case 17:
-	if ( 48u <= (*p) && (*p) <= 57u )
+	if ( 48u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 57u )
 		goto st17;
 	goto tr52;
 st18:
 	if ( ++p == pe )
 		goto _test_eof18;
 case 18:
-	if ( (*p) == 42u )
+	if ( ( PLI_LEX_KEY(*p)) == 42u )
 		goto tr55;
 	goto tr54;
 tr55:
@@ -584,22 +590,22 @@ st19:
 	if ( ++p == pe )
 		goto _test_eof19;
 case 19:
-#line 588 "pli_lexer_gen.c"
-	if ( (*p) == 42u )
+#line 594 "pli_lexer_gen.c"
+	if ( ( PLI_LEX_KEY(*p)) == 42u )
 		goto st5;
 	goto st4;
 st4:
 	if ( ++p == pe )
 		goto _test_eof4;
 case 4:
-	if ( (*p) == 42u )
+	if ( ( PLI_LEX_KEY(*p)) == 42u )
 		goto st5;
 	goto st4;
 st5:
 	if ( ++p == pe )
 		goto _test_eof5;
 case 5:
-	switch( (*p) ) {
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 42u: goto st5;
 		case 47u: goto tr11;
 	}
@@ -612,34 +618,34 @@ st20:
 	if ( ++p == pe )
 		goto _test_eof20;
 case 20:
-#line 616 "pli_lexer_gen.c"
-	switch( (*p) ) {
+#line 622 "pli_lexer_gen.c"
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 46u: goto tr51;
 		case 69u: goto st2;
 		case 101u: goto st2;
 	}
-	if ( 48u <= (*p) && (*p) <= 57u )
+	if ( 48u <= ( PLI_LEX_KEY(*p)) && ( PLI_LEX_KEY(*p)) <= 57u )
 		goto tr28;
 	goto tr52;
 st21:
 	if ( ++p == pe )
 		goto _test_eof21;
 case 21:
-	if ( (*p) == 61u )
+	if ( ( PLI_LEX_KEY(*p)) == 61u )
 		goto tr58;
 	goto tr57;
 st22:
 	if ( ++p == pe )
 		goto _test_eof22;
 case 22:
-	if ( (*p) == 61u )
+	if ( ( PLI_LEX_KEY(*p)) == 61u )
 		goto tr60;
 	goto tr59;
 st23:
 	if ( ++p == pe )
 		goto _test_eof23;
 case 23:
-	switch( (*p) ) {
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 60u: goto tr62;
 		case 61u: goto tr63;
 		case 62u: goto tr64;
@@ -649,7 +655,7 @@ st24:
 	if ( ++p == pe )
 		goto _test_eof24;
 case 24:
-	switch( (*p) ) {
+	switch( ( PLI_LEX_KEY(*p)) ) {
 		case 166u: goto tr15;
 		case 172u: goto st23;
 	}
@@ -714,7 +720,7 @@ case 24:
 
 	}
 
-#line 208 "pli_lexer.rl"
+#line 217 "pli_lexer.rl"
     (void)act;
     (void)plilex_en_main;
     (void)plilex_error;

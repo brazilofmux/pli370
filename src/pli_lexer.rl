@@ -51,6 +51,12 @@
 #define T_ORELSE  30   /* |: */
 #define T_PCT     31   /* %  */
 
+/* the character class decisions are ASCII's; a host whose source is
+ * in another code maps it here (pli370's pli_s370.h, for EBCDIC) */
+#ifndef PLI_LEX_KEY
+#define PLI_LEX_KEY(c) (c)
+#endif
+
 /* === The token array === */
 
 static int   *tk_kind;
@@ -117,7 +123,7 @@ static void lx_ident(int line, char *ts, char *te) {
     int i;
     s = pl_save(ts, (int)(te - ts));
     for (i = 0; s[i]; i++)
-        if (s[i] >= 'a' && s[i] <= 'z') s[i] = (char)(s[i] - 'a' + 'A');
+        if (islower((unsigned char)s[i])) s[i] = (char)toupper((unsigned char)s[i]);
     tk_add(T_ID, line, s, (int)(te - ts));
 }
 
@@ -131,6 +137,9 @@ static int lx_count_nl(char *ts, char *te) {
 %%{
     machine plilex;
     alphtype unsigned char;
+    # the class of each character, ASCII's: PLI_LEX_KEY maps the source's
+    # code to it (pli370: EBCDIC), the text itself left as it is
+    getkey PLI_LEX_KEY(*p);
 
     letter = [A-Za-z$@#];
     ident  = letter (letter | digit | '_')*;

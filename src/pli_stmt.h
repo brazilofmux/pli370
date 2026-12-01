@@ -448,10 +448,10 @@ static Val builtin(Ast *e, int *done) {
         memset(&r, 0, sizeof(r));
         if (n[2] == 'C') return v_arith(call0("pli_oncode"), ty_fixbin(INT_P));
         r.t = ty_char(-1, 0);
-        if (n[2] == 'S' || n[2] == 'F') {
+        if (n[2] == 'S' || n[2] == 'F' || n[2] == 'K') {
             int lp;
             lp = frame_alloc(4, 4);
-            r.v = call1(n[2] == 'S' ? "pli_onsource" : "pli_onfile", lp);
+            r.v = call1(n[2] == 'S' ? "pli_onsource" : n[2] == 'F' ? "pli_onfile" : "pli_onkey", lp);
             r.len = hi_emit(HI_LOAD, TY_INT, lp, -1, 0, NULL);
         } else {
             r.v = iconst(0);
@@ -467,6 +467,59 @@ static Val builtin(Ast *e, int *done) {
         f = file_val(e->args, 0);
         if (n[0] == 'F') return v_bit(call1("pli_fileopen", f));
         return v_arith(call2(n[0] == 'P' ? "pli_pageno" : "pli_lineno", f, iconst(e->line)), ty_fixbin(INT_P));
+    }
+    if (strcmp(n, "VALID") == 0) {
+        /* VALID(x), x pictured (G 9.5.4.82) */
+        int addr;
+        PTy t;
+        Sym *ts;
+        if (!e->hasargs || nargs_of(e) != 1 || e->args->k != E_REF || !ref_addr(e->args, &addr, &t, &ts) ||
+            t.k != TK_PIC) {
+            w_error("VALID takes a PICTURE variable (G 9.5.4.82)");
+            return v_bad();
+        }
+        return v_bit(call2("pli_pic_valid", addr,
+                           hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(t.pic, (int)strlen(t.pic) + 1), NULL)));
+    }
+    if (strcmp(n, "EDIT") == 0) {
+        /* EDIT(x, picture) (G 9.5.4.25): the picture's, known at run time */
+        Val x;
+        Val ps;
+        Val r;
+        int n2;
+        int ia[6];
+        if (!bif_args(e, 2, 2, a)) return v_bad();
+        x = a[0];
+        ps = a[1];
+        if (ps.t.k != TK_CHAR) { w_error("EDIT's picture is a character string"); return v_bad(); }
+        if (x.t.k == TK_BIT) x = bit_to_fix(x);
+        n2 = call3("pli_pic_len", ps.v, ps.len, iconst(e->line));
+        memset(&r, 0, sizeof(r));
+        r.v = dyn_alloc(addi(n2, 1));
+        r.len = n2;
+        r.t = ty_char(-1, 0);
+        if (x.t.k == TK_CHAR) {
+            ia[0] = r.v; ia[1] = ps.v; ia[2] = ps.len; ia[3] = x.v; ia[4] = x.len; ia[5] = iconst(e->line);
+            call_n("pli_edit_char", 6, ia);
+        } else if (ty_float(x.t)) {
+            int args[8];
+            int tags[8];
+            int na;
+            int lo;
+            int hi;
+            args[0] = r.v; args[1] = ps.v; args[2] = ps.len;
+            tags[0] = tags[1] = tags[2] = 0;
+            na = 3;
+            lo = flt_wide(x, &hi);
+            push_dbl(args, tags, &na, lo, hi);
+            args[na] = iconst(e->line); tags[na] = 0; na++;
+            call_t("pli_edit_dbl", na, args, tags, NULL);
+        } else if (ty_fixed(x.t)) {
+            x = to_dec(x);
+            ia[0] = r.v; ia[1] = ps.v; ia[2] = ps.len; ia[3] = dec_addr(&x); ia[4] = ddesc(x.t); ia[5] = iconst(e->line);
+            call_n("pli_edit_dec", 6, ia);
+        } else { w_error("EDIT edits a computational value"); return v_bad(); }
+        return r;
     }
     if (strcmp(n, "EMPTY") == 0) {
         /* an area with nothing allocated in it (G 9.5.4.26) */
@@ -2006,6 +2059,19 @@ static void put_items(int f, Ast *a) {
             agg_end(arr);
         } else {
             Val x;
+            Sym *ps;
+            ps = (!ecx && a->k == E_REF && !a->z) ? resolve(a) : NULL;
+            if (ps && ps->kind == SK_VAR && ps->ty.k == TK_PIC) {
+                /* PUT LIST of a pictured value: its characters (G
+                 * 8.8.2.4 Step 5, CONVERT-TO-CHARACTER of a picture) */
+                int addr;
+                PTy t;
+                Sym *ts;
+                if (ref_addr(a, &addr, &t, &ts)) {
+                    call3("pli_put_char", f, addr, iconst(t.len));
+                    continue;
+                }
+            }
             x = ex(a);
             wl_line = a->line;
             put_value(f, x);
@@ -2382,12 +2448,126 @@ static void w_alloc(Ast *st) {
 
 static void w_stmt1(Ast *s);
 
+/* --- record I/O (G 8.7) ----------------------------------------------- */
+
+/* a record's variable: its address and bytes (8.7.5.11 EVALUATE-SIZE:
+ * its storage) */
+static int rec_target(Ast *r, int *addr, int *size) {
+    Sym *s;
+    PTy t;
+    if ((s = whole_struct(r)) != NULL) { *addr = base_addr(s); *size = iconst(sym_bytes(s)); return 1; }
+    if ((s = whole_array(r)) != NULL) {
+        *addr = agg_begin(s);
+        *size = vmul(nelem_v(s), elem_bytes_v(s));
+        agg_end(s);
+        return 1;
+    }
+    if (!ref_addr(r, addr, &t, &s)) { w_error("a record's variable is a variable"); return 0; }
+    if (t.k == TK_CHAR && t.len < 0) *size = s->ty.var ? addi(s->lenv, 2) : s->lenv;
+    else *size = iconst(ty_bytes(t));
+    return 1;
+}
+
+/* KEY's and KEYFROM's value as characters */
+static Val rec_key(Ast *e) {
+    Val k;
+    k = ex(e);
+    if (k.t.k != TK_CHAR) k = to_char_val(k);
+    return k;
+}
+
+static void w_record(Ast *s) {
+    int f;
+    int a[8];
+    int haskey;
+    Val k;
+    memset(&k, 0, sizeof(k));
+    k.v = iconst(0);
+    k.len = iconst(0);
+    f = file_val(s->x, 0);
+    call3("pli_rec_begin", f, iconst(s->k == S_READ ? 0 : s->k == S_WRITE ? 1 : s->k == S_REWRITE ? 2 : 3), iconst(s->line));
+    haskey = s->rep != NULL;
+    if (haskey) k = rec_key(s->rep);
+    if (s->k == S_READ) {
+        int n;
+        int bend;
+        int bok;
+        a[0] = f; a[1] = k.v; a[2] = k.len; a[3] = iconst(haskey); a[4] = iconst(s->line);
+        n = call_n("pli_read", 5, a);
+        bend = hir_new_block();
+        bok = hir_new_block();
+        hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, n, iconst(0)), bend, bok, NULL);
+        begin_blk(bok);
+        if (s->y) {
+            int addr;
+            int size;
+            if (rec_target(s->y, &addr, &size)) call4("pli_read_into", f, addr, size, iconst(s->line));
+        }
+        if (s->z) {
+            int addr;
+            PTy t;
+            Sym *ts;
+            Val p;
+            if (!ref_addr(s->z, &addr, &t, &ts) || t.k != TK_PTR) w_error("SET names a POINTER variable");
+            else {
+                memset(&p, 0, sizeof(p));
+                p.t.k = TK_PTR;
+                p.v = call1("pli_read_set", f);
+                store_at(addr, t, p, ts);
+            }
+        }
+        if (s->wh) {
+            int addr;
+            PTy t;
+            Sym *ts;
+            if (ref_addr(s->wh, &addr, &t, &ts)) store_at(addr, t, v_arith(n, ty_fixbin(INT_P)), ts);
+        }
+        if (s->cv) {
+            int addr;
+            PTy t;
+            Sym *ts;
+            Val kv;
+            int lp;
+            if (ref_addr(s->cv, &addr, &t, &ts)) {
+                lp = frame_alloc(4, 4);
+                memset(&kv, 0, sizeof(kv));
+                kv.v = call2("pli_read_keyto", f, lp);
+                kv.len = hi_emit(HI_LOAD, TY_INT, lp, -1, 0, NULL);
+                kv.t = ty_char(-1, 0);
+                store_at(addr, t, kv, ts);
+            }
+        }
+        goto_blk(bend);
+        begin_blk(bend);
+        return;
+    }
+    if (s->k == S_WRITE || s->k == S_REWRITE) {
+        int addr;
+        int size;
+        addr = iconst(0);
+        size = iconst(0);
+        if (s->y && !rec_target(s->y, &addr, &size)) return;
+        a[0] = f; a[1] = addr; a[2] = size;
+        if (s->k == S_WRITE) {
+            a[3] = k.v; a[4] = k.len; a[5] = iconst(haskey); a[6] = iconst(s->line);
+            call_n("pli_write", 7, a);
+        } else {
+            a[3] = iconst(s->y != NULL); a[4] = k.v; a[5] = k.len; a[6] = iconst(haskey); a[7] = iconst(s->line);
+            call_n("pli_rewrite", 8, a);
+        }
+        return;
+    }
+    a[0] = f; a[1] = k.v; a[2] = k.len; a[3] = iconst(haskey); a[4] = iconst(s->line);
+    call_n("pli_delete", 5, a);
+}
+
 /* the statements whose expressions are all evaluated on one path get
  * one save of sp around them */
 static void w_stmt(Ast *s) {
     DynSave save;
     switch (s->k) {
     case S_ASSIGN: case S_CALL: case S_PUT: case S_RETURN: case S_GET: case S_OPEN: case S_CLOSE:
+    case S_READ: case S_WRITE: case S_REWRITE: case S_DELETE:
         save = dyn_begin();
         w_stmt1(s);
         dyn_end(save);
@@ -2592,6 +2772,12 @@ static void w_stmt1(Ast *s) {
         return;
     case S_FORMAT:
         return;     /* a format constant: executed only through R */
+    case S_READ:
+    case S_WRITE:
+    case S_REWRITE:
+    case S_DELETE:
+        w_record(s);
+        return;
     case S_GET:
         w_get(s);
         return;
@@ -2645,8 +2831,16 @@ static int defined_addr(Sym *s) {
         int overlay;
         simple = s->ty.k == TK_STRUCT ? (bs->ty.k == TK_STRUCT && struct_same(s, bs)) : same_type(s->ty, bs->ty);
         if (simple && s->ndim != (r->hasargs ? 0 : bs->ndim)) simple = 0;
-        overlay = (s->ty.k == TK_CHAR || s->ty.k == TK_BIT) && bs->ty.k == s->ty.k && !s->ty.var && !bs->ty.var &&
-                  s->ty.len >= 0 && bs->ty.len >= 0 && sym_bytes(s) <= (r->hasargs ? ty_bytes(bs->ty) : sym_bytes(bs));
+        /* the same string class (G 7.7.1.2): bit, or character -- a
+         * nonvarying CHARACTER or a PICTURE */
+        {
+            int cs;
+            int cb;
+            cs = s->ty.k == TK_BIT ? 1 : ((s->ty.k == TK_CHAR && !s->ty.var) || s->ty.k == TK_PIC) ? 2 : 0;
+            cb = bs->ty.k == TK_BIT ? 1 : ((bs->ty.k == TK_CHAR && !bs->ty.var) || bs->ty.k == TK_PIC) ? 2 : 0;
+            overlay = cs && cs == cb && s->ty.len >= 0 && bs->ty.len >= 0 &&
+                      sym_bytes(s) <= (r->hasargs ? ty_bytes(bs->ty) : sym_bytes(bs));
+        }
         if (!simple && !overlay) {
             sprintf(m, "%s DEFINED %s: neither described alike nor a string overlay (G App. D.5.2)", s->name, bs->name);
             w_error(m);

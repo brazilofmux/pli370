@@ -26,7 +26,8 @@
     W = W || W || W;
     PUT SKIP LIST('[' || W || ']', LENGTH(W));
     /* comparison: padding on either side, and order */
-    PUT SKIP LIST('AB' = 'AB  ', 'AB  ' = 'AB', 'AB' < 'ABC', 'B' > 'AZZ', '' = '   ');
+    PUT SKIP LIST('AB' = 'AB  ', 'AB  ' = 'AB', 'AB' < 'ABC',
+       'B' > 'AZZ', '' = '   ');
     PUT SKIP LIST('A' < 'B', 'AB' > 'A', S = 'ABC', S < 'ABD');
     /* overlap: the target before the source, and inside it */
     S = 'ABCDEFGHIJ';

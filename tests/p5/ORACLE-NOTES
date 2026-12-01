@@ -1,0 +1,17 @@
+# Where an oracle prints other values than pli, and why.  One line per
+# NAME.ORACLE (.plif: IBM PL/I (F) on TK5; .iron: Iron Spring 1.4.1),
+# its reasons after it.  Subset G (X3.74-1987) is the authority; the
+# section that decides is named.  NAME.in, where there is one, is the
+# program's SYSIN for every runner.
+# The tests are split so that PL/I (F) takes most of them: what it
+# lacks -- B1 to B4, L, PAGENO as a pseudo-variable, FILEOPEN, EDIT,
+# VALID -- is in radix, pages and edbif, which have no .plif.  No .plif
+# for files either: its TITLE('FILES.DAT') names no DD on MVS.  No
+# .iron for edbif: Iron Spring 1.4.1 does not compile EDIT or VALID.
+# PL/I (F) agrees with pli on every value of editout, editin and pics.
+files.iron its exponents have four digits (G 1.5.2 item 23); PUT STRING LIST quotes the FIXED value too ('            14'), where G 8.8.2.4 Case 6.2 quotes character values alone; and GET LIST from SYSIN raises ERROR in _pli_GetX there on "  100 , 200 rest of line", so the program ends before its last three lines
+pages.iron FILEOPEN returns 1313165391 there, G 9.5.4.30's result being a BIT(1); its columns and page breaks follow from that and from its own PRINT layout
+editin.iron F(8,2) reads "  314159" as 314159.000 there, where G 8.8.1.5.3 Case 4.2.2 scales a value without a point by 10**-d, 3141.59; and the P format item raises CONDITION (UNIMPLEMENTED) there, ending the program
+editout.iron E's exponents have four digits there and fill the field with no blank to spare; the program then loops at E(10,2) of 0 (recorded under IS_TIMEOUT) and the rest is missing
+pics.iron the value of '$$$,$$9V.99' holding $1,234.50 reads as 4.50 there (X is -25.16, the P item 4.50); G 9.6.2.3 validates the drifting $ and the comma, 1234.50, as PL/I (F) does; and F(5) of Q, 'S999' holding -042, prints 0 there
+radix.iron B1 writes B74 there, B4's digits, where G 8.8.2.5.2 Case 1 makes radix 1 the bits themselves

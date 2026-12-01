@@ -117,3 +117,25 @@ it.
   written as w asterisks.
 - A picture's precision is at most 15 digits (FIXED DECIMAL's).
 
+## Record I/O and the preprocessor: choices within G
+
+- A record dataset (G 1.5.2 items 38-40, 47) is, on the host, each
+  record's length in four bytes (most significant first) and its bytes;
+  a KEYED one has each record's key first, two bytes of length and the
+  characters.  A record's "size" (8.7.5.11) is its variable's storage;
+  READ INTO a variable of another size raises RECORD (ONCODE 21 when
+  the record is smaller, 22 when larger) and leaves the variable as it
+  was.  Keys compare as characters, the shorter padded with blanks; a
+  KEYED dataset is kept in key order, so KEYED SEQUENTIAL reads ascend.
+  The dataset is held in memory while its file is open, read at OPEN
+  and written back at CLOSE.  KEY: ONCODE 51 for a key not there, 52
+  for one there already.
+- %INCLUDE's text-name (G 1.5.1 item 9) is an identifier, looked for
+  beside the including file as NAME, NAME.pli, name.pli, NAME.inc and
+  name.inc, or a string, a path from there; nesting to sixteen deep.
+  An error in included text is reported at the %INCLUDE's line.
+- %REPLACE name BY constant; is not Subset G (G spells it DEFINE
+  CONSTANT); it is taken as an extension, PL/I-80's and IBM's: every
+  later token that is the name becomes the constant (a number, signed
+  or not, or a string).
+

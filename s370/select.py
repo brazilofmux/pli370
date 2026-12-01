@@ -48,6 +48,97 @@ s = (s[:i] + '#ifdef PLI_TARGET_S370\n'
      '    (void)fd;\n'
      '    if (pli_s370_emit(&pl_program, argv[2]) != 0) { fdputs("pli: cannot open output\\n", 2); return 1; }\n'
      '#else\n' + s[i:j] + '#endif\n' + s[j:])
+# On MVS (cc370's __MVS__: the compiler itself on the guest, S3) there
+# is no open, read or unlink: the source is SYSIN, read as standard
+# input (a second open of instream data is refused, S013-C0, as fort370
+# found), the assembler goes to SYSPUNCH, and with no PARM those are
+# the defaults.
+rep('#include <unistd.h>\n#include <fcntl.h>\n',
+    '#ifndef __MVS__\n#include <unistd.h>\n#include <fcntl.h>\n#endif\n')
+i = s.index('static char *read_file(char *path, int *np) {')
+j = s.index('\n}\n', i) + len('\n}\n')
+s = (s[:i] + '''#ifdef __MVS__
+/* the source through stdio: SYSIN is standard input */
+static char *read_file(char *path, int *np) {
+    FILE *fp;
+    int cap;
+    int n;
+    char *buf;
+    fp = strcmp(path, "SYSIN") == 0 ? stdin : fopen(path, "r");
+    if (!fp) return NULL;
+    cap = 1 << 16;
+    buf = malloc((size_t)cap + 1);
+    if (!buf) { fdputs("pli: out of memory\\n", 2); exit(1); }
+    n = 0;
+    for (;;) {
+        size_t r;
+        if (n == cap) {
+            cap = cap * 2;
+            buf = realloc(buf, (size_t)cap + 1);
+            if (!buf) { fdputs("pli: out of memory\\n", 2); exit(1); }
+        }
+        r = fread(buf + n, 1, (size_t)(cap - n), fp);
+        if (r == 0) break;
+        n = n + (int)r;
+    }
+    if (fp != stdin) fclose(fp);
+    buf[n] = 0;
+    *np = n;
+    return buf;
+}
+#else
+''' + s[i:j] + '#endif\n' + s[j:])
+rep('''    if (argc != 3) {
+        fdputs("usage: pli source.pli output.s\\n", 2);''', '''#ifdef __MVS__
+    if (argc < 3) {
+        /* on MVS with no PARM: SYSIN to SYSPUNCH */
+        static char *dflt[3] = { "pli", "SYSIN", "dd:SYSPUNCH" };
+        argv = dflt;
+        argc = 3;
+    }
+#endif
+    if (argc != 3) {
+        fdputs("usage: pli source.pli output.s\\n", 2);''')
+rep('''        unlink(argv[2]);''', '''#ifndef __MVS__
+        unlink(argv[2]);
+#endif''')
+
+# %INCLUDE on MVS: an identifier text-name is a member of the PDS at
+# DD SYSLIB (upper case, eight characters at most), a string a data set
+# or DD:NAME as given; the directory of the including text means nothing
+# there.
+i = s.index('static char *pl_include_read(const char *dir, const char *name, int isstring, int *n, char **where) {')
+j = s.index('\n}\n', i) + len('\n}\n')
+s = (s[:i] + '''#ifdef __MVS__
+static char *pl_include_read(const char *dir, const char *name, int isstring, int *n, char **where) {
+    static char path[300];
+    int i;
+    int k;
+    FILE *fp;
+    (void)dir;
+    if (isstring) {
+        for (i = 0; name[i] && i < 290; i++) path[i] = name[i];
+        path[i] = 0;
+    } else {
+        strcpy(path, "DD:SYSLIB(");
+        k = (int)strlen(path);
+        for (i = 0; name[i] && i < 8; i++) path[k++] = (char)toupper((unsigned char)name[i]);
+        path[k++] = ')';
+        path[k] = 0;
+    }
+    fp = fopen(path, "r");
+    if (!fp) return NULL;
+    {
+        char *b;
+        b = slurp(fp, n);
+        fclose(fp);
+        *where = pl_save(path, (int)strlen(path));
+        return b;
+    }
+}
+#else
+''' + s[i:j] + '#endif\n' + s[j:])
+
 if s.count('#ifdef PLI_TARGET_S370') != 6:
     sys.exit('select.py: the selection is not where it was')
 if dst: open(dst, 'w').write(s)

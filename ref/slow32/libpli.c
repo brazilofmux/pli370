@@ -63,9 +63,28 @@ struct pli_file {
     char *obuf;
     int olen;
     int olim;
+    /* a record file (G 8.7): its dataset, held while it is open */
+    struct pli_recds *rds;
+    int rpos;       /* the current position: a record's index, -1 before the first */
+    int rdirty;     /* to be written back at CLOSE */
+    void *rbuf;     /* READ SET's allocated buffer (8.7.1.2 Step 2) */
     char tok[8];    /* unused; keeps cond aligned for the port */
     char cond[8];   /* &cond[k]: the I/O condition k of this file */
     struct pli_file *next;
+};
+
+/* a record dataset in memory: its records, in order (a keyed one in
+ * key order) */
+struct pli_rec {
+    char *key;
+    int klen;
+    char *data;
+    int len;
+};
+struct pli_recds {
+    struct pli_rec *r;
+    int n;
+    int cap;
 };
 
 /* the file attributes (G CH37, CH97), as the compiler passes them */
@@ -95,6 +114,8 @@ static struct pli_file *pli_files;
 static void raise_io(struct pli_file *f, int k, int oncode, int line, const char *detail);
 static int io_line;     /* the line of the I/O statement being executed */
 static struct pli_file *io_cur;   /* its file: ONFILE for its CONVERSION (8.4.1 Case 3.1) */
+static const char *onkey_s;       /* the key KEY and RECORD are raised with: ONKEY */
+static int onkey_n;
 
 /* every byte of a stream file goes out here, symbols and the marks
  * '\n' (linemark), '\f' (pagemark), '\r' (carriage return) alike: one
@@ -186,18 +207,25 @@ struct pli_file *pli_file_ref(void **slot, const char *name, int attrs) {
  * the environment's DD_<title> if it is set, else the title itself, a
  * host file.  The one place a dataset is opened: pli370's port maps a
  * title to a DD name here */
-static void *open_dataset(const char *title, int attrs) {
+static const char *dataset_path(const char *title) {
     char env[64];
     const char *path;
     if (strlen(title) + 4 < sizeof(env)) {
         strcpy(env, "DD_");
         strcat(env, title);
         path = getenv(env);
-        if (path && *path) title = path;
+        if (path && *path) return path;
     }
+    return title;
+}
+
+static void *open_dataset(const char *title, int attrs) {
+    title = dataset_path(title);
     if (attrs & F_RECORD) return fopen(title, (attrs & F_INPUT) ? "rb" : (attrs & F_UPDATE) ? "r+b" : "wb");
     return fopen(title, (attrs & F_INPUT) ? "r" : "w");
 }
+
+static int rec_load(struct pli_file *f);
 
 /* OPEN (G 8.6.1.3): the attributes completed and checked, the dataset
  * found; 0 when it fails */
@@ -246,6 +274,17 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
     f->title = malloc(strlen(t) + 1);
     if (f->title) strcpy(f->title, t);
     f->oattrs = a;
+    if (a & F_RECORD) {
+        f->rds = calloc(1, sizeof(struct pli_recds));
+        if (!f->rds) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+        f->rpos = -1;
+        f->rdirty = (a & F_OUTPUT) != 0;
+        if (!(a & F_OUTPUT) && !rec_load(f)) {
+            fclose((FILE *)f->fp);
+            f->fp = NULL;
+            return 0;
+        }
+    }
     f->open = 1;
     f->print = (a & F_PRINT) != 0;
     f->linesize = ls > 0 ? ls : 120;          /* G 1.5.2 item 44 */
@@ -271,8 +310,14 @@ void pli_open(struct pli_file *f, int attrs, const char *title, int tlen, int ls
 }
 
 /* CLOSE (G 8.6.2): a stream output file's last line ended */
+static void rec_save(struct pli_file *f);
+static void rec_free(struct pli_file *f);
 static void file_close(struct pli_file *f) {
     if (!f->open) return;
+    if (f->oattrs & F_RECORD) {
+        if (f->rdirty) rec_save(f);
+        rec_free(f);
+    }
     if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT) && f->col > 0) put_linemark(f);
     if (f->fp && f->fp != stdout && f->fp != stdin) fclose((FILE *)f->fp);
     else if (f->fp == stdout) fflush(stdout);
@@ -1744,6 +1789,8 @@ typedef struct {
     char *src;          /* ONSOURCE: the string being converted */
     int srclen;
     const char *onfile; /* ONFILE: the file's name, or NULL */
+    char *onkey;        /* ONKEY: the key, or NULL */
+    int onkeylen;
 } OnEnt;
 static OnEnt *on_st;
 static int on_n;
@@ -1754,6 +1801,7 @@ static int finishing;
 static void on_pop(void) {
     on_n = on_n - 1;
     free(on_st[on_n].src);
+    free(on_st[on_n].onkey);
 }
 
 static int on_push(OnEnt *e) {
@@ -1939,6 +1987,10 @@ static int interrupt(int cond, int oncode, int line, const char *name, const cha
         f = cond > 10 ? io_file_of(cond, &k) : NULL;
         if (f) e.onfile = f->name;
         else if (cond == C_CONVERSION && io_cur) e.onfile = io_cur->name;
+        if (f && onkey_s) {
+            e.onkey = malloc((size_t)onkey_n + 1);
+            if (e.onkey) { memcpy(e.onkey, onkey_s, (size_t)onkey_n); e.onkeylen = onkey_n; }
+        }
     }
     if (src) {
         e.src = malloc((size_t)(srclen > 0 ? srclen : 1));
@@ -2936,5 +2988,404 @@ int pli_ein(struct pli_file *f, int *fmv, char **s, int *n) {
             }
         }
     }
+}
+
+/* --- PICTURE variables, EDIT, VALID (G 9.6.2, 9.5.4.25, 9.5.4.82) --- */
+
+/* a pictured value's FIXED DECIMAL(p,q) into r: the characters
+ * validated; CONVERSION when they are not, ONSOURCE them, and tried
+ * again on a normal return */
+void pli_pic_value(unsigned char *r, int rd, const char *s, const char *pic, int line) {
+    Pic pc;
+    char dig[32];
+    int sgn;
+    Dec x;
+    int i;
+    const char *src;
+    int n;
+    if (!pic_parse(&pc, pic, (int)strlen(pic))) { pli_raise(C_ERROR, 3, line, NULL, "a picture the run time cannot take"); return; }
+    src = s;
+    n = pc.nc;
+    while (!pic_valid(&pc, src, n, dig, &sgn))
+        if (!conv_retry(&src, &n, 618, line)) return;
+    memset(&x, 0, sizeof(x));
+    for (i = pc.p - 1; i >= 0; i--) x.d[x.n++] = (unsigned char)(dig[i] - '0');
+    x.q = pc.q;
+    x.neg = sgn < 0;
+    dec_trim(&x);
+    dec_pack(r, rd, &x);
+}
+
+/* a value into a PICTURE variable: edited (SIZE where enabled) */
+void pli_pic_store(char *dst, const char *pic, const unsigned char *a, int ad, int sizeok, int line) {
+    Dec x;
+    char out[PIC_MAX * 2];
+    int nc;
+    dec_unpack(&x, a, ad);
+    if (!edit_pic(pic, &x, sizeok, out, &nc, line)) return;
+    memcpy(dst, out, (size_t)nc);
+}
+
+int pli_pic_valid(const char *s, const char *pic) {
+    Pic pc;
+    char dig[32];
+    int sgn;
+    if (!pic_parse(&pc, pic, (int)strlen(pic))) return 0;
+    return pic_valid(&pc, s, pc.nc, dig, &sgn);
+}
+
+/* EDIT's picture, given at run time: expanded into eb, its length */
+static char eb[PIC_MAX * 2];
+int pli_pic_len(const char *ps, int n, int line) {
+    Pic pc;
+    int k;
+    k = pic_expand(ps, n, eb, (int)sizeof(eb));
+    if (k < 0 || !pic_parse(&pc, eb, k)) {
+        pli_raise(C_ERROR, 3006, line, NULL, "EDIT's picture is not a numeric picture (G 4.6.6)");
+        return 0;
+    }
+    return pc.nc;
+}
+
+static void edit_into(char *dst, const char *ps, int n, Dec *x, int line) {
+    char out[PIC_MAX * 2];
+    int nc;
+    int k;
+    k = pic_expand(ps, n, eb, (int)sizeof(eb));
+    if (k < 0) return;
+    if (!edit_pic(eb, x, 0, out, &nc, line)) return;
+    memcpy(dst, out, (size_t)nc);
+}
+
+void pli_edit_dec(char *dst, const char *ps, int n, const unsigned char *a, int ad, int line) {
+    Dec x;
+    dec_unpack(&x, a, ad);
+    edit_into(dst, ps, n, &x, line);
+}
+
+void pli_edit_dbl(char *dst, const char *ps, int n, double v, int line) {
+    Dec x;
+    dec_from_dbl(&x, v);
+    edit_into(dst, ps, n, &x, line);
+}
+
+void pli_edit_char(char *dst, const char *ps, int n, const char *s, int sn, int line) {
+    Dec x;
+    double fv;
+    int isf;
+    char_num(s, sn, &x, &fv, &isf, line);
+    if (isf) dec_from_dbl(&x, fv);
+    edit_into(dst, ps, n, &x, line);
+}
+
+/* --- record I/O (G 8.7) ---
+ *
+ * A record dataset is held in memory while its file is open: read at
+ * OPEN (INPUT, UPDATE), written at CLOSE (OUTPUT, UPDATE).  On the
+ * host (G 1.5.2 items 38-40, the implementation's) a record is its
+ * length in four bytes, most significant first, then its bytes; a
+ * KEYED dataset's record has its key first, two bytes of length and
+ * the key.  rec_load and rec_save are the only places the host file
+ * is touched: pli370's port gives them its own access methods.  A
+ * keyed dataset is kept in key order (item 47), so KEYED SEQUENTIAL
+ * reads ascend. */
+
+static int get_n(FILE *fp, int nb, int *v) {
+    int i;
+    int c;
+    *v = 0;
+    for (i = 0; i < nb; i++) {
+        c = getc(fp);
+        if (c == EOF) return 0;
+        *v = *v * 256 + c;
+    }
+    return 1;
+}
+
+static void put_n(FILE *fp, int v, int nb) {
+    int i;
+    for (i = nb - 1; i >= 0; i--) putc((v >> (8 * i)) & 255, fp);
+}
+
+static void rec_add(struct pli_recds *d, int at, const char *key, int klen, const char *data, int len) {
+    struct pli_rec *r;
+    if (d->n == d->cap) {
+        d->cap = d->cap ? d->cap * 2 : 16;
+        d->r = realloc(d->r, (size_t)d->cap * sizeof(struct pli_rec));
+        if (!d->r) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+    }
+    memmove(d->r + at + 1, d->r + at, (size_t)(d->n - at) * sizeof(struct pli_rec));
+    r = &d->r[at];
+    r->klen = klen;
+    r->key = NULL;
+    if (key) {
+        r->key = malloc((size_t)klen + 1);
+        if (!r->key) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+        memcpy(r->key, key, (size_t)klen);
+    }
+    r->len = len;
+    r->data = malloc((size_t)len + 1);
+    if (!r->data) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+    memcpy(r->data, data, (size_t)len);
+    d->n = d->n + 1;
+}
+
+static int rec_load(struct pli_file *f) {
+    FILE *fp;
+    int keyed;
+    fp = (FILE *)f->fp;
+    keyed = (f->oattrs & F_KEYED) != 0;
+    for (;;) {
+        int klen;
+        int len;
+        char *k;
+        char *b;
+        klen = 0;
+        k = NULL;
+        if (keyed) {
+            if (!get_n(fp, 2, &klen)) break;
+            k = malloc((size_t)klen + 1);
+            if (!k || fread(k, 1, (size_t)klen, fp) != (size_t)klen) { free(k); return 0; }
+            if (!get_n(fp, 4, &len)) { free(k); return 0; }
+        } else if (!get_n(fp, 4, &len)) break;
+        b = malloc((size_t)len + 1);
+        if (!b || fread(b, 1, (size_t)len, fp) != (size_t)len) { free(k); free(b); return 0; }
+        rec_add(f->rds, f->rds->n, k, klen, b, len);
+        free(k);
+        free(b);
+    }
+    return 1;
+}
+
+static void rec_save(struct pli_file *f) {
+    FILE *fp;
+    int i;
+    struct pli_recds *d;
+    d = f->rds;
+    fp = (FILE *)f->fp;
+    if (!fp || !d) return;
+    if (f->oattrs & F_UPDATE) {
+        /* rewritten whole: the dataset opened again, empty */
+        fclose(fp);
+        fp = fopen(dataset_path(f->title), "wb");
+        f->fp = fp;
+        if (!fp) { pli_raise(C_ERROR, 1011, io_line, NULL, "the dataset cannot be written back"); return; }
+    }
+    for (i = 0; i < d->n; i++) {
+        if (f->oattrs & F_KEYED) {
+            put_n(fp, d->r[i].klen, 2);
+            fwrite(d->r[i].key, 1, (size_t)d->r[i].klen, fp);
+        }
+        put_n(fp, d->r[i].len, 4);
+        fwrite(d->r[i].data, 1, (size_t)d->r[i].len, fp);
+    }
+}
+
+static void rec_free(struct pli_file *f) {
+    int i;
+    if (!f->rds) return;
+    for (i = 0; i < f->rds->n; i++) { free(f->rds->r[i].key); free(f->rds->r[i].data); }
+    free(f->rds->r);
+    free(f->rds);
+    f->rds = NULL;
+}
+
+/* KEY, RECORD (and ONKEY) (8.4.1 Case 3.2) */
+static void raise_io_key(struct pli_file *f, int k, int oncode, int line, const char *key, int klen, const char *detail) {
+    onkey_s = key;
+    onkey_n = klen;
+    raise_io(f, k, oncode, line, detail);
+    onkey_s = NULL;
+}
+
+/* keys compare as characters, the shorter padded with blanks */
+static int key_cmp(const char *a, int na, const char *b, int nb) {
+    int i;
+    int n;
+    n = na > nb ? na : nb;
+    for (i = 0; i < n; i++) {
+        unsigned char ca;
+        unsigned char cb;
+        ca = i < na ? (unsigned char)a[i] : ' ';
+        cb = i < nb ? (unsigned char)b[i] : ' ';
+        if (ca != cb) return ca < cb ? -1 : 1;
+    }
+    return 0;
+}
+
+/* the record with key k, or where it would go (*found 0) */
+static int key_find(struct pli_recds *d, const char *k, int kn, int *found) {
+    int lo;
+    int hi;
+    lo = 0;
+    hi = d->n;
+    while (lo < hi) {
+        int mid;
+        int c;
+        mid = (lo + hi) / 2;
+        c = key_cmp(d->r[mid].key, d->r[mid].klen, k, kn);
+        if (c == 0) { *found = 1; return mid; }
+        if (c < 0) lo = mid + 1; else hi = mid;
+    }
+    *found = 0;
+    return lo;
+}
+
+/* the implicit opening of READ, WRITE, REWRITE, DELETE (8.7.1.1 Step 4
+ * and the like): RECORD, and INPUT or OUTPUT unless the file is UPDATE */
+void pli_rec_begin(struct pli_file *f, int which, int line) {
+    int a;
+    io_line = line;
+    a = F_RECORD;
+    if (!(f->attrs & F_UPDATE)) a = a | (which == 0 ? F_INPUT : which == 1 ? F_OUTPUT : 0);
+    if (which >= 2) a = a | F_UPDATE;
+    if (!f->open && !file_open(f, a, NULL, 0, -1, -1)) {
+        raise_io(f, IO_UNDEFINEDFILE, 84, line, "the file cannot be opened");
+        if (!f->open) pli_raise(C_ERROR, 84, line, NULL, "the file is not open after UNDEFINEDFILE");
+    }
+    if (!(f->oattrs & F_RECORD))
+        pli_raise(C_ERROR, 1009, line, NULL, "a record statement on a file not open for RECORD");
+    io_cur = f;
+}
+
+/* READ (8.7.1.2): to the record, the next or the key's; -1 when ENDFILE
+ * or KEY ended the statement, else the record's length */
+int pli_read(struct pli_file *f, const char *k, int kn, int haskey, int line) {
+    struct pli_recds *d;
+    io_line = line;
+    if (!(f->oattrs & (F_INPUT | F_UPDATE))) { pli_raise(C_ERROR, 1001, line, NULL, "READ from a file not open for INPUT or UPDATE"); return -1; }
+    d = f->rds;
+    if (f->rbuf) { free(f->rbuf); f->rbuf = NULL; }
+    if (haskey) {
+        int found;
+        int at;
+        if (!(f->oattrs & F_KEYED)) { pli_raise(C_ERROR, 1009, line, NULL, "READ KEY on a file not KEYED"); return -1; }
+        at = key_find(d, k, kn, &found);
+        if (!found) { raise_io_key(f, IO_KEY, 51, line, k, kn, "no record has the key"); return -1; }
+        f->rpos = at;
+    } else {
+        if (!(f->oattrs & F_SEQUENTIAL)) { pli_raise(C_ERROR, 1009, line, NULL, "READ without KEY on a DIRECT file"); return -1; }
+        if (f->rpos + 1 >= d->n) { f->rpos = d->n; raise_io(f, IO_ENDFILE, 70, line, NULL); return -1; }
+        f->rpos = f->rpos + 1;
+    }
+    return d->r[f->rpos].len;
+}
+
+/* READ INTO: the record's bytes, or RECORD when the sizes differ
+ * (8.7.1.2 Case 5.1.2.2) */
+void pli_read_into(struct pli_file *f, void *dst, int n, int line) {
+    struct pli_rec *r;
+    r = &f->rds->r[f->rpos];
+    if (r->len != n) {
+        raise_io_key(f, IO_RECORD, r->len < n ? 21 : 22, line, r->key, r->klen,
+                     r->len < n ? "the record is smaller than the variable" : "the record is larger than the variable");
+        return;
+    }
+    memcpy(dst, r->data, (size_t)n);
+}
+
+/* READ SET: the record in an allocated buffer (Case 5.2) */
+void *pli_read_set(struct pli_file *f) {
+    struct pli_rec *r;
+    r = &f->rds->r[f->rpos];
+    f->rbuf = malloc((size_t)r->len + 1);
+    if (!f->rbuf) { pli_raise(C_STORAGE, 454, io_line, NULL, "no storage for READ SET"); return NULL; }
+    memcpy(f->rbuf, r->data, (size_t)r->len);
+    return f->rbuf;
+}
+
+/* KEYTO: the record's key */
+char *pli_read_keyto(struct pli_file *f, int *n) {
+    struct pli_rec *r;
+    r = &f->rds->r[f->rpos];
+    *n = r->klen;
+    return r->key ? r->key : "";
+}
+
+/* WRITE (8.7.2.2): appended, or by its key; KEY for a key there already */
+void pli_write(struct pli_file *f, const void *src, int n, const char *k, int kn, int haskey, int line) {
+    struct pli_recds *d;
+    io_line = line;
+    d = f->rds;
+    if (f->rbuf) { free(f->rbuf); f->rbuf = NULL; }
+    if (!(f->oattrs & (F_OUTPUT | F_UPDATE))) { pli_raise(C_ERROR, 1000, line, NULL, "WRITE to a file not open for OUTPUT or UPDATE"); return; }
+    if (!!haskey != !!(f->oattrs & F_KEYED)) {
+        pli_raise(C_ERROR, 1009, line, NULL, haskey ? "KEYFROM on a file not KEYED" : "WRITE to a KEYED file needs KEYFROM");
+        return;
+    }
+    if (haskey) {
+        int found;
+        int at;
+        at = key_find(d, k, kn, &found);
+        if (found) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
+        rec_add(d, at, k, kn, (const char *)src, n);
+        f->rpos = at;
+    } else {
+        rec_add(d, d->n, NULL, 0, (const char *)src, n);
+        f->rpos = d->n - 1;
+    }
+    f->rdirty = 1;
+}
+
+/* REWRITE (8.7.3.2): the key's record, or the one last read */
+void pli_rewrite(struct pli_file *f, const void *src, int n, int hasfrom, const char *k, int kn, int haskey, int line) {
+    struct pli_rec *r;
+    int at;
+    io_line = line;
+    if (!(f->oattrs & F_UPDATE)) { pli_raise(C_ERROR, 1007, line, NULL, "REWRITE to a file not open for UPDATE"); return; }
+    if (haskey) {
+        int found;
+        at = key_find(f->rds, k, kn, &found);
+        if (!found) { raise_io_key(f, IO_KEY, 51, line, k, kn, "no record has the key"); return; }
+    } else {
+        at = f->rpos;
+        if (at < 0 || at >= f->rds->n) { pli_raise(C_ERROR, 1007, line, NULL, "REWRITE without a record read"); return; }
+    }
+    r = &f->rds->r[at];
+    if (hasfrom) {
+        free(r->data);
+        r->data = malloc((size_t)n + 1);
+        if (!r->data) { fprintf(stderr, "pli: no storage\n"); exit(1); }
+        memcpy(r->data, src, (size_t)n);
+        r->len = n;
+    } else if (f->rbuf) {
+        memcpy(r->data, f->rbuf, (size_t)r->len);
+    }
+    f->rdirty = 1;
+}
+
+/* DELETE (8.7.4.2): the key's record, or the one last read */
+void pli_delete(struct pli_file *f, const char *k, int kn, int haskey, int line) {
+    struct pli_recds *d;
+    int at;
+    io_line = line;
+    d = f->rds;
+    if (!(f->oattrs & F_UPDATE)) { pli_raise(C_ERROR, 1009, line, NULL, "DELETE on a file not open for UPDATE"); return; }
+    if (haskey) {
+        int found;
+        at = key_find(d, k, kn, &found);
+        if (!found) { raise_io_key(f, IO_KEY, 51, line, k, kn, "no record has the key"); return; }
+    } else {
+        at = f->rpos;
+        if (at < 0 || at >= d->n) { pli_raise(C_ERROR, 1009, line, NULL, "DELETE without a record read"); return; }
+    }
+    free(d->r[at].key);
+    free(d->r[at].data);
+    memmove(d->r + at, d->r + at + 1, (size_t)(d->n - at - 1) * sizeof(struct pli_rec));
+    d->n = d->n - 1;
+    if (f->rpos >= at) f->rpos = f->rpos - 1;     /* the next READ, the record after */
+    f->rdirty = 1;
+}
+
+char *pli_onkey(int *n) {
+    int i;
+    for (i = on_n - 1; i >= 0; i--)
+        if (on_st[i].kind == K_INT) {
+            if (!on_st[i].onkey) break;
+            *n = on_st[i].onkeylen;
+            return on_st[i].onkey;
+        }
+    *n = 0;
+    return "";
 }
 

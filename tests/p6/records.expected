@@ -1,0 +1,12 @@
+
+           100          ITEMA    
+           200          ITEMB    
+           300          ITEMC    
+RECORD, ONCODE                      22 
+SET                                 12          ITEMB 
+KEY [AAAA]                          52 
+ZZZZ                                 2 
+KEY [QQQQ]                          51 
+MMMM                                99 
+ZZZZ                                 2 
+           100          CHANGED  

@@ -13,6 +13,8 @@ name=$(basename "$src" .pli)
 IS=${IS:-$HOME/refs/pli/ironspring/pli-1.4.1}
 w=$(mktemp -d); trap 'rm -r "$w"' EXIT
 cp "$src" "$w/$name.pli"
+# the program's %INCLUDE texts (NAME.inc beside it) go in with it
+for inc in "$(dirname "$src")"/*.inc; do [ -f "$inc" ] && cp "$inc" "$w/"; done
 set +e
 podman run --rm -i --network=none --platform linux/amd64 \
   -e T="${IS_TIMEOUT:-60}" -v "$IS":/pli:ro -v "$w":/w -w /w pli-ironspring:local sh -c '

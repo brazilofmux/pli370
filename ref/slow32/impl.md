@@ -21,7 +21,11 @@ is not decided yet.  "S/370" is pli370's answer where it differs.
 | 23 | Digits in a float's exponent, edited | two, three when the exponent needs it (an IEEE double's reaches 308) |
 | 26 | Default AREA size | 1000 bytes, PL/I (F)'s |
 | 28 | Use of AREA size | an AREA(n) is a word of n, a word of bytes in use and n bytes; ALLOCATE IN takes word-aligned bytes in turn, FREE IN gives back only the last; AREA is raised when the bytes are gone |
-| 33 | Standard system action for ERROR | a line on stderr (`pli: ERROR condition raised: ...`), FINISH, exit status 1 |
+| 29 | Information output with SNAP | a comment line before the ON-unit is entered: `pli: COND SNAP at line N (ONCODE c)` |
+| 30 | Form of the system action's comment | a line on stderr, `pli: COND condition raised at line N (ONCODE c)[: detail]` (`CONDITION(NAME)` for a programmer-named one); SYSPRINT's own line is left as it is, the comment begun on a line of its own |
+| 31 | ONCODE's values | PL/I (F)'s (its Language Reference, Section H): 300 OVERFLOW, 310 FIXEDOVERFLOW, 320 ZERODIVIDE, 330 UNDERFLOW, 340 SIZE, 360-362 AREA (allocation, assignment, signaled), 500 CONDITION, 600 CONVERSION signaled, 612 character to arithmetic, 615 character to bit, 4 FINISH, 9 ERROR signaled, 15xx math errors as (F)'s (1517 ASIN/ACOS, (F) having none), 3798/3799 ONSOURCE misused; 454 STORAGE, 3 the language's other errors (SELECT with no WHEN, a function's END reached) |
+| 32 | Standard system action for STORAGE | as ERROR's |
+| 33 | Standard system action for ERROR | the comment (none when ERROR came from another condition's system action, whose comment stands), FINISH, exit code 1 |
 | 38 | Representation of a dataset | a stream file is text: a linemark is a newline, a pagemark a form feed, a carriage return (SKIP(0)) a carriage return |
 | 44 | Default LINESIZE, STREAM OUTPUT | 120 |
 | 45 | Default PAGESIZE, PRINT | 60 |
@@ -79,3 +83,22 @@ a thunk the compilation taking its value adds (`pli.thunk.NAME`).
 The program's source has no margins: a line is read whole.  PL/I (F)
 reads columns 2-72; tools/plfrun shifts a source right one column for
 it.
+
+## Conditions: choices within G
+
+- FIXEDOVERFLOW is optional in G (9.4.2 ARITHMETIC-RESULT Case 1.2,
+  9.6.1.2 Case 4.2: "optionally"); SLOW-32 does not raise it, and a
+  binary value past its precision wraps as the machine's word does.
+  pli370 raises it from S/370's fixed-point and decimal overflow
+  interrupts.
+- A CONVERSION ON-unit that returns normally with ONSOURCE as it was
+  would, by G 9.6.1.7 Case 3.1.2, be entered again forever; pli raises
+  ERROR, PL/I (F)'s ONCODE 3799, instead.
+- An ON-unit for ERROR, FIXEDOVERFLOW, OVERFLOW, SIZE or ZERODIVIDE
+  that returns normally breaks G 6.5.3 Step 4: pli says so, raises
+  FINISH and ends with exit code 1.
+- OVERFLOW is a float result past the largest finite value of its
+  precision's IEEE format, UNDERFLOW one nonzero and below the
+  smallest normal one (its value then 0); both tested after + - * /
+  where enabled.
+

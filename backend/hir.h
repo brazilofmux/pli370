@@ -124,6 +124,10 @@
  * header (hir_codegen_s370.h, S370_HDR_DTOP). */
 #define HI_GETSP    74
 #define HI_SETSP    75
+/* pli370: the source line of the statement that begins here (val), for
+ * a condition the hardware raises (pli's PLI_HW_CONDITIONS): stored in
+ * the frame's header, where the program-interrupt exit reads it */
+#define HI_LINE     76
 /* a binary operation over two value operands (the ADD..SGEU range and
  * the two above); the passes that classified by the range ask this */
 static int hi_is_binop(int k) { return (k >= HI_ADD && k <= HI_SGEU) || k == HI_MULH || k == HI_MULHU; }
@@ -392,6 +396,7 @@ static int hi_has_value(int kind) {
     if (kind == HI_X64_DBT_TRAMPOLINE) return 0;
     if (kind == HI_JMPTAB) return 0;
     if (kind == HI_SETSP) return 0;     /* pli370 */
+    if (kind == HI_LINE) return 0;      /* pli370 */
     return 1;
 }
 

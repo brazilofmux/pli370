@@ -1,0 +1,17 @@
+ONCODE OUTSIDE                       0
+ZERODIVIDE, ONCODE                 320
+AFTER1                               0
+pli: ZERODIVIDE condition raised at line 25 (ONCODE 320)
+
+ERROR, ONCODE                      320
+CONVERSION OF [4X]
+CONVERTED                           42
+SIZE, ONCODE                       340
+D FITS                      99
+DECIMAL SIZE, ONCODE               340
+UNDERFLOW, ONCODE                  330
+UNDERFLOW GIVES          0.000000000000000E+00
+OVERFLOW, ONCODE                   300
+FINISH, ONCODE                       4
+LAST LINE
+FINISH, ONCODE                       4

@@ -1,0 +1,4 @@
+ /* EXPECT: is not declared a CONDITION */
+ OU: PROCEDURE OPTIONS(MAIN);
+    ON CONDITION(NOPE) PUT LIST('X');
+ END OU;

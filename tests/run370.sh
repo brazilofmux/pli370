@@ -1,5 +1,5 @@
 #!/bin/bash
-# run370.sh [NAME ...] -- tests/{p1,p2,p3,s370}/NAME.pli through pli370 and run on MVS
+# run370.sh [NAME ...] -- tests/{p1,p2,...,s370}/NAME.pli through pli370 and run on MVS
 # (tools/run370.py, through tk5-run; TK5 up), each held to what IBM PL/I
 # (F) printed for it, NAME.plif, byte for byte ("= F").  Where G and
 # PL/I (F) part (ORACLE-NOTES), what SLOW-32 printed, NAME.expected,
@@ -9,10 +9,10 @@
 # one after the last, and without trailing blanks, which the printer
 # drops.  A NAME.exp370 is MVS's own answer, where EBCDIC
 # or the hexadecimal floating point legitimately change one; it wins.
-# The reasons for each are in tests/EXP370-NOTES.  A program G ends by
-# raising ERROR has the run time's message in its .expected: on MVS that
-# is SYSTERM's, and the step ends with condition code 1.  A program with
-# none of them is skipped.  Every program, or the NAMEs
+# The reasons for each are in tests/EXP370-NOTES.  The run time's
+# comments (pli: lines in .expected) are SYSTERM's on MVS, held to the
+# .expected's; the step ends then with 0 or 1.  A program with none of
+# them is skipped.  Every program, or the NAMEs
 # given.
 set -uo pipefail
 T="$(cd "$(dirname "$0")" && pwd)"
@@ -22,7 +22,7 @@ OUT="$P/out/tests"
 mkdir -p "$OUT"
 pass=0; fail=0; skip=0; asg=0
 run=()
-for src in "$T"/p1/*.pli "$T"/p2/*.pli "$T"/p3/*.pli "$T"/s370/*.pli; do
+for src in "$T"/p[0-9]*/*.pli "$T"/s370/*.pli; do
     n="$(basename "${src%.pli}")"
     if [ $# -gt 0 ]; then
         hit=0; for a in "$@"; do [ "$a" = "$n" ] && hit=1; done
@@ -35,7 +35,7 @@ for src in "$T"/p1/*.pli "$T"/p2/*.pli "$T"/p3/*.pli "$T"/s370/*.pli; do
     run+=("$src")
 done
 [ ${#run[@]} -gt 0 ] || { echo "run370.sh: nothing to run"; exit 1; }
-# a job of twenty at most: each program is eleven steps, a job 255
+# a job of twenty at most: each program is twelve steps, a job 255
 i=0
 while [ $i -lt ${#run[@]} ]; do
     python3 -I "$P/tools/run370.py" --out "$OUT" "${run[@]:$i:20}" > "$OUT/batch$i.log" 2>&1
@@ -45,12 +45,13 @@ for src in "${run[@]}"; do
     n="$(basename "${src%.pli}")"; d="$(dirname "$src")"
     N="$(echo "$n" | tr a-z A-Z | tr -cd 'A-Z0-9' | cut -c1-8)"
     rc="$(cat "$OUT/$N.rc" 2>/dev/null)"
-    # a program that ends by raising ERROR: G's answer has the run
-    # time's message among its output, and the program ends with 1; on
-    # MVS the message is SYSTERM's and the step's condition code 1
+    # the run time's comments (a condition's, or an ERROR's that ends the
+    # program): G's answer has them among its output; on MVS they are
+    # SYSTERM's, and the step ends with 0 or, after ERROR, 1 -- the
+    # comments say which, and pli's own runner does not look
     wantrc="cond 0000"
     if [ -f "$d/$n.expected" ] && grep -q '^pli: ' "$d/$n.expected"; then
-        wantrc="cond 0001"
+        case "$rc" in "cond 0000"|"cond 0001") wantrc="$rc" ;; esac
         grep '^pli: ' "$d/$n.expected" > "$OUT/$n.terr"
         if ! cmp -s "$OUT/$n.terr" "$OUT/$N.SYSTERM"; then
             echo "FAIL $n (SYSTERM)"; diff "$OUT/$n.terr" "$OUT/$N.SYSTERM" | head -5
@@ -70,7 +71,10 @@ for src in "${run[@]}"; do
     if [ -f "$d/$n.plif" ] && cmp -s "$d/$n.plif" "$OUT/$N.out"; then
         pass=$((pass + 1)); continue
     fi
-    { echo; grep -v '^pli: ' "$d/$n.expected"; echo; } 2>/dev/null | sed 's/ *$//' > "$OUT/$n.g"
+    # without the comments, and the empty line after each: SYSPRINT's
+    # line mark, which on SLOW-32 comes after the comment (stdout and
+    # stderr interleave there), where on MVS SYSTERM is a file apart
+    { echo; awk '/^pli: / { skip = 1; next } skip && $0 == "" { skip = 0; next } { skip = 0; print }' "$d/$n.expected"; echo; } 2>/dev/null | sed 's/ *$//' > "$OUT/$n.g"
     if [ -f "$d/$n.expected" ] && cmp -s "$OUT/$n.g" "$OUT/$N.out"; then
         if [ -f "$d/$n.plif" ]; then echo "pass $n = G (PL/I (F) parts: ORACLE-NOTES)"
         else echo "pass $n = G"; fi

@@ -401,7 +401,10 @@ static char *s370_gname(char *name) {
 #define S370_HDR_DFLR   180
 /* pli370: two 16-byte packed decimal work fields (s370_dec_inline) */
 #define S370_HDR_DWRK   184
-#define S370_HDR_SIZE   216
+/* pli370: the line of the statement being run, where it can raise a
+ * condition in hardware (HI_LINE; runtime/plispie.asm reads it) */
+#define S370_HDR_LINE   216
+#define S370_HDR_SIZE   224
 /* pli370: the PL/I stack's size, carved from the C stack at the
  * program's start (the C entry, `main') */
 #ifndef S370_PLI_STACK
@@ -2915,6 +2918,11 @@ static void s370_inst(int i) {
         s370_ffinish(i, d);
         return;
     }
+    if (k == HI_LINE) {      /* pli370: the statement's line, in the header */
+        f_reset(); f_s(s370_hdr(S370_HDR_LINE)); f_s("(4),"); f_s(s370_pool_f(h_val[i]));
+        asm_ins("MVC", s370_line, 6);
+        return;
+    }
     if (k == HI_GETSP) {     /* pli370: the PL/I stack's top */
         d = s370_idst(i);
         f_reset(); f_s(s370_r(d)); f_c(','); f_s(s370_hdr(S370_HDR_DTOP)); asm_ins("L", s370_line, 4);
@@ -3218,6 +3226,9 @@ static void s370_emit_dc_string(char *label, unsigned char *s, int len) {
             if ((c == '\'' || c == '&') && n + 2 > 40) break;
             if (n + 1 > 40) break;
             x = s370_ebc_odd(c);
+#ifndef __MVS__
+            if (x < 0 && (c < 32 || c > 126)) x = c;   /* pli370: a byte not a character (a NUL pli counts in), as itself */
+#endif
             if (x >= 0) {
                 /* pli370: X'..' for a character as370 would give
                  * another code than the system's */
@@ -3254,7 +3265,8 @@ static void s370_emit_area(void) {
     asm_stmt("", "DROP", "12");
     if (s370_ncb) { f_reset(); f_n(s370_cb_reg()); asm_stmt("", "DROP", s370_line); }
     asm_stmt(s370_lab('S', s370_area_lbl), "DS", "0D");
-    asm_stmt("", "DS", "18F");                       /* save area */
+    asm_stmt("", "DC", "X'D7D3C9F3'");               /* pli370: a PL/I unit's save area (runtime/plishim.asm) */
+    asm_stmt("", "DS", "17F");                       /* save area */
     asm_stmt("", "DS", "F");                         /* saved R1 */
     asm_stmt("", "DS", "F");                         /* pad to 80 */
     asm_stmt("", "DC", "X'4E000000',F'0'");          /* 80: ICVT */
@@ -3264,6 +3276,8 @@ static void s370_emit_area(void) {
     asm_stmt("", "DS", "D");                         /* 168: CVTT */
     asm_stmt("", "DS", "2F");                        /* 176: DTOP, DFLR (pli370) */
     asm_stmt("", "DS", "4D");                        /* 184: DWRK, two packed work fields (pli370) */
+    asm_stmt("", "DC", "F'0'");                      /* 216: LINE (pli370) */
+    asm_stmt("", "DS", "F");
     off = S370_HDR_SIZE;
     /* near objects, in layout order */
     i = 0;
@@ -3390,8 +3404,13 @@ static void s370_emit_area(void) {
                 asm_stmt(s370_lab('Q', s370_str_lbl[i]), "DS", "0C");
                 s370_emit_image((unsigned char *)lex_strpool + lex_str_off[i], lex_str_len[i]);
             } else
+            {
             s370_emit_dc_string(s370_lab('Q', s370_str_lbl[i]),
                                 (unsigned char *)lex_strpool + lex_str_off[i], lex_str_len[i]);
+            /* pli370: and its NUL, as SLOW-32's has: pli passes some
+             * (a CONDITION's name to pli_signal) as C strings */
+            asm_stmt("", "DC", "X'00'");
+            }
         }
         i = i + 1;
     }

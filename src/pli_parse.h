@@ -50,6 +50,27 @@
 #define S_FREE    17   /* args: E_REF items (a locator in cv), IN in rep */
 #define S_PACKAGE 18   /* body: its declarations and procedures; args: EXPORTS
                         * names (E_REF), hasargs 2 for EXPORTS(*) */
+#define S_ON      40   /* args: condition names; y: the ON-unit, a procedure
+                        * of its own; flags ON_SNAP, ON_SYSTEM */
+#define S_SIGNAL  41   /* args: the condition name */
+#define S_REVERT  42   /* args: condition names */
+#define ON_SNAP    1
+#define ON_SYSTEM  2
+
+/* the conditions (G CH21, CH84): their run-time codes (libpli's C_*);
+ * a condition name is an E_REF whose s is the full name, x the
+ * identifier of CONDITION(x) */
+#define C_CONVERSION 1
+#define C_FIXEDOVERFLOW 2
+#define C_OVERFLOW 3
+#define C_SIZE 4
+#define C_UNDERFLOW 5
+#define C_ZERODIVIDE 6
+#define C_AREA 7
+#define C_ERROR 8
+#define C_FINISH 9
+#define C_STORAGE 10
+#define C_NAMED 11
 /* expressions */
 #define E_NUM     20   /* s: the constant's text */
 #define E_STR     21   /* s, len */
@@ -93,6 +114,8 @@ struct Ast {
     Attr *ret;           /* PROCEDURE: RETURNS */
     int   flags;         /* PROCEDURE: F_*; PUT: PAGE; SKIP given */
     Blk  *blk;           /* PROCEDURE, BEGIN: the block, from sema */
+    int   cpon, cpoff;   /* PROCEDURE, BEGIN: the computational conditions its
+                          * prefix enables and disables, bit 1<<C_* */
 };
 
 /* --- Declarations --------------------------------------------------- */
@@ -136,6 +159,7 @@ struct Ast {
 #define AT_VARIABLE 0x2000000
 #define AT_AREA    0x4000000
 #define AT_OFFSET  0x8000000
+#define AT_CONDITION 0x10000000
 
 struct Attr {
     int   has;
@@ -746,8 +770,8 @@ static void p_attrs(Attr *a) {
             at_bad(a, tk_s[tp], NULL);
             adv();
         }
-        else if (is_kw("CONDITION") ||
-                 is_kw("COND") || is_kw("FORMAT") || is_kw("ENVIRONMENT") || is_kw("ENV") ||
+        else if (is_kw("CONDITION") || is_kw("COND")) { adv(); a->has |= AT_CONDITION; }
+        else if (is_kw("FORMAT") || is_kw("ENVIRONMENT") || is_kw("ENV") ||
                  is_kw("RECORD") || is_kw("KEYED") || is_kw("DIRECT") || is_kw("SEQUENTIAL") ||
                  is_kw("SEQL") || is_kw("UPDATE") || is_kw("RESERVED") || is_kw("VALUE") ||
                  is_kw("OPTIONS") || is_kw("NONPRINT")) {
@@ -1193,32 +1217,169 @@ static int is_assignment(void) {
     return 1;
 }
 
+/* a computational condition's name, full or abbreviated (G 2.7);
+ * its code, or 0 */
+static int comp_cond(char *n) {
+    if (!strcmp(n, "CONVERSION") || !strcmp(n, "CONV")) return C_CONVERSION;
+    if (!strcmp(n, "FIXEDOVERFLOW") || !strcmp(n, "FOFL")) return C_FIXEDOVERFLOW;
+    if (!strcmp(n, "OVERFLOW") || !strcmp(n, "OFL")) return C_OVERFLOW;
+    if (!strcmp(n, "SIZE")) return C_SIZE;
+    if (!strcmp(n, "UNDERFLOW") || !strcmp(n, "UFL")) return C_UNDERFLOW;
+    if (!strcmp(n, "ZERODIVIDE") || !strcmp(n, "ZDIV")) return C_ZERODIVIDE;
+    return 0;
+}
+
+static char *cond_full[] = { "", "CONVERSION", "FIXEDOVERFLOW", "OVERFLOW", "SIZE", "UNDERFLOW",
+                             "ZERODIVIDE", "AREA", "ERROR", "FINISH", "STORAGE", "CONDITION" };
+
+/* a condition name (G CH84): its E_REF, op its code */
+static Ast *p_condname(void) {
+    Ast *c;
+    int k;
+    if (tk() != T_ID) { p_error("expected a condition name"); return NULL; }
+    c = new_ast(E_REF, tline());
+    k = comp_cond(tk_s[tp]);
+    if (!k) {
+        if (is_kw("AREA")) k = C_AREA;
+        else if (is_kw("ERROR")) k = C_ERROR;
+        else if (is_kw("FINISH")) k = C_FINISH;
+        else if (is_kw("STORAGE")) k = C_STORAGE;
+        else if (is_kw("CONDITION") || is_kw("COND")) k = C_NAMED;
+        else if (is_kw("ENDFILE") || is_kw("ENDPAGE") || is_kw("KEY") || is_kw("RECORD") ||
+                 is_kw("TRANSMIT") || is_kw("UNDEFINEDFILE") || is_kw("UNDF") || is_kw("BEGINPAGE")) {
+            p_error("the I/O conditions are not yet taken (P5)");
+            adv();
+            if (tk() == T_LP) tp = match_paren(tp);
+            return NULL;
+        } else {
+            char m[160];
+            sprintf(m, "%s is not a condition name (G CH84)", tk_s[tp]);
+            p_error(m);
+            adv();
+            return NULL;
+        }
+    }
+    adv();
+    c->op = k;
+    c->s = cond_full[k];
+    if (k == C_NAMED) {
+        expect(T_LP, "( after CONDITION");
+        if (tk() == T_ID) { c->x = new_ast(E_REF, tline()); c->x->s = tk_s[tp]; adv(); }
+        else p_error("CONDITION names an identifier");
+        expect(T_RP, ")");
+    }
+    return c;
+}
+
+static Ast *p_condlist(void) {
+    Ast *first;
+    Ast *last;
+    first = last = NULL;
+    for (;;) {
+        Ast *c;
+        c = p_condname();
+        if (c) { if (last) last->next = c; else first = c; last = c; }
+        if (!accept(T_COMMA)) return first;
+    }
+}
+
+/* a condition prefix list, (c, NOc, ...): (G CH19-CH22) */
+static void p_prefix(int *on, int *off) {
+    adv();
+    for (;;) {
+        int k;
+        int no;
+        if (tk() != T_ID) { p_error("expected a condition in the prefix"); break; }
+        no = 0;
+        k = comp_cond(tk_s[tp]);
+        if (!k && tk_s[tp][0] == 'N' && tk_s[tp][1] == 'O') { k = comp_cond(tk_s[tp] + 2); no = 1; }
+        if (!k) {
+            char m[160];
+            sprintf(m, "%s is not a computational condition (G CH21-CH22)", tk_s[tp]);
+            p_error(m);
+        } else if (no) { *off |= 1 << k; *on &= ~(1 << k); }
+        else { *on |= 1 << k; *off &= ~(1 << k); }
+        adv();
+        if (!accept(T_COMMA)) break;
+    }
+    expect(T_RP, ")");
+    expect(T_COLON, ":");
+}
+
+static int on_count;
+static Ast *p_stmt(void);
+
+/* ON conditions [SNAP] (unit | SYSTEM;) (G CH17-CH18): the unit is an
+ * executable single statement or a BEGIN block, made a procedure of
+ * its own, on.N, RECURSIVE (an ON-unit may be entered again) */
+static Ast *p_on(int line) {
+    Ast *s;
+    Ast *u;
+    Ast *p;
+    char nb[32];
+    s = new_ast(S_ON, line);
+    s->args = p_condlist();
+    if (is_kw("SNAP")) { adv(); s->flags |= ON_SNAP; }
+    if (is_kw("SYSTEM") && tk_at(tp + 1) == T_SEMI) {
+        adv(); adv();
+        s->flags |= ON_SYSTEM;
+        return s;
+    }
+    u = p_stmt();
+    if (!u) return s;
+    switch (u->k) {
+    case S_BEGIN: case S_ASSIGN: case S_CALL: case S_FREE: case S_ALLOC: case S_GOTO: case S_NULL:
+    case S_PUT: case S_RETURN: case S_REVERT: case S_SIGNAL: case S_STOP:
+        break;
+    default:
+        pl_error_at(u->line, "an ON-unit is a single statement (not a DO, IF, SELECT, LEAVE or declaration) or a BEGIN block (G CH18)");
+        return s;
+    }
+    if (u->k == S_RETURN && u->x) pl_error_at(u->line, "an ON-unit returns no value");
+    on_count = on_count + 1;
+    sprintf(nb, "on.%d", on_count);
+    p = new_ast(S_PROC, line);
+    p->lbl = malloc(sizeof(char *));
+    if (!p->lbl) { fdputs("pli: out of memory\n", 2); exit(1); }
+    p->lbl[0] = strdup(nb);
+    p->nlbl = 1;
+    p->flags = F_RECURSIVE;
+    p->body = u;
+    s->y = p;
+    return s;
+}
+
 static Ast *p_stmt(void) {
     Ast *s;
     char **lbl;
     int nlbl;
     int line;
+    int cpon;
+    int cpoff;
 
     /* labels (G CH23): one per statement in G, App. D.1.1 */
     lbl = NULL;
     nlbl = 0;
+    cpon = cpoff = 0;
     line = tline();
-    while (tk() == T_ID && tk_at(tp + 1) == T_COLON) {
-        lbl = realloc(lbl, (size_t)(nlbl + 1) * sizeof(char *));
-        lbl[nlbl] = tk_s[tp];
-        nlbl = nlbl + 1;
-        adv(); adv();
+    /* labels and condition prefixes, in any order (G CH3, CH16) */
+    for (;;) {
+        if (tk() == T_ID && tk_at(tp + 1) == T_COLON) {
+            lbl = realloc(lbl, (size_t)(nlbl + 1) * sizeof(char *));
+            lbl[nlbl] = tk_s[tp];
+            nlbl = nlbl + 1;
+            adv(); adv();
+            continue;
+        }
+        if (tk() == T_LP && tk_at(match_paren(tp)) == T_COLON) {
+            p_prefix(&cpon, &cpoff);
+            continue;
+        }
+        break;
     }
     if (nlbl > 1) pl_error_at(line, "a statement has one label in Subset G (G App. D.1.1)");
-    if (tk() == T_LP) {
-        int j;
-        j = match_paren(tp);
-        if (tk_at(j) == T_COLON) {
-            p_error("condition prefixes are not yet taken (P4)");
-            tp = j + 1;
-            return p_stmt();
-        }
-    }
+    if ((cpon | cpoff) && !is_kw2("PROCEDURE", "PROC") && !is_kw("BEGIN") && !is_kw("PACKAGE"))
+        pl_error_at(line, "a condition prefix is on a PROCEDURE, BEGIN or PACKAGE statement in Subset G (G CH2, CH3, CH16)");
     line = tline();
     if (tk() == T_SEMI) {
         adv();
@@ -1250,10 +1411,12 @@ static Ast *p_stmt(void) {
     } else if (is_kw2("PROCEDURE", "PROC")) {
         adv();
         s = p_proc(line, lbl, nlbl);
+        s->cpon = cpon; s->cpoff = cpoff;
     } else if (is_kw("PACKAGE")) {
         /* PACKAGE EXPORTS(names | *) [OPTIONS(...)]; (G CH56-CH58) */
         adv();
         s = new_ast(S_PACKAGE, line);
+        s->cpon = cpon; s->cpoff = cpoff;
         s->lbl = lbl;
         s->nlbl = nlbl;
         if (is_kw("EXPORTS") && tk_at(tp + 1) == T_LP) {
@@ -1285,6 +1448,7 @@ static Ast *p_stmt(void) {
         if (!expect(T_SEMI, "; after BEGIN")) skip_stmt();
         s = new_ast(S_BEGIN, line);
         s->lbl = lbl; s->nlbl = nlbl;
+        s->cpon = cpon; s->cpoff = cpoff;
         s->body = p_body(s);
         return s;
     } else if (is_kw("DO")) {
@@ -1324,6 +1488,19 @@ static Ast *p_stmt(void) {
     } else if (is_kw("PUT")) {
         adv();
         s = p_put(line);
+    } else if (is_kw("ON")) {
+        adv();
+        s = p_on(line);
+    } else if (is_kw("SIGNAL")) {
+        adv();
+        s = new_ast(S_SIGNAL, line);
+        s->args = p_condname();
+        if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("REVERT")) {
+        adv();
+        s = new_ast(S_REVERT, line);
+        s->args = p_condlist();
+        if (!expect(T_SEMI, ";")) skip_stmt();
     } else if (is_kw("STOP")) {
         adv();
         s = new_ast(S_STOP, line);
@@ -1379,7 +1556,7 @@ static Ast *p_stmt(void) {
     } else {
         char m[200];
         static char *later[] = {
-            "ON", "P4", "SIGNAL", "P4", "REVERT", "P4", "GET", "P5", "OPEN", "P5", "CLOSE", "P5",
+            "GET", "P5", "OPEN", "P5", "CLOSE", "P5",
             "FORMAT", "P5", "READ", "P6", "WRITE", "P6", "REWRITE", "P6", "DELETE", "P6",
             
             "LOCATE", NULL, "ENTRY", NULL, "DEFAULT", NULL, "DISPLAY", NULL, 0 };

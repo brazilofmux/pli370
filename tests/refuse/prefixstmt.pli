@@ -1,0 +1,5 @@
+ /* EXPECT: a condition prefix is on a PROCEDURE, BEGIN or PACKAGE */
+ PS: PROCEDURE OPTIONS(MAIN);
+    DECLARE I FIXED BINARY(31);
+    (SIZE): I = 1;
+ END PS;

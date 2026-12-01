@@ -200,6 +200,7 @@ struct Sym {
     Ast  *referx;
     Sym  *refm;
     int   isext;         /* EXTERNAL: one variable for every compilation, by its name */
+    int   iscond;        /* a CONDITION: a STATIC word, its address the condition */
     int   lidx;          /* a label reached by longjmp: its number (1..), else 0 */
     int   size;          /* one element's bytes (a structure: laid out) */
     int   align;
@@ -216,6 +217,9 @@ struct Blk {
     int   njmp;          /* ... its labels reached by longjmp */
     int   jboff;         /* ... where its jmp_buf's address is in the area */
     int   haskids;       /* ... and whether it has internal procedures */
+    int   has_on;        /* it executes ON (G 6.5.2.1): an activation serial */
+    int   cpon, cpoff;   /* its condition prefix (bits 1<<C_*) */
+    int   onslot;        /* lowering: the frame slot of its serial, or -1 */
     Blk  *allnext;       /* every block, made in order */
 };
 
@@ -563,6 +567,17 @@ static void env_stmt(Blk *b, Ast *s) {
                 }
             }
             if ((d->a.has & AT_EXTERNAL) && v->sc == SC_AUTO && !d->a.sc) v->sc = SC_STATIC;
+            if (d->a.has & AT_CONDITION) {
+                /* a programmer-named condition (G CH87): a STATIC word
+                 * whose address names it, the same word for EXTERNAL
+                 * ones of every compilation */
+                if (d->a.sc || d->a.ndim || (d->a.has & ~(AT_CONDITION | AT_EXTERNAL | AT_INTERNAL)))
+                    pl_error_at(d->line, "a CONDITION has no other attributes but EXTERNAL or INTERNAL");
+                v->sc = SC_STATIC;
+                v->iscond = 1;
+                v->at = &d->a;
+                v->ty = ty_fixbin(31);
+            } else
             sym_type(v, &d->a, d->line);
             sym_dims(v, &d->a, d->line);
             if (d->a.has & AT_EXTERNAL) {
@@ -589,6 +604,10 @@ static void env_stmt(Blk *b, Ast *s) {
         p->link = proc_link(s, b);
         break;
     }
+    case S_ON:
+        b->has_on = 1;
+        if (s->y) env_stmt(b, s->y);     /* the ON-unit's procedure */
+        break;
     case S_DO:
     case S_SELECT:
         env_stmts(b, s->body);
@@ -623,6 +642,9 @@ static Blk *blk_make(Ast *node, Blk *up) {
     if (blk_all_tail) blk_all_tail->allnext = b; else blk_all = b;
     blk_all_tail = b;
     b->proc = node->k == S_PROC ? node : node->k == S_PACKAGE ? NULL : up->proc;
+    b->cpon = node->cpon;
+    b->cpoff = node->cpoff;
+    b->onslot = -1;
     node->blk = b;
     if (node->k == S_PROC) b->link = proc_link(node, up);
     if (node->k == S_PACKAGE) b->link = node->lbl[0];
@@ -722,6 +744,7 @@ static void units_in(Ast *list, Blk *up) {
         switch (list->k) {
         case S_PROC: unit_add(list, up); break;
         case S_BEGIN: blk_make(list, up); units_in(list->body, list->blk); break;
+        case S_ON: if (list->y) unit_add(list->y, up); break;
         case S_DO: case S_SELECT: units_in(list->body, up); if (list->els) units_in(list->els, up); break;
         case S_WHEN: units_in(list->y, up); break;
         case S_IF: units_in(list->y, up); if (list->els) units_in(list->els, up); break;

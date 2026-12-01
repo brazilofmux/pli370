@@ -10,4 +10,5 @@
      1.5                     1.5                     1.5                     1.5
 AB                      AB                      AB  
            -42               12.34               1.50000E+02
-pli: ERROR condition raised: CONVERSION: a character string that is not a number (line 31)
+pli: CONVERSION condition raised at line 31 (ONCODE 612): a character string that is not a number
+

@@ -1,0 +1,6 @@
+ /* EXPECT: an ON-unit is a single statement */
+ OD: PROCEDURE OPTIONS(MAIN);
+    ON ERROR DO;
+       PUT LIST('X');
+    END;
+ END OD;

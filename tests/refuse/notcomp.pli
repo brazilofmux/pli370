@@ -1,0 +1,4 @@
+ /* EXPECT: is not a computational condition */
+ NC: (ERROR): PROCEDURE OPTIONS(MAIN);
+    PUT LIST('X');
+ END NC;

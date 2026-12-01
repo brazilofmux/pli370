@@ -10,8 +10,9 @@
  * a run-time operation needs it.  A string is its address and its
  * length (a HIR value each).  BIT(1) is 0 or 1.
  *
- * Conditions are P4's: FIXEDOVERFLOW and SIZE are not raised yet, and
- * a value too wide for its target is cut to it.
+ * Conditions (G 6.5) are raised by the run time alone (pli_raise),
+ * the compiler emitting the tests G requires where they are enabled;
+ * FIXEDOVERFLOW, optional in G, is not raised on SLOW-32 (impl.md).
  */
 
 /* Constants in the string pool: character strings, which a target
@@ -179,6 +180,64 @@ static int call4(char *name, int a, int b, int c, int d) {
     int x[4]; x[0] = a; x[1] = b; x[2] = c; x[3] = d; return call_n(name, 4, x);
 }
 
+/* --- conditions (G 6.5) --------------------------------------------- */
+
+static int wl_line;     /* the line being lowered */
+
+/* PLI_HW_CONDITIONS: the machine raises ZERODIVIDE, OVERFLOW and
+ * UNDERFLOW itself (S/370's program interrupts, pli370's SPIE routine
+ * calling pli_raise), so the compiler emits no tests for them */
+#ifdef PLI_TARGET_S370
+#define PLI_HW_CONDITIONS 1
+#endif
+
+/* is computational condition k enabled here (G 6.5.1.2): the nearest
+ * prefix that names it, block by block outward; SIZE alone is
+ * disabled when none does */
+static int cond_enabled(int k) {
+    Blk *b;
+    for (b = cur_env; b; b = b->up) {
+        if (b->cpon & (1 << k)) return 1;
+        if (b->cpoff & (1 << k)) return 0;
+    }
+    return k != C_SIZE;
+}
+
+/* raise condition k with ONCODE c here: the run time's pli_raise */
+static void raise_call(int k, int c) {
+    int a[5];
+    a[0] = iconst(k);
+    a[1] = iconst(c);
+    a[2] = iconst(wl_line);
+    a[3] = iconst(0);
+    a[4] = iconst(0);
+    call_n("pli_raise", 5, a);
+}
+
+/* if cond (a 0/1 value): raise k with ONCODE c, then go on */
+static void raise_if(int cond, int k, int c) {
+    int br;
+    int bok;
+    br = hir_new_block();
+    bok = hir_new_block();
+    hi_emit(HI_BRC, TY_VOID, cond, br, bok, NULL);
+    begin_blk(br);
+    raise_call(k, c);
+    goto_blk(bok);
+    begin_blk(bok);
+}
+
+/* ZERODIVIDE before a binary divide or remainder by w (G 9.4.2.5,
+ * 9.5.4.49) */
+static void check_zdiv(int w) {
+#ifndef PLI_HW_CONDITIONS
+    if (h_kind[w] == HI_ICONST && h_val[w] != 0) return;
+    if (cond_enabled(C_ZERODIVIDE)) raise_if(hi_emit(HI_SEQ, TY_INT, w, iconst(0), 0, NULL), C_ZERODIVIDE, 320);
+#else
+    (void)w;
+#endif
+}
+
 /* frame storage of n bytes, aligned to al */
 static int frame_alloc(int n, int al) {
     int t;
@@ -205,7 +264,6 @@ static int bin(int op, int a, int b) { return hi_emit(op, TY_INT, a, b, 0, NULL)
 
 /* --- errors in the walk --------------------------------------------- */
 
-static int wl_line;
 static void w_error(char *msg) { pl_error_at(wl_line, msg); }
 
 static Val v_bad(void) {
@@ -811,7 +869,18 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
             w_error(m);
             return;
         }
-        hi_emit(HI_STORE, t.p <= 15 ? TY_SHORT : TY_INT, addr, narrow(to_int(x), t), 0, NULL);
+        {
+            int v;
+            v = to_int(x);
+            if (t.p < 31 && cond_enabled(C_SIZE)) {
+                /* SIZE (G 9.6.1.2 Step 4): past 2**p in magnitude --
+                 * v + 2**p not below 2**(p+1), unsigned */
+                int ok;
+                ok = bin(HI_SLTU, addi(v, 1 << t.p), iconst((int)(1u << (t.p + 1))));
+                raise_if(bin(HI_XOR, ok, iconst(1)), C_SIZE, 340);
+            }
+            hi_emit(HI_STORE, t.p <= 15 ? TY_SHORT : TY_INT, addr, narrow(v, t), 0, NULL);
+        }
         return;
     case TK_FLTBIN:
     case TK_FLTDEC:
@@ -844,6 +913,11 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
             sprintf(m, "%s to %s is not yet taken (P2)", a, b);
             w_error(m);
             return;
+        }
+        if (cond_enabled(C_SIZE)) {
+            /* SIZE (G 9.6.1.2 Step 4): integer digits beyond the target's */
+            if (x.t.k == TK_FIXBIN) call3("pli_size_int", x.v, ddesc(t), iconst(wl_line));
+            else call4("pli_size_dec", dec_addr(&x), ddesc(x.t), ddesc(t), iconst(wl_line));
         }
         if (x.t.k == TK_FIXBIN) { call3("pli_int2dec", addr, ddesc(t), x.v); return; }
         {
@@ -1383,6 +1457,11 @@ static Val ex_ref(Ast *e) {
         r.v = jb_of(s->blk->proc);
         r.vhi = iconst(s->lidx);
         return r;
+    }
+    if (s && s->kind == SK_VAR && s->iscond) {
+        sprintf(m, "%s is a CONDITION: it names a condition, it has no value", s->name);
+        w_error(m);
+        return v_bad();
     }
     if (s && s->kind != SK_VAR) {
         sprintf(m, "%s is not a value here", s->name);

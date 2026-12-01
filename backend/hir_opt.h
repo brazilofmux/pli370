@@ -858,9 +858,16 @@ static int ho_dce(void) {
         k = h_kind[i];
         if (k == HI_NOP) { i = i + 1; continue; }
 
-        /* Delete if: produces value, no uses, no side effects */
+        /* Delete if: produces value, no uses, no side effects.
+         * pli370: a divide is not without one: by zero it raises
+         * ZERODIVIDE, which on S/370 the hardware's interrupt is
+         * (pli emits no test there) -- kept unless its divisor is a
+         * constant other than zero. */
         if (hi_has_value(k) && ho_use[i] == 0 &&
-            k != HI_CALL && k != HI_CALLP) {
+            k != HI_CALL && k != HI_CALLP &&
+            !(k == HI_FDIV ||
+              ((k == HI_DIV || k == HI_REM) &&
+               !(h_src2[i] >= 0 && h_kind[h_src2[i]] == HI_ICONST && h_val[h_src2[i]] != 0)))) {
             h_kind[i] = HI_NOP;
             h_src1[i] = -1;
             h_src2[i] = -1;

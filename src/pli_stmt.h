@@ -316,6 +316,7 @@ static Val builtin(Ast *e, int *done) {
             if (n[1] == 'O') {
                 /* u - w*floor(u/w): the remainder, moved by w when it and
                  * w differ in sign */
+                check_zdiv(w);
                 t = bin(HI_REM, u, w);
                 c = bin(HI_AND, bin(HI_SNE, t, iconst(0)), bin(HI_SLT, bin(HI_XOR, t, w), iconst(0)));
                 return v_arith(bin(HI_ADD, t, bin(HI_MUL, c, w)), r);
@@ -395,8 +396,13 @@ static Val builtin(Ast *e, int *done) {
         if (!bif_pq(e, a, 2, k, ty_conv_fixed(a[0].t, k), &r)) return v_bad();
         if (k == TK_FIXBIN) {
             int op;
+            int u;
+            int w;
             op = n[0] == 'D' ? HI_DIV : n[0] == 'A' ? HI_ADD : n[0] == 'S' ? HI_SUB : HI_MUL;
-            return v_arith(bin(op, to_int(a[0]), to_int(a[1])), r);
+            u = to_int(a[0]);
+            w = to_int(a[1]);
+            if (op == HI_DIV) check_zdiv(w);
+            return v_arith(bin(op, u, w), r);
         }
         a[0] = to_dec(a[0]);
         a[1] = to_dec(a[1]);
@@ -430,6 +436,27 @@ static Val builtin(Ast *e, int *done) {
         k = n[0] == 'D' ? TK_FIXDEC : n[0] == 'B' ? TK_FIXBIN : a[0].t.k;
         if (!bif_pq(e, a, 1, k, ty_conv_fixed(a[0].t, k), &r)) return v_bad();
         return fix_to(a[0], r);
+    }
+    if (strcmp(n, "ONCODE") == 0 || strcmp(n, "ONSOURCE") == 0 || strcmp(n, "ONFILE") == 0 ||
+        strcmp(n, "ONKEY") == 0) {
+        /* the condition built-ins (G 9.5.4.53-56): the interrupt in
+         * progress's, else 0 and the null string.  ONFILE and ONKEY
+         * have no file conditions to report before P5 */
+        Val r;
+        if (e->hasargs && e->args) { w_error("this built-in takes no arguments"); return v_bad(); }
+        memset(&r, 0, sizeof(r));
+        if (n[2] == 'C') return v_arith(call0("pli_oncode"), ty_fixbin(INT_P));
+        r.t = ty_char(-1, 0);
+        if (n[2] == 'S') {
+            int lp;
+            lp = frame_alloc(4, 4);
+            r.v = call1("pli_onsource", lp);
+            r.len = hi_emit(HI_LOAD, TY_INT, lp, -1, 0, NULL);
+        } else {
+            r.v = iconst(0);
+            r.len = iconst(0);
+        }
+        return r;
     }
     if (strcmp(n, "EMPTY") == 0) {
         /* an area with nothing allocated in it (G 9.5.4.26) */
@@ -1058,8 +1085,106 @@ static int label_blk(Sym *l) {
 
 static int ret_addr;    /* a FIXED DECIMAL result's place, given by the caller */
 
+/* --- ON-units' activations (G 6.5.2) --------------------------------- */
+
+/* the serial of the innermost block here that has one (its activation
+ * can establish ON-units, or be a longjmp's landing), -1 if none */
+static int ser_of(Blk *b) {
+    for (; b && b->proc == cur_proc; b = b->up)
+        if (b->onslot >= 0) return hi_emit(HI_LOAD, TY_INT, b->onslot, -1, 0, NULL);
+    return -1;
+}
+
+/* a procedure has a serial if it or a BEGIN block in it executes ON,
+ * or a GO TO lands in it by longjmp */
+static int need_ser(Ast *proc) {
+    Blk *b;
+    if (proc->blk->njmp) return 1;
+    for (b = blk_all; b; b = b->allnext)
+        if (b->proc == proc && b->has_on) return 1;
+    return 0;
+}
+
+/* leaving the procedure: the main one raises FINISH while it is
+ * active (G 6.4.10 Step 1.1, 6.4.11 Step 1.1.2), and the ON-units of
+ * its activation go */
+static void proc_exit(void) {
+    if (cur_proc == pl_main) call1("pli_end_main", iconst(wl_line));
+    if (cur_proc->blk->onslot >= 0)
+        call1("pli_blk_exit", hi_emit(HI_LOAD, TY_INT, cur_proc->blk->onslot, -1, 0, NULL));
+}
+
+/* a condition name's code: a built-in one's number, a programmer-named
+ * one's word's address */
+static int cond_val(Ast *c) {
+    Sym *cs;
+    char m[200];
+    if (c->op != C_NAMED) return iconst(c->op);
+    cs = c->x ? lookup(cur_env, c->x->s) : NULL;
+    if (!cs || cs->kind != SK_VAR || !cs->iscond) {
+        sprintf(m, "%s is not declared a CONDITION (G 4.6.2 Case 7)", c->x ? c->x->s : "?");
+        w_error(m);
+        return iconst(0);
+    }
+    return sym_addr(cs);
+}
+
+static void w_on(Ast *s) {
+    Ast *c;
+    int ser;
+    Val ev;
+    ser = ser_of(cur_env);
+    if (ser < 0) { w_error("internal: an ON with no activation serial"); return; }
+    memset(&ev, 0, sizeof(ev));
+    if (!(s->flags & ON_SYSTEM)) {
+        Sym *ps;
+        if (!s->y) return;
+        ps = lookup(cur_env, s->y->lbl[0]);
+        if (!ps || ps->kind != SK_PROC) { w_error("internal: the ON-unit's procedure is not found"); return; }
+        ev = entry_value(ps);
+    } else {
+        ev.v = iconst(0);
+        ev.vhi = iconst(0);
+    }
+    for (c = s->args; c; c = c->next) {
+        int a[5];
+        a[0] = cond_val(c);
+        a[1] = ev.v;
+        a[2] = ev.vhi;
+        a[3] = ser;
+        a[4] = iconst((s->flags & ON_SNAP ? 1 : 0) | (s->flags & ON_SYSTEM ? 2 : 0));
+        call_n("pli_on", 5, a);
+    }
+}
+
+static void w_revert(Ast *s) {
+    Ast *c;
+    int ser;
+    /* no serial: nothing was established in this activation */
+    ser = ser_of(cur_env);
+    for (c = s->args; c; c = c->next) {
+        int k;
+        k = cond_val(c);
+        if (ser >= 0) call2("pli_revert", k, ser);
+    }
+}
+
+static void w_signal(Ast *s) {
+    Ast *c;
+    int nm;
+    c = s->args;
+    if (!c) return;
+    /* a disabled computational condition: nothing (G 6.5.1.3 Case 1.1) */
+    if (c->op >= C_CONVERSION && c->op <= C_ZERODIVIDE && !cond_enabled(c->op)) return;
+    nm = iconst(0);
+    if (c->op == C_NAMED && c->x)
+        nm = hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(c->x->s, (int)strlen(c->x->s) + 1), NULL);
+    call3("pli_signal", cond_val(c), iconst(s->line), nm);
+}
+
 /* the return from the current procedure */
 static void emit_return(int v) {
+    proc_exit();
     if (v < 0) hi_emit(HI_RET, TY_INT, iconst(0), -1, 0, NULL);
     else hi_emit(HI_RET, 0, v, -1, 0, NULL);
     dead_blk();
@@ -1447,6 +1572,7 @@ static void w_return(Ast *s) {
         if (ty_float(rt)) {
             if (!need_arith(x, "RETURN")) { emit_return(-1); return; }
             x = to_flt(x, rt);
+            proc_exit();
             hi_emit(HI_RET, 0, x.v, flt_long(rt) ? x.vhi : -1, 0, NULL);
             dead_blk();
             return;
@@ -1782,8 +1908,12 @@ static void w_stmt1(Ast *s) {
         save = cur_env;
         cur_env = s->blk;
         sp0 = blk_has_dyn(s->blk) ? hi_emit(HI_GETSP, TY_INT, -1, -1, 0, NULL) : -1;
+        if (s->blk->onslot >= 0)
+            hi_emit(HI_STORE, TY_INT, s->blk->onslot, call0("pli_blk_enter"), 0, NULL);
         block_init(s->blk);
         w_stmts(s->body);
+        if (s->blk->onslot >= 0 && cur_live)
+            call1("pli_blk_exit", hi_emit(HI_LOAD, TY_INT, s->blk->onslot, -1, 0, NULL));
         if (sp0 >= 0 && cur_live) hi_emit(HI_SETSP, TY_INT, sp0, -1, 0, NULL);
         cur_env = save;
         return;
@@ -1820,6 +1950,21 @@ static void w_stmt1(Ast *s) {
         PTy t;
         Sym *ts;
         Val x;
+        if (s->x->k == E_REF && strcmp(s->x->s, "ONSOURCE") == 0 && !s->x->args && !s->x->z && !s->x->cv &&
+            ((s->x->hasargs && !lookup(cur_env, "ONSOURCE")) ||
+             (lookup(cur_env, "ONSOURCE") && lookup(cur_env, "ONSOURCE")->kind == SK_BUILTIN))) {
+            /* ONSOURCE() undeclared, or ONSOURCE declared BUILTIN (G 4.5.4) */
+            /* ONSOURCE() as a pseudo-variable (G 7.6.4.2): the value as
+             * characters, to ONSOURCE's length */
+            x = ex(s->y);
+            wl_line = s->line;
+            if (x.t.k != TK_CHAR) {
+                if (ty_arith(x.t) || x.t.k == TK_BIT) x = to_char_val(x);
+                else { w_error("ONSOURCE is assigned a value convertible to characters"); return; }
+            }
+            call3("pli_onsource_set", x.v, x.len, iconst(s->line));
+            return;
+        }
         if (!ref_addr(s->x, &addr, &t, &ts)) {
             Sym *ss;
             if (ts && ts->kind == SK_VAR && ts->ty.k == TK_STRUCT && path_dims(ts) == 0) {
@@ -1885,15 +2030,35 @@ static void w_stmt1(Ast *s) {
             dead_blk();
             return;
         }
+        {
+            /* out of BEGIN blocks: the outermost one left with ON-units
+             * ends its activation's, and every later one's */
+            Blk *b;
+            Blk *out;
+            out = NULL;
+            for (b = cur_env; b && b != l->blk && b->proc == cur_proc; b = b->up)
+                if (b->onslot >= 0) out = b;
+            if (b == l->blk && out)
+                call1("pli_blk_exit", hi_emit(HI_LOAD, TY_INT, out->onslot, -1, 0, NULL));
+        }
         goto_blk(label_blk(l));
         dead_blk();
         return;
     }
+    case S_ON:
+        w_on(s);
+        return;
+    case S_REVERT:
+        w_revert(s);
+        return;
+    case S_SIGNAL:
+        w_signal(s);
+        return;
     case S_PUT:
         w_put(s);
         return;
     case S_STOP:
-        call0("pli_stop");
+        call1("pli_stop", iconst(s->line));
         return;
     case S_ALLOC:
     case S_FREE:
@@ -2119,6 +2284,18 @@ static void lower_proc(Node *fn, Ast *proc) {
     }
     frame_vars(proc->blk);
     frame_begins(proc->body);
+    {
+        /* serials: the procedure's, and each BEGIN block's that
+         * executes ON (set as it is entered) */
+        Blk *b;
+        for (b = blk_all; b; b = b->allnext)
+            if (b->proc == proc && b != proc->blk) b->onslot = b->has_on ? frame_alloc(4, 4) : -1;
+        proc->blk->onslot = -1;
+        if (need_ser(proc)) {
+            proc->blk->onslot = frame_alloc(4, 4);
+            hi_emit(HI_STORE, TY_INT, proc->blk->onslot, call0("pli_blk_enter"), 0, NULL);
+        }
+    }
     block_init(proc->blk);
     cur_jb = -1;
     if (proc->blk->njmp) {
@@ -2142,9 +2319,20 @@ static void lower_proc(Node *fn, Ast *proc) {
             if (b->proc != proc) continue;
             for (l = b->syms; l; l = l->next)
                 if (l->kind == SK_LABEL && l->lidx) {
+                    /* landed: the activations after the label's block's
+                     * are gone, and their ON-units with them */
                     int bnext;
+                    int bland;
+                    Blk *save;
                     bnext = hir_new_block();
-                    hi_emit(HI_BRC, TY_VOID, bin(HI_SEQ, r, iconst(l->lidx)), label_blk(l), bnext, NULL);
+                    bland = hir_new_block();
+                    hi_emit(HI_BRC, TY_VOID, bin(HI_SEQ, r, iconst(l->lidx)), bland, bnext, NULL);
+                    begin_blk(bland);
+                    save = cur_env;
+                    cur_env = l->blk;
+                    call1("pli_blk_resume", ser_of(l->blk));
+                    cur_env = save;
+                    goto_blk(label_blk(l));
                     begin_blk(bnext);
                 }
         }
@@ -2158,6 +2346,7 @@ static void lower_proc(Node *fn, Ast *proc) {
             /* the END of a function reached: ERROR (G 6.x) */
             call1("pli_no_return", iconst(proc->line));
         }
+        proc_exit();
         hi_emit(HI_RET, TY_INT, iconst(0), -1, 0, NULL);
         cur_live = 0;
     }

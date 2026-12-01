@@ -56,7 +56,7 @@ def rep(a, b, n=1):
 ext = dict(re.findall(r'"(pli_[a-z0-9_]+)",\s*"([A-Z0-9@#$]{1,8})"', open(names_h).read()))
 
 # every function the SLOW-32 file defines for others to call
-defs = re.findall(r'^((?:void|int|double)\s+\**)(pli_[a-z0-9_]+)(\([^)]*\))\s*\{', s, re.M)
+defs = re.findall(r'^((?:void|int|double|char)\s+\**)(pli_[a-z0-9_]+)(\([^)]*\))\s*\{', s, re.M)
 missing = [nm for _, nm, _ in defs if nm not in ext]
 if missing:
     sys.exit('port.py: no external name in ' + names_h + ' for ' + ', '.join(missing))
@@ -217,6 +217,46 @@ rep('''        snprintf(b, sizeof(b), "%.*e", n - 1, x);
             if (hfp_from_text(b, &hi, &lo) < 0) return x;
             return f77_hfp_make(hi, lo);
         }''')
+
+# An ON-unit is called through runtime/plishim.asm, which gives it the
+# PL/I stack's top and floor that a C caller's save area lacks
+rep('''static void pli_call_unit(void *unit, void *link) {
+    ((void (*)(void *))unit)(link);
+}''', '''/* the ON-unit's call: runtime/plishim.asm (the PL/I stack's top and
+ * floor, which C's save areas do not carry) */
+extern void pli_call_unit(void *unit, void *link) __asm__("PLICALLU");''')
+
+# the conditions the hardware raises: runtime/plispie.asm's SPIE exit,
+# set at the program's start
+rep('''void pli_start(void) {
+}''', '''/* ZERODIVIDE, OVERFLOW and UNDERFLOW from program interrupts
+ * (runtime/plispie.asm) */
+extern void pli_spie(void) __asm__("PLISPIE");
+
+void pli_start(void) {
+    pli_spie();
+}''')
+
+# the math built-ins' OVERFLOW and UNDERFLOW (G 9.5.4.28 Step 3, and the
+# like): pli tests a result on SLOW-32 and leaves it to S/370's hardware
+# (PLI_HW_CONDITIONS), but fort370's cores take a result past the range
+# to the largest number or to zero without an interrupt.  So the result
+# is tested here: the largest magnitude is an overflow, an EXP of zero
+# an underflow.
+rep('double pli_math(int fn, double x, double y, int line) {',
+    'static double pli_math_hfp(int fn, double x, double y, int line) {')
+s += """
+/* the math built-ins, their result's range tested (runtime/port.py) */
+double pli_math(int fn, double x, double y, int line) {
+    union { double d; unsigned int w[2]; } r;
+    r.d = pli_math_hfp(fn, x, y, line);
+    if ((r.w[0] & 0x7FFFFFFFu) == 0x7FFFFFFFu && r.w[1] == 0xFFFFFFFFu)
+        pli_raise(3, 300, line, 0, 0);          /* OVERFLOW */
+    else if (fn == MF_EXP && r.d == 0.0)
+        pli_raise(5, 330, line, 0, 0);          /* UNDERFLOW */
+    return r.d;
+}
+"""
 
 # DATE and TIME: seconds from time()
 rep('#include <sys/time.h>\n', '')

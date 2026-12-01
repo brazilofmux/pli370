@@ -1,0 +1,5 @@
+ /* EXPECT: it names a condition, it has no value */
+ CV: PROCEDURE OPTIONS(MAIN);
+    DECLARE C CONDITION;
+    PUT LIST(C);
+ END CV;

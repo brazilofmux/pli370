@@ -29,7 +29,7 @@ RUNNER = os.environ.get('RUNNER') or (
     'tk5-run' if subprocess.run(['sh', '-c', 'command -v tk5-run'], capture_output=True).returncode == 0
     else os.path.expanduser('~/mvsops/bin/tk5-run'))
 PLI = os.environ.get('PLI370', os.path.join(ROOT, 'out', 'pli'))
-RT = ['plirt.o', 'f77dtoa.o', 'f77math.o', 'f77xsum.o']
+RT = ['plirt.o', 'f77dtoa.o', 'f77math.o', 'f77xsum.o', 'plishim.o', 'plispie.o']
 JOBNAME = 'PLI370'
 JOBCARD = (f"//{JOBNAME:<8} JOB (TEST),'PLI370',CLASS=A,MSGCLASS=Z,REGION=8192K,\n"
            "//         USER=HERC01,PASSWORD=@HERC01PW@\n")
@@ -202,13 +202,21 @@ def main():
     for k, name, inp in jobs:
         jcl += install_jcl(k, name, out)
     for k, name, inp in jobs:
+        # SYSTERM's data set written empty first: a program that never
+        # opens it leaves no end-of-file mark, and the step that prints
+        # it then reads what was on the disk before
+        jcl += (f"//TI{k}      EXEC PGM=IEBGENER,COND=EVEN\n"
+                f"//SYSPRINT DD DUMMY\n"
+                f"//SYSIN    DD DUMMY\n"
+                f"//SYSUT1   DD DUMMY,DCB=(RECFM=VB,LRECL=255,BLKSIZE=3120)\n"
+                f"//SYSUT2   DD DSN=&&TRM{k},DISP=(NEW,PASS),UNIT=SYSDA,\n"
+                f"//            SPACE=(TRK,(5,5)),\n"
+                f"//            DCB=(RECFM=VB,LRECL=255,BLKSIZE=3120)\n")
         jcl += mark_jcl(f'B{k}', f'{MARK} BEGIN {name}====')
         jcl += (f"//GO{k}      EXEC PGM={name},REGION=8192K,COND=EVEN,TIME={os.environ.get('GOTIME', '(0,30)')}\n"
                 f"//STEPLIB  DD DSN=HERC01.PLI370.L{k},DISP=SHR\n"
                 f"//SYSPRINT DD SYSOUT=Z,DCB=(RECFM=VBA,LRECL=125,BLKSIZE=129)\n"
-                f"//SYSTERM  DD DSN=&&TRM{k},DISP=(NEW,PASS),UNIT=SYSDA,\n"
-                f"//            SPACE=(TRK,(5,5)),\n"
-                f"//            DCB=(RECFM=VB,LRECL=255,BLKSIZE=3120)\n"
+                f"//SYSTERM  DD DSN=&&TRM{k},DISP=(OLD,PASS)\n"
                 f"//SYSUDUMP DD {os.environ.get('DUMP', 'DUMMY')}\n")
         if inp:
             jcl += "//SYSIN    DD *\n"

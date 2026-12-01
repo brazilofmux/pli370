@@ -1,4 +1,5 @@
              7                       8                       8
 BASED AREA FULL AT                  10
              7
-pli: ERROR condition raised: AREA: the area is full (line 30)
+pli: AREA condition raised at line 30 (ONCODE 360): the area is full
+

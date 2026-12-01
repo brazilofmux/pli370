@@ -262,6 +262,30 @@ array of structures read garbage).  `s370_pre_operand` copies such a
 value into the preheader, or declines to hoist.  fort370 has the same
 code, latent.
 
+**P4 on S/370** (2026-12-01, pli `5ee7e166`): conditions.  pli raises
+them through its run time, which calls an ON-unit through one function,
+`pli_call_unit`, made on S/370 an assembler shim (`runtime/plishim.asm`):
+a PL/I unit's prologue reads the PL/I stack's top and floor from its
+caller's save area, which a C caller's has not, so the shim walks the
+save-area chain back to the latest PL/I one (each now begins with the
+mark X'D7D3C9F3') and gives the unit a save area of its own with them.
+ZERODIVIDE, OVERFLOW and UNDERFLOW are the hardware's
+(`runtime/plispie.asm`): a SPIE exit for interrupts 9, 11, 12, 13 and
+15 takes FORTLIB's fixup (fort370's code) and resumes the program at a
+trampoline, which raises the condition from the program's own state,
+so that an ON-unit may GO TO out of it; one that returns normally (an
+UNDERFLOW's) comes back through a deliberate divide by zero, which the
+exit knows, to the instruction after the interrupted one, every
+register as it was.  The statement's line comes from a word in the
+frame's header, which pli's HI_LINE (asked of it; in its P5) stores.
+The math built-ins' results are tested for OVERFLOW and UNDERFLOW in
+the run time, fort370's cores taking them to the largest number or to
+zero without an interrupt.  A divide whose result is unused is no
+longer deleted (it may be the ZERODIVIDE), and every string constant
+has its NUL.  All of `tests/p4` but for the line numbers of two
+hardware conditions; the runner holds the run time's comments to
+SYSTERM.
+
 **S2 -- up-level references and non-local GO TO**, designed with pli's
 P3.
 

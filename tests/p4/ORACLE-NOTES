@@ -1,0 +1,22 @@
+# Where an oracle prints other values than pli, and why.  One line per
+# NAME.ORACLE (.plif: IBM PL/I (F) on TK5; .iron: Iron Spring 1.4.1),
+# its reasons after it.  Subset G (X3.74-1987) is the authority; the
+# section that decides is named.
+# The system action's COMMENT is each implementation's own (G 1.5.2
+# item 30): pli's is a `pli:` line on stderr, recorded in .expected;
+# PL/I (F)'s an IHE message on SYSPRINT (IHE330I for ZERODIVIDE,
+# IHE799I for a CONVERSION ON-unit leaving ONSOURCE as it was); Iron
+# Spring's on stderr, not recorded.  The lines below name only what
+# differs beyond those comments.
+# No .plif for named: PL/I (F) takes no CONDITION in DECLARE
+# (IEM0727I, "not a condition name"); G requires the declaration (4.6.2
+# Case 7: FIND-APPLICABLE-DECLARATION).
+conds.plif the comments alone (IHE330I where pli says ZERODIVIDE); OVERFLOW and UNDERFLOW come at other steps of the loops there, S/370's hexadecimal floats reaching about 7.2E+75 and 5.4E-79 where IEEE double reaches 1.8E+308 and 2.2E-308, and the test prints no step
+conds.iron OVERFLOW and UNDERFLOW are never raised there (F is printed at about 6.7E-477, and NOT HERE EITHER after the overflow), where G 9.4.2 ARITHMETIC-RESULT Case 2 raises them; and SIGNAL FINISH ends the program after the FINISH ON-unit there, where G 6.5.1.3 Step 4 goes on (LAST LINE and the second FINISH missing)
+errend.plif the comments alone; PL/I (F) ends the program after the ERROR ON-unit's normal return with no comment, G 6.5.3 Step 4 making that return a program error, which pli reports
+errend.iron as errend.plif: no comment for the ERROR ON-unit's normal return
+convsame.plif the comments alone (IHE799I, ERROR with ONCODE 3799 in pli)
+convsame.iron the comment alone: Iron Spring raises ERROR, with no ONCODE shown, where pli raises ERROR with ONCODE 3799 (docs/impl.md)
+named.iron the comment alone: Iron Spring's for the CONDITION without an ON-unit is on stderr
+mathc.plif EXP(-200) is 0 there with no UNDERFLOW (its library's EXP gives 0 silently); G 9.5.4.28 Step 3 passes EXP's value through ARITHMETIC-RESULT, which raises UNDERFLOW (9.4.2, Case 2)
+mathc.iron neither EXP(-200) nor EXP(200) raises a condition there (NO is printed); G 9.5.4.28 Step 3 raises UNDERFLOW and OVERFLOW.  Exponents of four digits (G 1.5.2 item 23)

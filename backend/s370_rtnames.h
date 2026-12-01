@@ -162,6 +162,21 @@ static char *s370_rt_map[] = {
     "pli_area_free",     "PLIAFREE",
     "pli_area_init",     "PLIAINIT",
     "pli_area_copy",     "PLIACOPY",
+    /* the conditions (pli's P4) */
+    "pli_blk_enter",     "PLIBENTR",
+    "pli_blk_exit",      "PLIBEXIT",
+    "pli_blk_resume",    "PLIBRES",
+    "pli_on",            "PLION",
+    "pli_revert",        "PLIREVRT",
+    "pli_raise",         "PLIRAISE",
+    "pli_signal",        "PLISIGNL",
+    "pli_fltchk",        "PLIFLTCK",
+    "pli_size_dec",      "PLISIZED",
+    "pli_size_int",      "PLISIZEI",
+    "pli_oncode",        "PLIONCOD",
+    "pli_onsource",      "PLIONSRC",
+    "pli_onsource_set",  "PLIONSST",
+    "pli_end_main",      "PLIENDM",
     /* pli370: non-local GO TO (pli's P3g): libc370's, whose setjmp is
      * the macro for __setj */
     "setjmp",            "@@SETJ",

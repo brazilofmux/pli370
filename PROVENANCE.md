@@ -3,15 +3,15 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `e656fad5` on 2026-12-01: its milestones P2
-(PL/I's data) and P3, whole (storage and procedures: up-level references,
+the SLOW-32 tree's commit `5ee7e166` on 2026-12-01: its milestones P2
+(PL/I's data), P3 (storage and procedures) and P4 (conditions) (storage and procedures: up-level references,
 BASED, DEFINED, separate compilation, non-local GO TO, ENTRY
 variables, AREA and OFFSET, RETURNS(CHARACTER(*)), REFER, INITIAL in
 arrays of structures, BASED extents by expressions), with the S/370 forms this side asked for (native long
 FLOAT, FLOAT constants as their text, STATIC images in S/370's bytes,
 binary constants apart from text).  Taken first at `214d6ffe`, its
-milestone P1, then at `96421976`, `8a91f40a`, `ae945b3c`, `188b2639`
-and `9ec24657`, the same day.
+milestone P1, then at `96421976`, `8a91f40a`, `ae945b3c`, `188b2639`,
+`9ec24657` and `e656fad5`, the same day.
 It is a copy, not a submodule: the S/370 port must be able to change
 without breaking SLOW-32, and the other way round.  Front-end fixes are
 made in pli first, gated there (`pli/tests/run-tests.sh`), and pulled
@@ -91,7 +91,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `e656fad5`,
+The copied front end is byte-identical to its original at `5ee7e166`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -102,11 +102,11 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 d5c6b14667c1e4507189cad08f7bd8f92d4f4ee770cabe2c68427fb1d48a652f  src/pli_lexer_gen.c
 4928ee115727c92a04630817930ebfa5a62f720528149eb00180ea8897b97b7f  src/pli_lexer.rl
 0e851976e6bb35204da1c687a0f98eed243823eda959cf88295c38e6b25e397c  src/pli_bits.h
-d97295b6b1558410ae0eafca5b34fdf4b999925c47460f4fdbadedb5628cfa05  src/pli_float.h
-d04a07fa3861c335fb8f29f095fee899344007b2c097e071076c90091035cfbe  src/pli_lower.h
-ad5afe130123589f83017433d108dae09ebecffde8fd5db14440b21e8399aa75  src/pli_parse.h
-48c4eb3c53e45172daf5c76aece334cbf7c685d89290151decbbbe7b04e1e334  src/pli_stmt.h
-de102911d498f49d4e4c47ab09ba2ad855ac2d864e4b525ba3bc96e86d1f3732  src/pli_walk.h
+2864e17cffb5958670a7554444143fafb595cb9c1f9534cf944787514c5aefb5  src/pli_float.h
+9e07947c5862353b26fafd68fee140b69512ddebe580eb6da771efaed875ca3c  src/pli_lower.h
+59f9717762c8c71bc1d9912e308b9cb3a5dbdd6b9c449c44bf480d11f70c4e79  src/pli_parse.h
+e0c1d4f40ce42bbed988e8d4c924d1cf42c08ea47f2a4cafb55c077a413661c1  src/pli_stmt.h
+33946bd0e541463f5d087853f9a4ca88e91e4219c043a567639edc9d5a318545  src/pli_walk.h
 5fd66dd4cce764299ccf179fcdfe557498cf723807f06ff2ac03c49411c5b0eb  src/pli.c
 ```
 

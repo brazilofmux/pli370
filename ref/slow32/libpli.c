@@ -244,7 +244,20 @@ typedef struct {
     unsigned char d[DEC_MAX];   /* d[0] the least significant */
 } Dec;
 
+/* conditions (G 6.5): see "the conditions" below */
+#define C_CONVERSION 1
+#define C_FIXEDOVERFLOW 2
+#define C_OVERFLOW 3
+#define C_SIZE 4
+#define C_UNDERFLOW 5
+#define C_ZERODIVIDE 6
+#define C_AREA 7
+#define C_ERROR 8
+#define C_FINISH 9
+#define C_STORAGE 10
+void pli_raise(int cond, int oncode, int line, const char *name, const char *detail);
 static void raise_error(const char *what, int line);
+static int conv_retry(const char **s, int *n, int oncode, int line);
 
 static void dec_trim(Dec *x) {
     while (x->n > 0 && x->d[x->n - 1] == 0) x->n = x->n - 1;
@@ -443,7 +456,7 @@ static void mag_divmod(Dec *quo, Dec *rem, const Dec *a, const Dec *b) {
 static void dec_div(Dec *r, Dec a, Dec b, int rq, int line) {
     int e;
     Dec rem;
-    if (b.n == 0) raise_error("ZERODIVIDE", line);
+    if (b.n == 0) pli_raise(C_ZERODIVIDE, 320, line, NULL, NULL);
     /* value = (A / 10^qa) / (B / 10^qb); r = trunc(A * 10^(rq+qb-qa) / B) */
     e = rq + b.q - a.q;
     a.q = 0;
@@ -461,7 +474,7 @@ static void dec_mod(Dec *r, Dec u, Dec w, int line) {
     Dec rem;
     Dec a;
     Dec b;
-    if (w.n == 0) raise_error("ZERODIVIDE", line);
+    if (w.n == 0) pli_raise(C_ZERODIVIDE, 320, line, NULL, NULL);
     dec_align(&u, &w);
     a = u; b = w;
     a.q = 0; b.q = 0;
@@ -731,39 +744,39 @@ static const double pli_pi = 3.14159265358979323846;
 double pli_math(int fn, double x, double y, int line) {
     double r;
     switch (fn) {
-    case MF_SQRT:  if (x < 0) raise_error("SQRT of a negative value", line); return sqrt(x);
+    case MF_SQRT:  if (x < 0) pli_raise(C_ERROR, 1501, line, NULL, "SQRT of a negative value"); return sqrt(x);
     case MF_EXP:   return exp(x);
-    case MF_LOG:   if (x <= 0) raise_error("LOG of a value not positive", line); return log(x);
-    case MF_LOG2:  if (x <= 0) raise_error("LOG2 of a value not positive", line); return log(x) / log(2.0);
-    case MF_LOG10: if (x <= 0) raise_error("LOG10 of a value not positive", line); return log10(x);
+    case MF_LOG:   if (x <= 0) pli_raise(C_ERROR, 1505, line, NULL, "LOG of a value not positive"); return log(x);
+    case MF_LOG2:  if (x <= 0) pli_raise(C_ERROR, 1505, line, NULL, "LOG2 of a value not positive"); return log(x) / log(2.0);
+    case MF_LOG10: if (x <= 0) pli_raise(C_ERROR, 1505, line, NULL, "LOG10 of a value not positive"); return log10(x);
     case MF_SIN:   return sin(x);
     case MF_COS:   return cos(x);
     case MF_TAN:   return tan(x);
-    case MF_ASIN:  if (x < -1 || x > 1) raise_error("ASIN outside -1 to 1", line); return asin(x);
-    case MF_ACOS:  if (x < -1 || x > 1) raise_error("ACOS outside -1 to 1", line); return acos(x);
+    case MF_ASIN:  if (x < -1 || x > 1) pli_raise(C_ERROR, 1517, line, NULL, "ASIN outside -1 to 1"); return asin(x);
+    case MF_ACOS:  if (x < -1 || x > 1) pli_raise(C_ERROR, 1517, line, NULL, "ACOS outside -1 to 1"); return acos(x);
     case MF_ATAN:  return atan(x);
     case MF_SINH:  return sinh(x);
     case MF_COSH:  return cosh(x);
     case MF_TANH:  return tanh(x);
     case MF_ATANH:
-        if (x <= -1 || x >= 1) raise_error("ATANH outside -1 to 1", line);
+        if (x <= -1 || x >= 1) pli_raise(C_ERROR, 1515, line, NULL, "ATANH outside -1 to 1");
         return 0.5 * log((1 + x) / (1 - x));
     case MF_SIND:  return sin(x * pli_pi / 180);
     case MF_COSD:  return cos(x * pli_pi / 180);
     case MF_TAND:  return tan(x * pli_pi / 180);
     case MF_ATAND: return atan(x) * 180 / pli_pi;
     case MF_ATAN2:
-        if (x == 0 && y == 0) raise_error("ATAN(0,0)", line);
+        if (x == 0 && y == 0) pli_raise(C_ERROR, 1511, line, NULL, "ATAN(0,0)");
         return atan2(x, y);
     case MF_ATAND2:
-        if (x == 0 && y == 0) raise_error("ATAND(0,0)", line);
+        if (x == 0 && y == 0) pli_raise(C_ERROR, 1511, line, NULL, "ATAND(0,0)");
         return atan2(x, y) * 180 / pli_pi;
     case MF_POW:
-        if (x < 0) raise_error("a negative value to a power not an integer (G 9.4.2.15)", line);
-        if (x == 0 && y <= 0) raise_error("zero to a power not positive (G 9.4.2.15)", line);
+        if (x < 0) pli_raise(C_ERROR, 1553, line, NULL, "a negative value to a power not an integer (G 9.4.2.15)");
+        if (x == 0 && y <= 0) pli_raise(C_ERROR, 1553, line, NULL, "zero to a power not positive (G 9.4.2.15)");
         return pow(x, y);
     case MF_POWI:
-        if (x == 0 && y <= 0) raise_error("zero to a power not positive (G 9.4.2.15)", line);
+        if (x == 0 && y <= 0) pli_raise(C_ERROR, 1553, line, NULL, "zero to a power not positive (G 9.4.2.15)");
         return pow(x, y);
     case MF_ABS:   return x < 0 ? -x : x;
     case MF_CEIL:  return ceil(x);
@@ -780,7 +793,7 @@ double pli_math(int fn, double x, double y, int line) {
         return strtod(b, NULL);
     }
     case MF_MOD:   /* u - w*floor(u/w) (G 9.5.4.49) */
-        if (y == 0) raise_error("ZERODIVIDE", line);
+        if (y == 0) pli_raise(C_ZERODIVIDE, 320, line, NULL, NULL);
         return x - y * floor(x / y);
     case MF_MAX:   return x > y ? x : y;
     case MF_MIN:   return x < y ? x : y;
@@ -857,9 +870,12 @@ static int num_parse(const char *s, int n, Dec *x, double *fv, int *isflt) {
     return i == n;
 }
 
+/* CONVERSION (G 9.6.1.7 Case 3.1.2): raised with ONSOURCE the string;
+ * on the ON-unit's normal return, tried again with ONSOURCE as it left
+ * it */
 static void char_num(const char *s, int n, Dec *x, double *fv, int *isflt, int line) {
-    if (!num_parse(s, n, x, fv, isflt))
-        raise_error("CONVERSION: a character string that is not a number", line);
+    while (!num_parse(s, n, x, fv, isflt))
+        conv_retry(&s, &n, 612, line);
 }
 
 void pli_char2dec(unsigned char *r, int rd, const char *s, int n, int line) {
@@ -1007,10 +1023,15 @@ void pli_bit2char(char *r, const unsigned char *a, int n) {
  * CONVERSION condition (P4: its standard system action) */
 void pli_char2bit(unsigned char *r, const char *s, int n, int line) {
     int i;
-    for (i = 0; i < n; i++) {
-        if (s[i] != '0' && s[i] != '1') raise_error("CONVERSION: a character not 0 or 1, to BIT", line);
-        bit_set(r, i, s[i] == '1');
+    int on;
+    on = n;      /* the target's length: the original string's */
+    for (;;) {
+        for (i = 0; i < n; i++)
+            if (s[i] != '0' && s[i] != '1') break;
+        if (i == n) break;
+        conv_retry(&s, &n, 615, line);
     }
+    for (i = 0; i < on; i++) bit_set(r, i, i < n && s[i] == '1');
 }
 
 void pli_put_bits(struct pli_file *f, const unsigned char *a, int n) {
@@ -1213,28 +1234,359 @@ void pli_datetime(char *r, int which) {
     else memcpy(r, b, 17);
 }
 
+/* --- the conditions (G 6.5) --- */
+
+/* One stack holds the established ON-units of every active block (G
+ * 6.5.2.1's established-on-unit-lists, the block-state-list's order
+ * being the stack's) and a record of every interrupt in progress (its
+ * ONCODE and ONSOURCE, what GET-ESTABLISHED-ONVALUE finds).  Each
+ * entry has the serial of its block activation (pli_blk_enter, called
+ * by a block that can establish ON-units) or of its interrupt; serials
+ * grow, so the entries of an activation and of everything after it
+ * are the top of the stack, and leaving it -- by its end, a RETURN, a
+ * GO TO out, or a longjmp landing in an older one -- cuts the stack
+ * back.  An ON-unit is called as an internal procedure, its static
+ * link its only argument. */
+#define K_ON 1
+#define K_INT 2
+#define F_SNAP 1
+#define F_SYSTEM 2
+typedef struct {
+    int serial;
+    int kind;
+    int cond;
+    int flags;
+    int oncode;
+    void *unit;
+    void *link;
+    char *src;          /* ONSOURCE: the string being converted */
+    int srclen;
+} OnEnt;
+static OnEnt *on_st;
+static int on_n;
+static int on_cap;
+static int on_serial;
+static int finishing;
+
+static void on_pop(void) {
+    on_n = on_n - 1;
+    free(on_st[on_n].src);
+}
+
+static int on_push(OnEnt *e) {
+    if (on_n == on_cap) {
+        on_cap = on_cap ? on_cap * 2 : 32;
+        on_st = realloc(on_st, (size_t)on_cap * sizeof(OnEnt));
+        if (!on_st) { fprintf(stderr, "pli: no storage for ON-units\n"); exit(1); }
+    }
+    on_st[on_n] = *e;
+    on_n = on_n + 1;
+    return on_n - 1;
+}
+
+int pli_blk_enter(void) {
+    on_serial = on_serial + 1;
+    return on_serial;
+}
+
+/* the activation ends: its entries and every later one go */
+void pli_blk_exit(int serial) {
+    while (on_n > 0 && on_st[on_n - 1].serial >= serial) on_pop();
+}
+
+/* a GO TO has landed in the activation: the later ones are gone */
+void pli_blk_resume(int serial) {
+    while (on_n > 0 && on_st[on_n - 1].serial > serial) on_pop();
+}
+
+/* ON (G 6.5.2.1): replaces the condition's ON-unit in the activation */
+void pli_on(int cond, void *unit, void *link, int serial, int flags) {
+    OnEnt e;
+    int i;
+    for (i = on_n - 1; i >= 0 && on_st[i].serial == serial; i--)
+        if (on_st[i].kind == K_ON && on_st[i].cond == cond) {
+            on_st[i].unit = unit;
+            on_st[i].link = link;
+            on_st[i].flags = flags;
+            return;
+        }
+    memset(&e, 0, sizeof(e));
+    e.serial = serial;
+    e.kind = K_ON;
+    e.cond = cond;
+    e.unit = unit;
+    e.link = link;
+    e.flags = flags;
+    on_push(&e);
+}
+
+/* REVERT (G 6.5.2.2): the activation's ON-unit for it goes */
+void pli_revert(int cond, int serial) {
+    int i;
+    for (i = on_n - 1; i >= 0 && on_st[i].serial == serial; i--)
+        if (on_st[i].kind == K_ON && on_st[i].cond == cond) {
+            memmove(on_st + i, on_st + i + 1, (size_t)(on_n - i - 1) * sizeof(OnEnt));
+            on_n = on_n - 1;
+            return;
+        }
+}
+
+static const char *cond_names[] = {
+    "?", "CONVERSION", "FIXEDOVERFLOW", "OVERFLOW", "SIZE", "UNDERFLOW",
+    "ZERODIVIDE", "AREA", "ERROR", "FINISH", "STORAGE"
+};
+
+static void end_line(void) {
+    if (pli_sysprint.col > 0) put_linemark(&pli_sysprint);
+    fflush(stdout);
+}
+
+/* COMMENT (G 6.5.4.1): on stderr, on a line of its own; SYSPRINT is
+ * the program's and is left as it is (its line not ended) */
+static void comment(int cond, int oncode, int line, const char *name, const char *detail, const char *what) {
+    fflush(stdout);
+    if (pli_sysprint.col > 0) fputc('\n', stderr);
+    if (cond > 10 || cond < 1) fprintf(stderr, "pli: CONDITION(%s) %s at line %d (ONCODE %d)", name ? name : "?", what, line, oncode);
+    else fprintf(stderr, "pli: %s %s at line %d (ONCODE %d)", cond_names[cond], what, line, oncode);
+    if (detail) fprintf(stderr, ": %s", detail);
+    fputc('\n', stderr);
+}
+
+/* the program ends: FINISH (once), SYSPRINT's line, the code.  The
+ * FINISH of an ending by a condition has its ONCODE, as PL/I (F)'s
+ * and Iron Spring's have; a normal end's is 4 */
+static void terminate(int code, int line, int oncode) {
+    if (!finishing) {
+        finishing = 1;
+        pli_raise(C_FINISH, oncode, line, NULL, NULL);
+    }
+    end_line();
+    exit(code);
+}
+
+static int err_quiet;     /* ERROR raised by another's system action */
+
+/* SYSTEM-ACTION (G 6.5.4) */
+static void system_action(int cond, int oncode, int line, const char *name, const char *detail) {
+    switch (cond) {
+    case C_FINISH:
+        return;
+    case C_UNDERFLOW:
+        comment(cond, oncode, line, name, detail, "condition raised");
+        return;
+    case C_ERROR:
+    case C_STORAGE:
+        /* the implementation's (Case 4): a comment, FINISH, the end */
+        if (!(cond == C_ERROR && err_quiet)) comment(cond, oncode, line, name, detail, "condition raised");
+        err_quiet = 0;
+        terminate(1, line, oncode);
+        return;
+    default:
+        if (cond > 10 || cond < 1) {
+            comment(cond, oncode, line, name, detail, "condition raised");
+            return;
+        }
+        comment(cond, oncode, line, name, detail, "condition raised");
+        err_quiet = 1;
+        pli_raise(C_ERROR, oncode, line, NULL, NULL);
+        return;
+    }
+}
+
+/* every call of an ON-unit, and only this: an internal procedure
+ * whose one argument is its static link.  pli370's port replaces it
+ * with a shim that gives the unit the PL/I stack's top and floor */
+static void pli_call_unit(void *unit, void *link) {
+    ((void (*)(void *))unit)(link);
+}
+
+/* INTERRUPT (G 6.5.3), its record left on the stack for the caller
+ * (conv_retry reads ONSOURCE from it); returns the record's index */
+static int interrupt(int cond, int oncode, int line, const char *name, const char *detail, const char *src, int srclen) {
+    OnEnt e;
+    int at;
+    int i;
+    memset(&e, 0, sizeof(e));
+    e.serial = pli_blk_enter();
+    e.kind = K_INT;
+    e.cond = cond;
+    e.oncode = oncode;
+    if (src) {
+        e.src = malloc((size_t)(srclen > 0 ? srclen : 1));
+        if (!e.src) { fprintf(stderr, "pli: no storage for ONSOURCE\n"); exit(1); }
+        memcpy(e.src, src, (size_t)srclen);
+        e.srclen = srclen;
+    }
+    at = on_push(&e);
+    for (i = at - 1; i >= 0; i--)
+        if (on_st[i].kind == K_ON && on_st[i].cond == cond) break;
+    if (i >= 0 && (on_st[i].flags & F_SNAP)) comment(cond, oncode, line, name, detail, "SNAP");
+    if (i >= 0 && !(on_st[i].flags & F_SYSTEM)) {
+        if (cond != C_ERROR) err_quiet = 0;
+        pli_call_unit(on_st[i].unit, on_st[i].link);
+        /* a normal return (Step 4) */
+        if (cond == C_ERROR || cond == C_FIXEDOVERFLOW || cond == C_OVERFLOW || cond == C_SIZE ||
+            cond == C_ZERODIVIDE) {
+            comment(cond, oncode, line, name, detail, "ON-unit returned normally (G 6.5.3 Step 4)");
+            terminate(1, line, oncode);
+        }
+    } else system_action(cond, oncode, line, name, detail);
+    return at;
+}
+
+/* RAISE-CONDITION (G 6.5.1.1): the one way a condition is raised --
+ * by SIGNAL, by a check the compiler emits, by the run time, or (on
+ * S/370) by a program interrupt */
+void pli_raise(int cond, int oncode, int line, const char *name, const char *detail) {
+    int at;
+    at = interrupt(cond, oncode, line, name, detail, NULL, 0);
+    while (on_n > at) on_pop();
+}
+
+/* SIGNAL (G 6.5.1.3): enablement is the compiler's to decide */
+void pli_signal(int cond, int line, const char *name) {
+    static const int codes[] = { 500, 600, 310, 300, 340, 330, 320, 362, 9, 4, 454 };
+    if (cond == C_CONVERSION) {
+        int at;
+        at = interrupt(cond, 600, line, name, NULL, "", 0);
+        while (on_n > at) on_pop();
+        return;
+    }
+    pli_raise(cond, cond >= 1 && cond <= 10 ? codes[cond] : 500, line, name, NULL);
+}
+
+/* CONVERSION with the string: on a normal return, *s and *n are the
+ * ONSOURCE the ON-unit left, to try again (G 9.6.1.7 Case 3.1.2); left
+ * as it was, it would fail forever: ERROR, PL/I (F)'s 3799 */
+static int conv_retry(const char **s, int *n, int oncode, int line) {
+    static char *buf;
+    char *nb;
+    int at;
+    at = interrupt(C_CONVERSION, oncode, line, NULL, "a character string that is not a number", *s, *n);
+    nb = malloc((size_t)(on_st[at].srclen > 0 ? on_st[at].srclen : 1));
+    if (!nb) { fprintf(stderr, "pli: no storage for ONSOURCE\n"); exit(1); }
+    memcpy(nb, on_st[at].src, (size_t)on_st[at].srclen);
+    if (on_st[at].srclen == *n && memcmp(nb, *s, (size_t)*n) == 0) {
+        free(nb);
+        pli_raise(C_ERROR, 3799, line, NULL, "the ON-unit for CONVERSION returned with ONSOURCE as it was");
+        while (on_n > at) on_pop();
+        return 0;
+    }
+    *n = on_st[at].srclen;
+    while (on_n > at) on_pop();
+    free(buf);
+    buf = nb;
+    *s = buf;
+    return 1;
+}
+
+/* a float result past the largest finite value (OVERFLOW) or below
+ * the smallest normal one (UNDERFLOW, the value then 0): G 9.4.2
+ * ARITHMETIC-RESULT, the compiler's test having found it so */
+void pli_fltchk(void *p, int isd, int line) {
+    double v;
+    float f;
+    if (isd) memcpy(&v, p, 8);
+    else { memcpy(&f, p, 4); v = f; }
+    if (v != v || v > (isd ? 1.7976931348623157e308 : 3.4028234663852886e38) ||
+        v < -(isd ? 1.7976931348623157e308 : 3.4028234663852886e38)) {
+        pli_raise(C_OVERFLOW, 300, line, NULL, NULL);
+        return;
+    }
+    pli_raise(C_UNDERFLOW, 330, line, NULL, NULL);
+    if (isd) { v = 0; memcpy(p, &v, 8); }
+    else { f = 0; memcpy(p, &f, 4); }
+}
+
+/* SIZE (G 9.6.1.2 Step 4) where it is enabled: a value with more
+ * integer digits than a FIXED DECIMAL(p,q) target holds, p-q */
+static void size_check(Dec *x, int td, int line) {
+    int p;
+    int q;
+    int ip;
+    p = td & 255;
+    q = (td >> 8) & 255;
+    ip = x->n - x->q;      /* x's integer digits, leading zeros trimmed */
+    if (ip > p - q) pli_raise(C_SIZE, 340, line, NULL, NULL);
+}
+
+void pli_size_dec(const unsigned char *a, int ad, int td, int line) {
+    Dec x;
+    dec_unpack(&x, a, ad);
+    size_check(&x, td, line);
+}
+
+void pli_size_int(int v, int td, int line) {
+    Dec x;
+    unsigned int u;
+    memset(&x, 0, sizeof(x));
+    u = v < 0 ? 0u - (unsigned int)v : (unsigned int)v;
+    while (u) { x.d[x.n++] = (unsigned char)(u % 10); u = u / 10; }
+    size_check(&x, td, line);
+}
+
+/* the condition built-ins (G 9.5.4.53-56): the interrupt in progress */
+static OnEnt *on_current(void) {
+    int i;
+    for (i = on_n - 1; i >= 0; i--)
+        if (on_st[i].kind == K_INT) return &on_st[i];
+    return NULL;
+}
+
+int pli_oncode(void) {
+    OnEnt *e;
+    e = on_current();
+    return e ? e->oncode : 0;
+}
+
+char *pli_onsource(int *len) {
+    OnEnt *e;
+    e = on_current();
+    if (!e || !e->src) { *len = 0; return ""; }
+    *len = e->srclen;
+    return e->src;
+}
+
+/* ONSOURCE as a pseudo-variable (G 7.6.4.2): to its length */
+void pli_onsource_set(const char *s, int n, int line) {
+    OnEnt *e;
+    int k;
+    e = on_current();
+    if (!e || !e->src) {
+        pli_raise(C_ERROR, 3798, line, NULL, "ONSOURCE assigned outside an ON-unit for CONVERSION");
+        return;
+    }
+    for (k = 0; k < e->srclen; k++) e->src[k] = k < n ? s[k] : ' ';
+}
+
 /* --- the program --- */
 
 void pli_start(void) {
 }
 
-/* FINISH, then the end of the program: SYSPRINT's last line ended */
+/* the end of the program: SYSPRINT's last line ended */
 void pli_finish(void) {
-    if (pli_sysprint.col > 0) put_linemark(&pli_sysprint);
-    fflush(stdout);
+    end_line();
 }
 
-void pli_stop(void) {
-    pli_finish();
-    exit(0);
+/* the main procedure's END or RETURN: FINISH, while it is active
+ * (G 6.4.10 Step 1.1, 6.4.11 Step 1.1.2) */
+void pli_end_main(int line) {
+    if (!finishing) {
+        finishing = 1;
+        pli_raise(C_FINISH, 4, line, NULL, NULL);
+    }
 }
 
-/* ERROR's standard system action (G 6.5.4): a comment, FINISH, the end */
+/* STOP (G 6.2.1.1) */
+void pli_stop(int line) {
+    terminate(0, line, 4);
+}
+
+/* errors the language makes ERROR conditions, with an ONCODE of the
+ * implementation's (3, PL/I (F)'s "source program error") */
 static void raise_error(const char *what, int line) {
-    /* FINISH first, so SYSPRINT's line is ended before the comment */
-    pli_finish();
-    fprintf(stderr, "pli: ERROR condition raised: %s (line %d)\n", what, line);
-    exit(1);
+    pli_raise(C_ERROR, 3, line, NULL, what);
 }
 
 /* ALLOCATE and FREE of BASED storage (G 7.3): no storage is the
@@ -1242,7 +1594,7 @@ static void raise_error(const char *what, int line) {
 void *pli_alloc(int n, int line) {
     void *p;
     p = malloc((size_t)(n > 0 ? n : 1));
-    if (!p) raise_error("STORAGE: no storage for ALLOCATE", line);
+    if (!p) pli_raise(C_STORAGE, 454, line, NULL, "no storage for ALLOCATE");
     return p;
 }
 
@@ -1259,7 +1611,11 @@ void *pli_area_alloc(int *a, int n, int line) {
     int used;
     used = (a[1] + 3) & ~3;
     if (n < 1) n = 1;
-    if (used + n > a[0]) raise_error("AREA: the area is full", line);
+    while (used + n > a[0]) {
+        /* AREA (G 7.3.2): on the ON-unit's normal return, again */
+        pli_raise(C_AREA, 360, line, NULL, "the area is full");
+        used = (a[1] + 3) & ~3;
+    }
     a[1] = used + n;
     return (char *)(a + 2) + used;
 }
@@ -1278,7 +1634,7 @@ void pli_area_init(int *a, int size) {
 
 /* area assignment: the source's generations at the same offsets */
 void pli_area_copy(int *d, const int *s, int line) {
-    if (s[1] > d[0]) raise_error("AREA: the target area is too small", line);
+    while (s[1] > d[0]) pli_raise(C_AREA, 361, line, NULL, "the target area is too small");
     memmove(d + 2, s + 2, (size_t)s[1]);
     d[1] = s[1];
 }

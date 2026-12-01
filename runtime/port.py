@@ -176,6 +176,12 @@ static double pli_dec_hfp(const unsigned char *d, int n, int neg, int e10) {
     return f77_hfp_make(hi, lo);
 }
 
+/* The mathematical functions are fort370's (runtime/f77math.c): written
+ * for HFP, within 0.7 of a unit, where libc370's libm is neither
+ * accurate nor, for sqrt in fort370's tests, safe.  Their cores check
+ * no domain; pli_math does that before it calls. */
+#include "f77m.h"       /* and its mapping of the libm names to them */
+
 /* f77_fmt_f's text: up to 76 integer digits */
 static char pli_fbuf[320];
 '''

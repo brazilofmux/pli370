@@ -222,10 +222,12 @@ on the guest match their exact decimal expansions rounded half up, and
 text converted there is the host compiler's conversion bit for bit.
 FLOAT runs since pli's native form: `tests/p2/floats.pli` is G's
 answer but where HFP's chopping shows (EXP370-NOTES).  The
-mathematical built-ins still call libc370's libm; ATAND(1E0) comes to
-44.99999999999999 there.  fort370's `f77math.c` (within 0.7 of a unit,
-libc370's `sqrt` having taken an operation exception in fort370's
-tests) is the candidate.
+mathematical built-ins are fort370's cores (`runtime/f77math.c`, within
+0.7 of a unit): fourteen functions at sixteen digits on the guest are
+each the true value rounded, where libc370's libm, used before, missed
+the last digit in seven.  ATAND(1E0) stays a unit under 45 in long,
+the run time's atan(x) * 180 / pi truncating in HFP's multiply and
+divide.
 
 **P3 on S/370** (2026-12-01, pli `e656fad5`): every program of
 `tests/p3` runs on MVS to G's answer.  It took no new storage design:

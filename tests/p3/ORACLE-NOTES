@@ -1,0 +1,28 @@
+# Where an oracle prints other values than pli, and why.  One line per
+# NAME.ORACLE (.plif: IBM PL/I (F) on TK5; .iron: Iron Spring 1.4.1),
+# its reasons after it.  Subset G (X3.74-1987) is the authority; the
+# section that decides is named.
+# No oracle for entries and separate: they link a second source
+# (WITH:), which neither runner does.  No .plif where PL/I (F) does not
+# take the program (its messages: NAME.plf, made by plfrun, not kept): areas and areas2
+# (an OFFSET in SET or as a locator, IEM0701I, IEM0646I; no POINTER
+# built-in, IEM0655I), based (NULL() with its parentheses, IEM0031I;
+# BASED without a pointer, IEM0152I), bdyn (BASED extents by
+# expressions, IEM0604I, IEM0605I), defined (DEFINE CONSTANT, IEM0673I),
+# golabel (a LABEL compared, IEM1024I), refer (a REFER member and its
+# extent's expression of different attributes, IEM0614I), retstar
+# (RETURNS(CHARACTER(*)), IEM0521I).  No .iron where Iron Spring
+# 1.4.1's compiler fails ("Fatal compiler error in pass 2";
+# isrun says where): areas (line 14), areas2 (13), defined (24, after
+# ERR990 internal errors), retstar (17).
+based.iron P ^= NULL() is false at once there with P the head of a list of five (HEAD -> VAL prints 25), so neither DO WHILE runs and the first line is empty; HEAD = NULL() then raises ERROR in its FILE_OP and the last line is missing
+bdyn.iron V(N) and CHARACTER(N) BASED keep the extents of their ALLOCATE there (150 5 [ABCDE] after N = 3; all five of V after N = 2); G 7.7.5 evaluates them at each reference.  Exponents of four digits (G 1.5.2 item 23)
+extents.plif TOTAL is typed at the call by the name's default attributes (IEM0567I: T -> FLOAT), not its RETURNS (G 2.4.13), so it prints garbage; WORK(4) passes 4 as FIXED DECIMAL(1) unconverted, there being no ENTRY declaration (G 6.4.7.1.2 makes a dummy argument of the parameter's type), so N is garbage and IHE382I (upper bound below lower) ends the program
+extents.iron TOTAL(A) and TOTAL(B) are 5 and -40 there, where the elements sum to 15 and 20 (BOUNDS shows the same B rightly); (X(P, Q) DO Q = ...) prints X(1,1) six times; V CHARACTER(N) VARYING takes 'HELLO' whole where N is 4 (and 'HE' where it is 0): G 9.6.1 Case 5 cuts to the maximum length; SUM(T) over T(3) = 3 is 13 there, 9 by G 9.5.4.72
+golabel.iron WHERE = L2 is false there after WHERE = L2; G 9.4.2.6 compares label values equal when they designate the same statement in the same activation
+refer.iron the first ALLOCATE of a structure with REFER ends the program there ("Heap storage error 5", then CONDITION in INTERNAL_DLFREE); nothing is printed
+retstr.plif PAD and the other functions are typed at the call by the names' default attributes (IEM0567I), not their RETURNS (G 2.4.13), and IHE803I (protection violation in PAD) ends the program at the second line
+retstr.iron REV, RECURSIVE RETURNS(CHARACTER(10) VARYING), returns '' there for 'ABCDE'; EDCBA by G 6.4.10
+sinit.plif INITIAL is ignored on the members of a BASED structure there (IEM3177I: conflicting attributes), so K and F are 0; G 7.3 applies it at ALLOCATE
+sinit.iron F's INITIAL(0.5, 0.25) lands one element on there (F(1) 0.25, F(2) 0) in a BASED array of structures; G 7.4.1 puts 0.5 in F(1).  Exponents of four digits (G 1.5.2 item 23)
+uplevel.plif CALL ADD(1) passes 1 as FIXED DECIMAL(1) unconverted, there being no ENTRY declaration (G 6.4.7.1.2 makes a dummy argument of the parameter's type), so TOTAL is garbage after LEVEL1; the program then ends with ABEND S106 loading IHESTAA at FACT's call, and its last two lines are missing

@@ -1,0 +1,5 @@
+ /* EXPECT: a built-in function is written NULL() or declared BUILTIN */
+ BN: PROCEDURE OPTIONS(MAIN);
+    DECLARE P POINTER;
+    P = NULL;
+ END BN;

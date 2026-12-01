@@ -47,10 +47,9 @@ page.
 structures) with P3's first parts, pulled at `96421976` and again at
 `8a91f40a`, with the hooks this side asked for: STATIC images in the
 target's byte order and codes, packed and BIT constants apart from
-text.  Of the 35 programs in `tests/`, 34 run on MVS to their oracle's
-answer (`tests/run370.sh`; the other, `retstar`, recurses without
-RECURSIVE, which G forbids and pli is asked to fix --
-`docs/FRONTEND-NOTES.md`): 6 byte for byte PL/I (F)'s, 3 MVS's own
+text.  All 37 programs in `tests/` -- pli's P1, P2 and P3, whole, and
+this side's own -- run on MVS to their oracle's answer
+(`tests/run370.sh`): 6 byte for byte PL/I (F)'s, 3 MVS's own
 where UNSPEC shows a word big-endian or FLOAT is hexadecimal and
 chopped (`tests/EXP370-NOTES`), the rest G's where PL/I (F) parts from
 G or cannot take the program --

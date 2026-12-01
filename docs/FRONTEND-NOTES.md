@@ -16,7 +16,7 @@ through `pli_s370_emit` (fort370's emitter writes a `FILE *`,
 SLOW-32's a descriptor).  Without the define it compiles to the same
 SLOW-32 assembler as pli's own, every program in `tests/p1` and
 `tests/p2` and `tests/p3` byte for byte (checked at the pull of
-`9ec24657`).  Taking
+`e656fad5`).  Taking
 the `#ifdef`s into pli would make `src/pli.c` a copy again.
 
 ## pli is written to SLOW-32's later contract (2026-12-01, S0)
@@ -28,13 +28,3 @@ fort370's back end and its `f77_contract.h` were copied from SLOW-32 at
 pli; `s370/pli_s370_hir.h` supplies the first ones against fort370's
 fixed tables, and `backend/hir.h` has the two kinds (74 and 75 here,
 since fort370 gave 73 to `HI_FABS`).
-
-## tests/p3/retstar.pli recurses without RECURSIVE (2026-12-01)
-
-REPEAT and ONES there call themselves and are not RECURSIVE, which G
-requires of a procedure activated while active (G 6.3.1).  pli370
-gives such a procedure a static area (docs/PLAN.md, S1), so on MVS the
-inner activation overwrites the outer's and the program loops to
-S322; with RECURSIVE added it prints `.expected` byte for byte.
-Asked of pli: RECURSIVE in the test, and the direct self-call of a
-procedure without it refused, as G makes it an error.

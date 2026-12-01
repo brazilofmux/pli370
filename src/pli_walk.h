@@ -182,6 +182,10 @@ struct Sym {
     int   dyn;           /* bounds known at run time */
     int   dynlen;        /* a CHARACTER length known at run time (not a parameter's (*)) */
     int   dimstar;       /* a parameter's bounds are (*): given by the caller */
+    int   aggset;        /* an aggregate operation on it is under way: */
+    int   aggbase;       /* ... its base address, computed once before the loop */
+    int   bdyn;          /* BASED with extents by expressions: evaluated at
+                          * ALLOCATE and at each reference (G 7.3.5, 7.7.5) */
     Ast  *lox[MAX_DIM];
     Ast  *hix[MAX_DIM];
     Ast  *lenx;
@@ -319,6 +323,11 @@ static void sym_type(Sym *s, Attr *a, int line) {
                 s->dynlen = 1;
                 s->lenx = a->lenx;
                 n = -1;
+            } else if (a->sc == SC_BASED && !s->parent) {
+                /* a BASED one's: at each reference */
+                s->bdyn = 1;
+                s->lenx = a->lenx;
+                n = -1;
             } else {
                 sprintf(m, "%s: a length not a constant is taken for an AUTOMATIC CHARACTER variable alone", s->name);
                 pl_error_at(line, m);
@@ -334,7 +343,7 @@ static void sym_type(Sym *s, Attr *a, int line) {
             if (a->has & AT_VARYING) pl_error_at(line, "BIT VARYING is not Subset G (G App. D.5.3)");
             s->ty = ty_bit(n);
         } else s->ty = ty_char(n, (a->has & AT_VARYING) != 0);
-        if (n < 0 && a->sc != SC_PARAM && s->pidx < 0 && !s->dynlen && a->referk != 1) {
+        if (n < 0 && a->sc != SC_PARAM && s->pidx < 0 && !s->dynlen && !s->bdyn && a->referk != 1) {
             sprintf(m, "%s: CHARACTER(*) is for parameters", s->name);
             pl_error_at(line, m);
         }
@@ -454,8 +463,9 @@ static void sym_dims(Sym *s, Attr *a, int line) {
             s->dyn = 1;
             hi = lo;
         } else if ((a->lo[i] && !const_int(a->lo[i], &lo)) || !const_int(a->hi[i], &hi)) {
-            if (s->sc == SC_AUTO && !s->parent && s->ty.k != TK_STRUCT) {
+            if ((s->sc == SC_AUTO || s->sc == SC_BASED) && !s->parent && s->ty.k != TK_STRUCT) {
                 s->dyn = 1;
+                if (s->sc == SC_BASED) s->bdyn = 1;
                 s->lox[i] = a->lo[i];
                 s->hix[i] = a->hi[i];
             } else {
@@ -993,8 +1003,18 @@ static void up_ref(Ast *r, Blk *env, Ast *proc) {
     for (c = r; c; c = c->z)
         if (c->args) up_tree(c->args, env, proc);
     if (r->cv) up_ref(r->cv, env, proc);
-    if (s && s->sc == SC_BASED && s->at && s->at->based && s->blk->proc != proc)
-        up_tree(s->at->based, s->blk, proc);
+    if (s && s->sc == SC_BASED && s->at && s->blk->proc != proc) {
+        /* its pointer, and the extents each reference evaluates */
+        int i;
+        if (s->at->based) up_tree(s->at->based, s->blk, proc);
+        if (s->bdyn) {
+            if (s->lenx) up_tree(s->lenx, s->blk, proc);
+            for (i = 0; i < s->ndim; i++) {
+                if (s->lox[i]) up_tree(s->lox[i], s->blk, proc);
+                if (s->hix[i]) up_tree(s->hix[i], s->blk, proc);
+            }
+        }
+    }
     if (s && s->sc == SC_DEFINED && s->at && s->at->defref && s->blk->proc != proc)
         up_tree(s->at->defref, s->blk, proc);
 }

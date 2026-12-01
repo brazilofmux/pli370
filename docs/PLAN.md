@@ -227,6 +227,20 @@ mathematical built-ins still call libc370's libm; ATAND(1E0) comes to
 libc370's `sqrt` having taken an operation exception in fort370's
 tests) is the candidate.
 
+**P3 on S/370** (2026-12-01, pli `e656fad5`): every program of
+`tests/p3` runs on MVS to G's answer.  It took no new storage design:
+pli's static link, BASED and ALLOCATE (`pli_alloc`), non-local GO TO
+(libc370's `setjmp`, whose 64-byte `jmp_buf` fits pli's 84), ENTRY
+variables and AREAs run on S1's frames as they are.  One bug of
+fort370's back end showed: `s370_hoist_bases` took a rematerializable
+value for loop-invariant wherever it stood, and put a base computed
+from it in the preheader while the value itself was loaded inside the
+loop -- pli makes a STATIC object's GADDR at each reference, fort370's
+front end evidently outside the loop (`tests/p3/sinit.pli`'s STATIC
+array of structures read garbage).  `s370_pre_operand` copies such a
+value into the preheader, or declines to hoist.  fort370 has the same
+code, latent.
+
 **S2 -- up-level references and non-local GO TO**, designed with pli's
 P3.
 

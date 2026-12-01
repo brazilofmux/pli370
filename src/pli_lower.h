@@ -412,12 +412,49 @@ static void image_float(unsigned char *o, double d, const char *text, int n) {
 #endif
 }
 
+/* the elements of s counting its structures' dimensions as well as
+ * its own: what an INITIAL on a member of an array of structures
+ * covers, T(1).A, T(2).A, ... in row-major order (G 7.4.1) */
+static int path_nelem(Sym *s) {
+    int n;
+    for (n = 1; s; s = s->parent) n = n * own_nelem(s);
+    return n;
+}
+
+/* the idx-th of those elements: its bytes from the first */
+static int elem_off(Sym *s, int idx) {
+    Sym *path[64];
+    int np;
+    int i;
+    int off;
+    int first;
+    np = 0;
+    for (; s && np < 64; s = s->parent) path[np++] = s;
+    off = 0;
+    first = 0;
+    /* subscripts from the last dimension (s's own innermost) out */
+    for (i = 0; i < np; i++) {
+        Sym *L;
+        int d;
+        int stride;
+        L = path[i];
+        stride = L->size > 0 ? L->size : ty_bytes(L->ty);
+        for (d = L->ndim - 1; d >= 0; d--) {
+            off = off + (idx % L->ext[d]) * stride;
+            idx = idx / L->ext[d];
+            stride = stride * L->ext[d];
+        }
+    }
+    (void)first;
+    return off;
+}
+
 static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
     int base;
     int sz;
     (void)cx;
     sz = ty_bytes(s->ty);
-    base = ps_ginit_pool_len + idx * sz;
+    base = ps_ginit_pool_len + elem_off(s, idx);
     if (s->ty.k == TK_FIXBIN || s->ty.k == TK_BIT) {
         int v;
         int k;
@@ -496,14 +533,19 @@ static void init_static_members(Sym *st, int base) {
         if (m->ty.k == TK_STRUCT) { init_static_members(m, b); continue; }
         if (m->ty.k == TK_CHAR && !m->ty.var) {
             int k;
-            for (k = 0; k < m->size * own_nelem(m); k++) ps_ginit_pool[b + k] = image_char(' ');
+            int e;
+            for (e = 0; e < path_nelem(m); e++)
+                for (k = 0; k < m->size; k++) ps_ginit_pool[b + elem_off(m, e) + k] = image_char(' ');
         }
-        if (m->ty.k == TK_AREA) area_images(ps_ginit_pool + b, m->ty, own_nelem(m));
+        if (m->ty.k == TK_AREA) {
+            int e;
+            for (e = 0; e < path_nelem(m); e++) area_images(ps_ginit_pool + b + elem_off(m, e), m->ty, 1);
+        }
         if (m->at && (m->at->has & AT_INIT)) {
             int save;
             save = ps_ginit_pool_len;
             ps_ginit_pool_len = b;
-            init_walk(m, m->at->init, 0, own_nelem(m), init_static_one, NULL);
+            init_walk(m, m->at->init, 0, path_nelem(m), init_static_one, NULL);
             ps_ginit_pool_len = save;
         }
     }
@@ -517,8 +559,7 @@ static void init_static(Sym *s, int g) {
     if (s->ty.k == TK_STRUCT) {
         if (ps_ginit_pool_len + sz > PS_MAX_INIT_POOL) { w_error("too much STATIC INITIAL data"); return; }
         for (k = 0; k < sz; k++) ps_ginit_pool[ps_ginit_pool_len + k] = 0;
-        if (s->ndim > 0) pl_error_at(s->line, "INITIAL in an array of structures is not yet taken");
-        else init_static_members(s, ps_ginit_pool_len);
+        init_static_members(s, ps_ginit_pool_len);
         ps_ginit_start[g] = ps_ginit_pool_len;
         ps_ginit_count[g] = sz;
         ps_girel_start[g] = 0;
@@ -565,6 +606,27 @@ static void sym_fresh(Sym *s) {
 
 static int defined_addr(Sym *s);
 
+/* a BASED variable's extents by expressions, evaluated where it is
+ * declared, at each reference and at ALLOCATE (G 7.3.5, 7.7.5) */
+static void based_extents(Sym *s) {
+    Blk *save;
+    Ast *lsave;
+    int i;
+    save = cur_env;
+    lsave = cur_loc;
+    cur_loc = NULL;
+    cur_env = s->blk;
+    if (s->lenx) s->lenv = to_int(ex(s->lenx));
+    for (i = 0; i < s->ndim && s->dyn; i++) {
+        int lo;
+        lo = s->lox[i] ? to_int(ex(s->lox[i])) : iconst(s->lo[i]);
+        s->lov[i] = lo;
+        s->extv[i] = s->hix[i] ? addi(bin(HI_SUB, to_int(ex(s->hix[i])), lo), 1) : iconst(s->ext[i]);
+    }
+    cur_env = save;
+    cur_loc = lsave;
+}
+
 static int sym_addr(Sym *s) {
     sym_fresh(s);
     if (s->sc == SC_DEFINED) return defined_addr(s);
@@ -589,6 +651,7 @@ static int sym_addr(Sym *s) {
         }
         p = ex(loc);
         cur_env = save;
+        if (s->bdyn) based_extents(s);
         if (p.t.k == TK_OFFSET) {
             /* an OFFSET: its area's bytes, plus it */
             if (p.vhi < 0) { w_error("this OFFSET has no area to be read in"); return iconst(0); }
@@ -1283,6 +1346,16 @@ static Val ex_ref(Ast *e) {
         if (!f) {
             int done;
             Val r;
+            if (!e->hasargs) {
+                /* G 4.5.4 Case 2.2.2: only a name with arguments is
+                 * declared BUILTIN by its context; NULL alone is
+                 * undeclared, NULL() or DECLARE NULL BUILTIN is not */
+                r = builtin(e, &done);
+                if (done) sprintf(m, "%s is not declared: a built-in function is written %s() or declared BUILTIN (G 4.5.4)", e->s, e->s);
+                else sprintf(m, "%s is not declared (G App. D.5.2)", e->s);
+                w_error(m);
+                return v_bad();
+            }
             r = builtin(e, &done);
             if (done) return r;
             sprintf(m, "%s is not declared (G App. D.5.2)", e->s);

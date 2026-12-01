@@ -3,14 +3,15 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `9ec24657` on 2026-12-01: its milestones P2
-(PL/I's data) and P3a-j (storage and procedures: up-level references,
+the SLOW-32 tree's commit `e656fad5` on 2026-12-01: its milestones P2
+(PL/I's data) and P3, whole (storage and procedures: up-level references,
 BASED, DEFINED, separate compilation, non-local GO TO, ENTRY
-variables, AREA and OFFSET, RETURNS(CHARACTER(*)), REFER), with the S/370 forms this side asked for (native long
+variables, AREA and OFFSET, RETURNS(CHARACTER(*)), REFER, INITIAL in
+arrays of structures, BASED extents by expressions), with the S/370 forms this side asked for (native long
 FLOAT, FLOAT constants as their text, STATIC images in S/370's bytes,
 binary constants apart from text).  Taken first at `214d6ffe`, its
-milestone P1, then at `96421976`, `8a91f40a`, `ae945b3c` and
-`188b2639`, the same day.
+milestone P1, then at `96421976`, `8a91f40a`, `ae945b3c`, `188b2639`
+and `9ec24657`, the same day.
 It is a copy, not a submodule: the S/370 port must be able to change
 without breaking SLOW-32, and the other way round.  Front-end fixes are
 made in pli first, gated there (`pli/tests/run-tests.sh`), and pulled
@@ -56,7 +57,9 @@ Changed here, each change marked `pli370:` in the file:
 - `backend/hir_codegen_s370.h`: data another module defines (the run
   time's `pli_sysprint`) is declared `EXTRN`; the storage model of S1
   (the PL/I stack, RECURSIVE procedures' frames on it, `HI_GETSP` and
-  `HI_SETSP`); string constants in the system's code page.
+  `HI_SETSP`); string constants in the system's code page; FIXED
+  DECIMAL in line; internal procedures' names; `s370_pre_operand`, a
+  fix to fort370's `s370_hoist_bases` (below).
 - `backend/hir.h`: `HI_GETSP` and `HI_SETSP`, as SLOW-32's HIR has
   them.
 
@@ -87,7 +90,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `9ec24657`,
+The copied front end is byte-identical to its original at `e656fad5`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -99,10 +102,10 @@ d5c6b14667c1e4507189cad08f7bd8f92d4f4ee770cabe2c68427fb1d48a652f  src/pli_lexer_
 4928ee115727c92a04630817930ebfa5a62f720528149eb00180ea8897b97b7f  src/pli_lexer.rl
 0e851976e6bb35204da1c687a0f98eed243823eda959cf88295c38e6b25e397c  src/pli_bits.h
 d97295b6b1558410ae0eafca5b34fdf4b999925c47460f4fdbadedb5628cfa05  src/pli_float.h
-a3349ef2f7d73163c67caf5791b18b21c84aa41942ffe4da7ceb951378da58c4  src/pli_lower.h
-f1df79d9988e2fafdaab82b9d5aa6ac1401a124a270b2573bbf780d17027c47f  src/pli_parse.h
-5dcb7c6209c3b88fe8a01781c2dc07b46431af7b33dd58d8406a2956858f5569  src/pli_stmt.h
-c7215963f29a648becee805b8e49b2d3e76c952a9b754b8c73cf4987f94671b7  src/pli_walk.h
+d04a07fa3861c335fb8f29f095fee899344007b2c097e071076c90091035cfbe  src/pli_lower.h
+ad5afe130123589f83017433d108dae09ebecffde8fd5db14440b21e8399aa75  src/pli_parse.h
+48c4eb3c53e45172daf5c76aece334cbf7c685d89290151decbbbe7b04e1e334  src/pli_stmt.h
+de102911d498f49d4e4c47ab09ba2ad855ac2d864e4b525ba3bc96e86d1f3732  src/pli_walk.h
 5fd66dd4cce764299ccf179fcdfe557498cf723807f06ff2ac03c49411c5b0eb  src/pli.c
 ```
 

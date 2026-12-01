@@ -1,0 +1,9 @@
+ /* EXPECT: is called while active and is not RECURSIVE */
+ NR: PROCEDURE OPTIONS(MAIN);
+    PUT LIST(F(3));
+ F: PROCEDURE(N) RETURNS(FIXED BINARY(31));
+    DECLARE N FIXED BINARY(31);
+    IF N = 0 THEN RETURN(1);
+    RETURN(N * F(N - 1));
+ END F;
+ END NR;

@@ -17,7 +17,7 @@
        HEAD = P;
     END;
     P = HEAD;
-    DO WHILE(P ^= NULL);
+    DO WHILE(P ^= NULL());
        PUT LIST(P -> VAL);
        P = P -> NEXT;
     END;
@@ -32,10 +32,10 @@
     ALLOCATE K;
     PUT SKIP LIST(K);
     FREE K;
-    DO WHILE(HEAD ^= NULL);
+    DO WHILE(HEAD ^= NULL());
        P = HEAD;
        HEAD = HEAD -> NEXT;
        FREE NODE;
     END;
-    PUT SKIP LIST(HEAD = NULL);
+    PUT SKIP LIST(HEAD = NULL());
  END BASED;

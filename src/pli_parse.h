@@ -566,6 +566,13 @@ static Ast *p_init_items(void) {
                 expect(T_RP, ")");
                 if (accept(T_LP)) e->args = p_init_items();
                 else if (tk() == T_STAR) { adv(); e->args = NULL; }
+                else if (tk() == T_STR || tk() == T_BSTR) {
+                    /* G CH52: after an iteration factor a string is in
+                     * parentheses, (n)('..'), so it cannot be read as
+                     * a repetition of the string */
+                    p_error("a string after an iteration factor is parenthesized: (n)('...') (G CH52)");
+                    e->args = p_e2();
+                }
                 else e->args = p_e2();
             } else e = p_expr();
         } else if (tk() == T_STAR) {

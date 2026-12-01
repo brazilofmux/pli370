@@ -1319,6 +1319,17 @@ void pli_dec(int op, unsigned char *r, int rd, const unsigned char *a, int ad,
         z = x;
         break;
     }
+    if (op != DOP_MOVE) {
+        /* ARITHMETIC-RESULT (G 9.4.2, Case 1.2): a result with more
+         * digits than its precision holds may raise FIXEDOVERFLOW;
+         * here it does, where the high digits would be lost (as on
+         * S/370, where AP and MP take the decimal-overflow interrupt) */
+        Dec t;
+        t = z;
+        dec_rescale(&t, (rd >> 8) & 255);
+        dec_trim(&t);
+        if (t.n > (rd & 255)) pli_raise(C_FIXEDOVERFLOW, 310, line, NULL, "a decimal result past its precision");
+    }
     dec_pack(r, rd, &z);
 }
 

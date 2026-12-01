@@ -1,0 +1,43 @@
+ DECOFL: PROCEDURE OPTIONS(MAIN);
+    /* FIXEDOVERFLOW from in-line decimal: a result past 15 digits by
+       AP, SP after alignment, and MP into its own operand, which the
+       run time recomputes from the operand untouched; and results of
+       15 digits exactly, which fit.  G leaves the target undefined
+       when the ON-unit leaves by GO TO; pli's run time raises before
+       it stores, and so does the in-line code, so the target keeps
+       its value (PL/I (F) stores the truncated one) */
+    DECLARE (ONCODE) BUILTIN;
+    DECLARE A FIXED DECIMAL(15) INITIAL(999999999999999);
+    DECLARE B FIXED DECIMAL(15) INITIAL(99999999);
+    DECLARE F FIXED DECIMAL(15,2) INITIAL(9999999999999.99);
+    DECLARE G FIXED DECIMAL(15,2) INITIAL(0.01);
+    DECLARE N FIXED BINARY(15) INITIAL(0);
+    ON FIXEDOVERFLOW BEGIN;
+       N = N + 1;
+       PUT SKIP LIST('FIXEDOVERFLOW', ONCODE, N);
+       IF N = 1 THEN GO TO L1;
+       IF N = 2 THEN GO TO L2;
+       IF N = 3 THEN GO TO L3;
+       GO TO L4;
+    END;
+    A = A + 1;
+    PUT SKIP LIST('NOT HERE 1');
+ L1: B = B * B;
+    PUT SKIP LIST('NOT HERE 2');
+ L2: PUT SKIP LIST('B UNCHANGED', B);
+    F = -F - G;
+    PUT SKIP LIST('NOT HERE 3');
+ L3: PUT SKIP LIST('F UNCHANGED', F);
+    A = A - 1;
+    PUT SKIP LIST('FITS', A);
+    B = 31622776;
+    B = B * B;
+    PUT SKIP LIST('FITS', B);
+    F = F - G + G;
+    PUT SKIP LIST('FITS', F);
+    A = -A - 1;
+    PUT SKIP LIST('FITS', A);
+    A = A - 1;
+    PUT SKIP LIST('NOT HERE 4');
+ L4: PUT SKIP LIST('DONE', N);
+ END DECOFL;

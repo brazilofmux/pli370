@@ -2102,6 +2102,36 @@ static void s370_dec_addr(int reg, int c) {
 static void s370_dec_w(int w, int len) {
     f_s(s370_hdr(S370_HDR_DWRK + w + 16 - len)); f_c('('); f_n(len); f_c(')');
 }
+/* pli370: an arithmetic result, in the work field at off (len bytes),
+ * put to its precision pr in lr bytes at 0(R1), unless it has more
+ * digits than pr holds: then the call, whose run time raises
+ * FIXEDOVERFLOW (ONCODE 310, as pli's at f7e3622c; G 9.4.2
+ * ARITHMETIC-RESULT Case 1.2) and stores the result.  Decimal overflow
+ * is masked (runtime/plispie.asm), so ZAP's condition code 3 is the
+ * only sign of it, and a field of even precision holds a digit more
+ * than pr: its first half-byte must be zero too.  The test is made in
+ * the second work field, so that the result's own field, which may be
+ * an operand's, is untouched when the call recomputes it. */
+static void s370_dec_put(int i, int off, int len, int lr, int pr) {
+    int lov, ldone;
+    lov = cg_label();
+    ldone = cg_label();
+    f_reset(); f_s(s370_hdr(S370_HDR_DWRK + 32 - lr)); f_c('('); f_n(lr); f_s("),");
+    f_s(s370_hdr(S370_HDR_DWRK + off)); f_c('('); f_n(len); f_c(')'); asm_ins("ZAP", s370_line, 6);
+    s370_branch(1, lov);
+    if (pr % 2 == 0) {
+        f_reset(); f_s(s370_hdr(S370_HDR_DWRK + 32 - lr)); f_s(",X'F0'"); asm_ins("TM", s370_line, 4);
+        s370_branch(7, lov);
+    }
+    f_reset(); f_s("0("); f_n(lr); f_s(",1),"); f_s(s370_hdr(S370_HDR_DWRK + 32 - lr)); asm_ins("MVC", s370_line, 6);
+    s370_scache_clear();
+    s370_branch(15, ldone);
+    asm_stmt(s370_lab('L', lov), "DS", "0H");
+    s370_ccall(i);
+    asm_stmt(s370_lab('L', ldone), "DS", "0H");
+    s370_scache_clear();
+}
+
 static int s370_dec_inline(int i) {
     int base;
     int op, rd, ad, bd;
@@ -2133,6 +2163,7 @@ static int s370_dec_inline(int i) {
             f_reset(); f_s(s370_hdr(S370_HDR_DWRK + 15)); f_s(op == S370_DOP_NEG ? ",X'01'" : ",X'FE'");
             asm_ins(op == S370_DOP_NEG ? "XI" : "NI", s370_line, 4);
         }
+        if (op != S370_DOP_MOVE) { s370_dec_put(i, 0, 16, lr, pr); return 1; }
         f_reset(); f_s("0("); f_n(lr); f_s(",1),"); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
         s370_scache_clear();
         return 1;
@@ -2175,10 +2206,10 @@ static int s370_dec_inline(int i) {
             f_reset(); s370_dec_w(16, 16); f_c(','); f_n(sb); f_s(",0"); asm_ins("SRP", s370_line, 6);
             f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_w(16, 16); asm_ins(ins, s370_line, 6);
         }
-        f_reset(); f_s("0("); f_n(lr); f_s(",1),"); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
+        s370_dec_put(i, 0, 16, lr, pr);
     } else if (op == S370_DOP_MUL) {
         f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("MP", s370_line, 6);
-        f_reset(); f_s("0("); f_n(lr); f_s(",1),"); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
+        s370_dec_put(i, 0, 16, lr, pr);
     } else {
         if (e < 0) {
             /* the divisor B * 10^-e, its last lb bytes */
@@ -2189,10 +2220,8 @@ static int s370_dec_inline(int i) {
             f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("DP", s370_line, 6);
         }
         /* the quotient: the first 16 - lb bytes */
-        f_reset(); f_s("0("); f_n(lr); f_s(",1),"); f_s(s370_hdr(S370_HDR_DWRK)); f_c('('); f_n(16 - lb); f_c(')');
-        asm_ins("ZAP", s370_line, 6);
+        s370_dec_put(i, 0, 16 - lb, lr, pr);
     }
-    s370_scache_clear();
     return 1;
 }
 

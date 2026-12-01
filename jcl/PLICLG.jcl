@@ -20,7 +20,9 @@
 //*  SYSTERM has the run time's comments (a condition's, ERROR's);
 //*  SYSIN is //GO.SYSIN DD *, DUMMY if not given.  A file's TITLE is
 //*  a DD name (its characters a DD name can hold, in upper case,
-//*  eight at most: TITLE('RECS.SEQ') is //GO.RECSSEQ).
+//*  eight at most: TITLE('RECS.SEQ') is //GO.RECSSEQ).  Without a
+//*  TITLE it is the file's name, the same way: two files whose names
+//*  agree in those eight characters share one DD.
 //*
 //*  Each step tests only its own invocation's steps, so one job may
 //*  run PLICLG once a program, and a program that fails to compile

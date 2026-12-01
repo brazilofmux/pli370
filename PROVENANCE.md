@@ -15,9 +15,10 @@ FLOAT, FLOAT constants as their text, STATIC images in S/370's bytes,
 binary constants apart from text).  Taken first at `214d6ffe`, its
 milestone P1, then at `96421976`, `8a91f40a`, `ae945b3c`, `188b2639`,
 `9ec24657`, `e656fad5`, `5ee7e166`, `f066a8a5`, `41e3bd37` and `0a4e2761`, the same day.
-`ref/slow32/libpli.c`, the run time's reference, is at `e285ba9f`
-(0**0 is 0, G 9.4.2.15 Case 2.2), which changed nothing in `pli/src/`;
-`tests/p2/power0.pli` came with it.
+`ref/slow32/libpli.c`, the run time's reference, is at `f7e3622c`
+(after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
+for a decimal result past its precision), neither of which changed
+`pli/src/`; `tests/p2/power0.pli` and `tests/p4/fofl.pli` came with them.
 It is a copy, not a submodule: the S/370 port must be able to change
 without breaking SLOW-32, and the other way round.  Front-end fixes are
 made in pli first, gated there (`pli/tests/run-tests.sh`), and pulled
@@ -74,7 +75,10 @@ Changed here, each change marked `pli370:` in the file:
   `F77@GO` for a main program, so that IEWL links it from PLIRT.  An
   external name longer than eight characters is hashed as an internal
   procedure's is (# and seven base-36 digits), so that every
-  compilation that names it agrees.
+  compilation that names it agrees.  In-line decimal arithmetic tests
+  its result against its precision before storing it, and on overflow
+  makes the call, whose run time raises FIXEDOVERFLOW
+  (`s370_dec_put`).
 - `backend/hir.h`: `HI_GETSP` and `HI_SETSP`, as SLOW-32's HIR has
   them; `HI_LINE`.
 - `backend/hir_opt.h`: a divide whose value is unused is kept (its

@@ -24,7 +24,7 @@
 
 /* The back end: SLOW-32's (fortran/src), or with -DPLI_TARGET_S370
  * fort370's S/370 one for IFOX00, and the headers that fit pli's front
- * end to it (pli370's s370/). */
+ * end to it (pli370's s370/; s370/select.py made this file). */
 #ifdef PLI_TARGET_S370
 #include "pli_s370.h"
 #else
@@ -117,35 +117,52 @@ int main(int argc, char **argv) {
     if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
     root = pl_parse();
     if (!root || pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
-    if (!(root->flags & F_MAIN)) {
-        pl_error_at(root->line, "the procedure needs OPTIONS(MAIN): separately compiled procedures are P3's");
-        fdputs("pli: compilation failed\n", 2);
-        return 1;
+    if (root->k == S_PROC) {
+        /* the external procedure's name, in the block around it */
+        ext = new_sym(pl_outer, root->lbl[0], SK_PROC, root->line);
+        ext->ty.k = TK_ENTRY;
+        ext->proc = root;
+        ext->link = proc_link(root, pl_outer);
+        unit_add(root, pl_outer);
+    } else {
+        /* a package: its declarations and procedures in one block */
+        Blk *pk;
+        pk = blk_make(root, pl_outer);
+        units_in(root->body, pk);
     }
-    pl_main = root;
-
-    /* the external procedure's name, in the block around it */
-    ext = new_sym(pl_outer, root->lbl[0], SK_PROC, root->line);
-    ext->ty.k = TK_ENTRY;
-    ext->proc = root;
-    ext->link = proc_link(root, pl_outer);
-    unit_add(root, pl_outer);
     if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
     uplevel_layout();
 
-    /* the units: every procedure, then the C entry */
-    for (i = 0; i <= pu_n; i++) {
-        pu_node[i].unit = i;
-        pu_node[i].next = i < pu_n ? &pu_node[i + 1] : NULL;
-        pu_node[i].body = NULL;
-        pu_node[i].is_varargs = 0;
-        if (i < pu_n) {
-            pu_node[i].name = pu_ast[i]->blk->link;
-            pu_node[i].is_static = pu_up[i] != pl_outer;
-        } else {
-            pu_ast[i] = NULL;
-            pu_node[i].name = "main";
-            pu_node[i].is_static = 0;
+    /* OPTIONS(MAIN), if a procedure has it, is the program's start; a
+     * compilation without one is procedures for another to call */
+    pl_main = NULL;
+    for (i = 0; i < pu_n; i++)
+        if (pu_ast[i]->flags & F_MAIN) {
+            if (pl_main) pl_error_at(pu_ast[i]->line, "a second OPTIONS(MAIN)");
+            else if (strchr(pu_ast[i]->blk->link, '.')) pl_error_at(pu_ast[i]->line, "OPTIONS(MAIN) is for an external procedure");
+            else pl_main = pu_ast[i];
+        }
+    if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
+
+    /* the units: every procedure, then the C entry if there is a MAIN;
+     * a procedure linking by HOST.NAME or PACKAGE.NAME is local */
+    {
+        int nu;
+        nu = pu_n + (pl_main ? 1 : 0);
+        pl_nunits = nu;
+        for (i = 0; i < nu; i++) {
+            pu_node[i].unit = i;
+            pu_node[i].next = i + 1 < nu ? &pu_node[i + 1] : NULL;
+            pu_node[i].body = NULL;
+            pu_node[i].is_varargs = 0;
+            if (i < pu_n) {
+                pu_node[i].name = pu_ast[i]->blk->link;
+                pu_node[i].is_static = strchr(pu_ast[i]->blk->link, '.') != NULL;
+            } else {
+                pu_ast[i] = NULL;
+                pu_node[i].name = "main";
+                pu_node[i].is_static = 0;
+            }
         }
     }
     pl_program.body = &pu_node[0];
@@ -159,6 +176,7 @@ int main(int argc, char **argv) {
     cg_fd = fd;
     cg_outpath = argv[2];
     gen_program(&pl_program);
+    pl_ext_comm();
     cg_flush();
     close(fd);
 #endif

@@ -13,6 +13,17 @@
 #define FLT_SHORT_BIN 21
 #define FLT_SHORT_DEC 6
 
+/* PLI_NATIVE_F64 (the S/370 build sets it, as fort370's F77_NATIVE_F64):
+ * a long float is one HIR value of TY_DOUBLE, operated on by HI_FADD
+ * and the rest, loaded and stored whole, returned in one register; the
+ * __fp64_* names below become those operations (fp64).  And every float
+ * constant is HI_FCONST with its text, which the S/370 back end makes
+ * hexadecimal, as fort370's are. */
+#ifdef PLI_TARGET_S370
+#define PLI_NATIVE_F64 1
+#define PLI_FCONST_TEXT 1
+#endif
+
 static int flt_long(PTy t) {
     return t.k == TK_FLTBIN ? t.p > FLT_SHORT_BIN : t.p > FLT_SHORT_DEC;
 }
@@ -49,7 +60,27 @@ static Val v_flt(int lo, int hi, PTy t) {
     return r;
 }
 
+/* a float constant from its source text: under PLI_FCONST_TEXT the
+ * text itself, so the target converts it once (through an IEEE double
+ * and then to hexadecimal would round twice -- fort370's lesson) */
+static Val flt_const_text(char *text, PTy t) {
+#ifdef PLI_FCONST_TEXT
+    return v_flt(hi_emit(HI_FCONST, flt_long(t) ? TY_DOUBLE : TY_FLOAT, -1, -1, 0, text), -1, t);
+#else
+    return flt_const(strtod(text, NULL), t);
+#endif
+}
+
+/* a float constant the front end makes or folds */
 static Val flt_const(double d, PTy t) {
+#ifdef PLI_FCONST_TEXT
+    {
+        char b[64];
+        snprintf(b, sizeof(b), "%.17g", d);
+        return v_flt(hi_emit(HI_FCONST, flt_long(t) ? TY_DOUBLE : TY_FLOAT, -1, -1, 0, pl_save(b, (int)strlen(b))),
+                     -1, t);
+    }
+#endif
     if (flt_long(t)) {
         int w[2];
         int lo;
@@ -75,17 +106,52 @@ static int call_t(char *name, int n, int *args, int *tags, int *hi) {
     for (i = 0; i < n; i++) carg(args[i], tags[i]);
     r = hi_emit(HI_CALL, TY_INT, -1, -1, n, name);
     h_cbase[r] = cb;
+#ifdef PLI_NATIVE_F64
+    if (hi) { h_ty[r] = TY_DOUBLE; *hi = -1; }
+#else
     if (hi) *hi = hi_emit(HI_CALLHI, TY_INT, r, -1, 0, NULL);
+#endif
     return r;
+}
+
+/* a double argument for a C function: an aligned pair of words on
+ * SLOW-32 (tags 1, 2), one value natively */
+static void push_dbl(int *args, int *tags, int *n, int lo, int hi) {
+#ifdef PLI_NATIVE_F64
+    (void)hi;
+    args[*n] = lo; tags[*n] = 0; *n = *n + 1;
+#else
+    args[*n] = lo; tags[*n] = 1; *n = *n + 1;
+    args[*n] = hi; tags[*n] = 2; *n = *n + 1;
+#endif
 }
 
 /* the __fp64_* pseudo-calls: plain words, no tags */
 static int fp64(char *name, int n, int a, int ahi, int b, int bhi, int *hi) {
+#ifdef PLI_NATIVE_F64
+    (void)n; (void)ahi; (void)bhi;
+    if (hi) *hi = -1;
+    if (strcmp(name, "__fp64_add") == 0) return hi_emit(HI_FADD, TY_DOUBLE, a, b, 0, NULL);
+    if (strcmp(name, "__fp64_sub") == 0) return hi_emit(HI_FSUB, TY_DOUBLE, a, b, 0, NULL);
+    if (strcmp(name, "__fp64_mul") == 0) return hi_emit(HI_FMUL, TY_DOUBLE, a, b, 0, NULL);
+    if (strcmp(name, "__fp64_div") == 0) return hi_emit(HI_FDIV, TY_DOUBLE, a, b, 0, NULL);
+    if (strcmp(name, "__fp64_neg") == 0) return hi_emit(HI_FNEG, TY_DOUBLE, a, -1, 0, NULL);
+    if (strcmp(name, "__fp64_eq") == 0) return hi_emit(HI_FEQ, TY_INT, a, b, 0, NULL);
+    if (strcmp(name, "__fp64_lt") == 0) return hi_emit(HI_FLT, TY_INT, a, b, 0, NULL);
+    if (strcmp(name, "__fp64_le") == 0) return hi_emit(HI_FLE, TY_INT, a, b, 0, NULL);
+    if (strcmp(name, "__fp64_cvt_itoD") == 0) return hi_emit(HI_FCVT_ItoF, TY_DOUBLE, a, -1, 0, NULL);
+    if (strcmp(name, "__fp64_cvt_ftoD") == 0) return hi_emit(HI_FCVT_FtoD, TY_DOUBLE, a, -1, 0, NULL);
+    if (strcmp(name, "__fp64_cvt_DtoF") == 0) return hi_emit(HI_FCVT_DtoF, TY_FLOAT, a, -1, 0, NULL);
+    if (strcmp(name, "__fp64_cvt_DtoI") == 0) return hi_emit(HI_FCVT_FtoI, TY_INT, a, -1, 0, NULL);
+    w_error("internal: an fp64 operation without a native form");
+    return a;
+#else
     int args[4];
     int tags[4];
     args[0] = a; args[1] = ahi; args[2] = b; args[3] = bhi;
     tags[0] = tags[1] = tags[2] = tags[3] = 0;
     return call_t(name, n, args, tags, hi);
+#endif
 }
 
 /* x as a double: lo, *hi */
@@ -147,10 +213,16 @@ static Val flt_to_dec(Val x, PTy rt) {
     memset(&r, 0, sizeof(r));
     r.t = rt;
     r.v = dec_temp(rt);
-    args[0] = r.v; args[1] = ddesc(rt);
-    args[2] = flt_wide(x, &hi); args[3] = hi;
-    tags[0] = tags[1] = 0; tags[2] = 1; tags[3] = 2;
-    call_t("pli_dbl2dec", 4, args, tags, NULL);
+    {
+        int na;
+        int lo;
+        args[0] = r.v; args[1] = ddesc(rt);
+        tags[0] = tags[1] = 0;
+        na = 2;
+        lo = flt_wide(x, &hi);
+        push_dbl(args, tags, &na, lo, hi);
+        call_t("pli_dbl2dec", na, args, tags, NULL);
+    }
     return r;
 }
 
@@ -165,10 +237,16 @@ static Val flt_to_char(Val x) {
     p = ty_conv_flt(x.t, 0).p;
     memset(&r, 0, sizeof(r));
     r.v = char_temp(p + 8);
-    args[0] = r.v; args[1] = iconst(p);
-    args[2] = flt_wide(x, &hi); args[3] = hi;
-    tags[0] = tags[1] = 0; tags[2] = 1; tags[3] = 2;
-    r.len = call_t("pli_flt2char", 4, args, tags, NULL);
+    {
+        int na;
+        int lo;
+        args[0] = r.v; args[1] = iconst(p);
+        tags[0] = tags[1] = 0;
+        na = 2;
+        lo = flt_wide(x, &hi);
+        push_dbl(args, tags, &na, lo, hi);
+        r.len = call_t("pli_flt2char", na, args, tags, NULL);
+    }
     r.t = ty_char(p + 7, 1);
     return r;
 }
@@ -205,10 +283,16 @@ static void put_flt(int f, Val x) {
     int args[4];
     int tags[4];
     int hi;
-    args[0] = f; args[1] = iconst(ty_conv_flt(x.t, 0).p);
-    args[2] = flt_wide(x, &hi); args[3] = hi;
-    tags[0] = tags[1] = 0; tags[2] = 1; tags[3] = 2;
-    call_t("pli_put_flt", 4, args, tags, NULL);
+    {
+        int na;
+        int lo;
+        args[0] = f; args[1] = iconst(ty_conv_flt(x.t, 0).p);
+        tags[0] = tags[1] = 0;
+        na = 2;
+        lo = flt_wide(x, &hi);
+        push_dbl(args, tags, &na, lo, hi);
+        call_t("pli_put_flt", na, args, tags, NULL);
+    }
 }
 
 /* the result type of a float operation on x and y: the derived common
@@ -319,13 +403,19 @@ static Val flt_math(int fn, Val x, Val *y, PTy rt) {
     int tags[6];
     int lo;
     int hi;
-    args[0] = iconst(fn); tags[0] = 0;
-    args[1] = flt_wide(x, &hi); args[2] = hi; tags[1] = 1; tags[2] = 2;
-    if (y) { args[3] = flt_wide(*y, &hi); args[4] = hi; }
-    else { args[3] = iconst(0); args[4] = iconst(0); }
-    tags[3] = 1; tags[4] = 2;
-    args[5] = iconst(wl_line); tags[5] = 0;
-    lo = call_t("pli_math", 6, args, tags, &hi);
+    {
+        int na;
+        int a;
+        args[0] = iconst(fn); tags[0] = 0;
+        na = 1;
+        a = flt_wide(x, &hi);
+        push_dbl(args, tags, &na, a, hi);
+        if (y) a = flt_wide(*y, &hi);
+        else { Val z; z = flt_const(0.0, ty_flt(TK_FLTBIN, N_FLTBIN)); a = z.v; hi = z.vhi; }
+        push_dbl(args, tags, &na, a, hi);
+        args[na] = iconst(wl_line); tags[na] = 0; na = na + 1;
+        lo = call_t("pli_math", na, args, tags, &hi);
+    }
     return to_flt(v_flt(lo, hi, ty_flt(TK_FLTBIN, N_FLTBIN)), rt);
 }
 

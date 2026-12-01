@@ -58,18 +58,29 @@ def build(src, name, work):
         if r.returncode != 0 or not os.path.exists(xmit):
             return 'cc370: ' + r.stdout[-2000:] + r.stderr[-2000:]
         return None
-    asm = os.path.join(work, name + '.asm')
-    if os.path.exists(asm): os.remove(asm)
-    r = sh([PLI, src, asm])
-    if r.returncode != 0 or not os.path.exists(asm):
-        return 'compile: ' + r.stdout + r.stderr
-    r = sh(['as370', '-o', os.path.join(work, name + '.o'), asm])
-    if r.returncode != 0:
-        return 'assemble: ' + r.stdout[-2000:] + r.stderr[-2000:]
+    # the sources a test is linked with, from its first line, in its
+    # directory's lib/: /* WITH: a.pli b.pli */ (as pli's run-tests.sh)
+    srcs = [src]
+    first = open(src).readline()
+    m = re.search(r'WITH: (.*) \*/', first)
+    if m:
+        srcs += [os.path.join(os.path.dirname(src), 'lib', w) for w in m.group(1).split()]
+    objs = []
+    for k, f in enumerate(srcs):
+        stem = name if k == 0 else f'{name}.{k}'
+        asm = os.path.join(work, stem + '.asm')
+        if os.path.exists(asm): os.remove(asm)
+        r = sh([PLI, f, asm])
+        if r.returncode != 0 or not os.path.exists(asm):
+            return 'compile: ' + os.path.basename(f) + ': ' + r.stdout + r.stderr
+        r = sh(['as370', '-o', os.path.join(work, stem + '.o'), asm])
+        if r.returncode != 0:
+            return 'assemble: ' + os.path.basename(f) + ': ' + r.stdout[-2000:] + r.stderr[-2000:]
+        objs.append(stem + '.o')
     rt = [os.path.join(ROOT, 'out', 'rt', f) for f in RT]
     xmit = os.path.join(work, name + '.xmit')
     if os.path.exists(xmit): os.remove(xmit)
-    r = sh(['cc370', '-o', name, name + '.o'] + rt +
+    r = sh(['cc370', '-o', name] + objs + rt +
            ['-Wl,--sparse-text', '-flinker-output=xmit'], cwd=work)
     if r.returncode != 0 or not os.path.exists(xmit):
         return 'link: ' + r.stdout[-2000:] + r.stderr[-2000:]

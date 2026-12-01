@@ -9,7 +9,7 @@ is not decided yet.  "S/370" is pli370's answer where it differs.
 |---|---|---|
 | 1 | Restrictions on the size of constructs | identifiers: no limit below 31; external names: 8 characters, the S/370 linkage editor's (checked on SLOW-32 too, so a program means the same on both); 15 dimensions |
 | 2 | Case mapping of identifiers | identifiers are folded to upper case: `abc` and `ABC` are one name |
-| 3 | External names from identifiers | the OPTIONS(MAIN) procedure links by its name; an internal procedure as `HOST.NAME`, local to the object |
+| 3 | External names from identifiers | an external procedure, an exported one of a package and an EXTERNAL variable link by their names (8 characters at most); an internal procedure as `HOST.NAME`, a package's unexported one as `PACKAGE.NAME`, both local to the object; an EXTERNAL variable no INITIAL defines is a common symbol, the linker making one of all |
 | 10, 11 | UNSPEC | a variable's storage as it is in memory, from its first byte's high-order bit: on SLOW-32 a word's low-order byte first (little-endian); S/370's are big-endian |
 | 12 | Length of TIME and DATETIME | TIME is hhmmssttt, 9 characters; DATETIME yyyymmddhhmmssttt, 17 |
 | 13 | Extralingual characters | `$ @ #` are letters in identifiers (PL/I (F)'s); NOT is also `~` and `¬`, OR also `!` and `¦` |
@@ -48,6 +48,31 @@ after the result's address, the up-level area of the procedure it is
 declared in -- a frame block holding that procedure's own link at 0,
 then the variables its inner procedures use (a parameter by its
 address).
+
+An array parameter with asterisk bounds is given, after the array's
+address, each dimension's lower bound and extent; a CHARACTER(*)
+parameter, or element, its length after those.  An AUTOMATIC
+variable's extents by expressions are evaluated as its block is
+entered, in the order declared, and its storage is taken from the
+stack then (an upper bound below the lower, or a negative length, is
+no elements, or none).
+
+POINTER is a word, an address; the null pointer is 0.  ALLOCATE takes
+a BASED variable's storage from the C heap and FREE gives it back; no
+storage raises STORAGE.
+
+A GO TO out of a procedure, to a label of an enclosing one, and a GO
+TO through a LABEL variable are a longjmp: a procedure whose labels are
+so reached calls setjmp once it is entered (after INITIAL) and
+dispatches a longjmp's number to the label; a LABEL value is that
+activation's jmp_buf and the label's number, two words.  Such a
+procedure keeps its variables in memory, as C does for a function
+that calls setjmp.
+
+An ENTRY value is two words, the code's address and a static link; a
+call through one passes the link where a call to an internal procedure
+does.  An external procedure, which takes no link, is reached through
+a thunk the compilation taking its value adds (`pli.thunk.NAME`).
 
 The program's source has no margins: a line is read whole.  PL/I (F)
 reads columns 2-72; tools/plfrun shifts a source right one column for

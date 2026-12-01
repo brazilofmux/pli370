@@ -33,6 +33,7 @@
 #define TK_LABEL   8
 #define TK_ENTRY   9
 #define TK_STRUCT 10   /* a structure or union: its Sym has the members */
+#define TK_PTR    11   /* POINTER: an address in a word */
 
 /* The maximum precisions -- G's N for each base and scale, the
  * implementation's (G 1.5.2 item 18): PL/I (F)'s, so a program within
@@ -88,6 +89,9 @@ static int dec_bytes(PTy t) { return t.p / 2 + 1; }
 static int ty_bytes(PTy t) {
     if (t.k == TK_FIXBIN) return t.p <= 15 ? 2 : 4;
     if (t.k == TK_FIXDEC) return dec_bytes(t);
+    if (t.k == TK_PTR) return 4;
+    if (t.k == TK_LABEL) return 8;
+    if (t.k == TK_ENTRY) return 8;
     if (t.k == TK_FLTBIN) return t.p > 21 ? 8 : 4;
     if (t.k == TK_FLTDEC) return t.p > 6 ? 8 : 4;
     if (t.k == TK_CHAR) return t.var ? 2 + t.len : t.len;
@@ -114,6 +118,8 @@ static void ty_name(PTy t, char *b) {
     case TK_FILE: strcpy(b, "FILE"); break;
     case TK_LABEL: strcpy(b, "LABEL"); break;
     case TK_ENTRY: strcpy(b, "ENTRY"); break;
+    case TK_PTR: strcpy(b, "POINTER"); break;
+    case TK_STRUCT: strcpy(b, "a structure"); break;
     default: strcpy(b, "(no type)"); break;
     }
 }
@@ -125,6 +131,10 @@ static void ty_name(PTy t, char *b) {
 #define SK_PROC    3   /* an internal procedure: an entry constant */
 #define SK_FILE    4
 #define SK_BUILTIN 5
+#define SK_CONST   6   /* DEFINE CONSTANT: at->value, ty its declared type (k 0: the value's) */
+
+/* the block a restricted expression's names are read in (G App. B.6) */
+static Blk *const_env;
 
 typedef struct Sym Sym;
 struct Sym {
@@ -147,6 +157,7 @@ struct Sym {
     int   hblk;          /* SK_LABEL: HIR block */
     int   fn_gen;        /* the lowering these belong to */
     Sym  *next;
+    Ast  *edesc;         /* an ENTRY variable: its descriptors, as a procedure without a body */
     /* a structure (ty.k TK_STRUCT) and its members (G 2.4.11) */
     Sym  *parent;        /* the structure a member is in */
     Sym  *members;       /* the first member */
@@ -155,6 +166,20 @@ struct Sym {
     int   off;           /* a member's offset in its parent */
     int   upoff;         /* used by an inner procedure: its place in its
                           * procedure's up-level area (0: not) */
+    /* extents known at run time (G 4.x): a parameter's asterisk bounds,
+     * or an AUTOMATIC's bounds or length by expressions, evaluated as
+     * its block is entered.  lov, extv and lenv are the values, per
+     * procedure lowered. */
+    int   dyn;           /* bounds known at run time */
+    int   dynlen;        /* a CHARACTER length known at run time (not a parameter's (*)) */
+    int   dimstar;       /* a parameter's bounds are (*): given by the caller */
+    Ast  *lox[MAX_DIM];
+    Ast  *hix[MAX_DIM];
+    Ast  *lenx;
+    int   lov[MAX_DIM];
+    int   extv[MAX_DIM];
+    int   isext;         /* EXTERNAL: one variable for every compilation, by its name */
+    int   lidx;          /* a label reached by longjmp: its number (1..), else 0 */
     int   size;          /* one element's bytes (a structure: laid out) */
     int   align;
 };
@@ -167,6 +192,8 @@ struct Blk {
     char *link;          /* a procedure's block: the name it links by */
     int   done;          /* the environment is made */
     int   upsize;        /* a procedure's block: its up-level area's bytes */
+    int   njmp;          /* ... its labels reached by longjmp */
+    int   jboff;         /* ... where its jmp_buf's address is in the area */
     int   haskids;       /* ... and whether it has internal procedures */
     Blk  *allnext;       /* every block, made in order */
 };
@@ -216,10 +243,18 @@ static Sym *new_sym(Blk *b, char *name, int kind, int line) {
 /* A restricted expression's integer value (G App. B.6): constants and
  * the arithmetic operators, for extents and precisions.  P1 takes
  * integer constants and + - * on them. */
+static Sym *lookup(Blk *b, char *name);
+
 static int const_int(Ast *e, int *v) {
     int a;
     int b;
     if (!e) return 0;
+    if (e->k == E_REF && !e->hasargs && !e->z && const_env) {
+        Sym *s;
+        s = lookup(const_env, e->s);
+        if (s && s->kind == SK_CONST && s->at && s->at->value) return const_int(s->at->value, v);
+        return 0;
+    }
     if (e->k == E_NUM) {
         char *c;
         for (c = e->s; *c; c++) if (*c < '0' || *c > '9') return 0;
@@ -261,9 +296,16 @@ static void sym_type(Sym *s, Attr *a, int line) {
         n = 1;
         if (a->lenstar) n = -1;
         else if (a->lenx && !const_int(a->lenx, &n)) {
-            sprintf(m, "%s: a length not a constant is not yet taken (P3)", s->name);
-            pl_error_at(line, m);
-            n = 1;
+            if (s->sc == SC_AUTO && !(a->has & AT_BIT) && !s->parent) {
+                /* an AUTOMATIC's length by an expression: on entry */
+                s->dynlen = 1;
+                s->lenx = a->lenx;
+                n = -1;
+            } else {
+                sprintf(m, "%s: a length not a constant is taken for an AUTOMATIC CHARACTER variable alone", s->name);
+                pl_error_at(line, m);
+                n = 1;
+            }
         }
         if (n == 0 || n > 32767) {
             sprintf(m, "%s: a length of %d is outside 1 to 32767", s->name, n);
@@ -274,7 +316,7 @@ static void sym_type(Sym *s, Attr *a, int line) {
             if (a->has & AT_VARYING) pl_error_at(line, "BIT VARYING is not Subset G (G App. D.5.3)");
             s->ty = ty_bit(n);
         } else s->ty = ty_char(n, (a->has & AT_VARYING) != 0);
-        if (n < 0 && a->sc != SC_PARAM && s->pidx < 0) {
+        if (n < 0 && a->sc != SC_PARAM && s->pidx < 0 && !s->dynlen) {
             sprintf(m, "%s: CHARACTER(*) is for parameters", s->name);
             pl_error_at(line, m);
         }
@@ -282,8 +324,18 @@ static void sym_type(Sym *s, Attr *a, int line) {
     }
     scale = (a->has & AT_FLOAT) ? AT_FLOAT : AT_FIXED;
     base = (a->has & AT_BINARY) ? AT_BINARY : AT_DECIMAL;
+    if (a->has & AT_LABEL) {
+        memset(&s->ty, 0, sizeof(s->ty));
+        s->ty.k = TK_LABEL;
+        return;
+    }
+    if (a->has & AT_POINTER) {
+        memset(&s->ty, 0, sizeof(s->ty));
+        s->ty.k = TK_PTR;
+        return;
+    }
     if (!(a->has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL))) {
-        if (a->has & (AT_ENTRY | AT_LABEL | AT_POINTER)) return;
+        if (a->has & (AT_ENTRY | AT_LABEL)) return;
         /* G App. D.5.2: every name's type is declared */
         sprintf(m, "%s has no data type: Subset G declares every name's (G App. D.5.2)", s->name);
         pl_error_at(line, m);
@@ -353,12 +405,20 @@ static void sym_dims(Sym *s, Attr *a, int line) {
         int hi;
         lo = 1;
         if (a->dimstar[i]) {
-            sprintf(m, "%s: asterisk bounds are not yet taken (P3)", s->name);
-            pl_error_at(line, m);
+            if (s->pidx < 0 || s->parent) {
+                sprintf(m, "%s: asterisk bounds are for a parameter (G 2.4.11.1)", s->name);
+                pl_error_at(line, m);
+            } else { s->dyn = 1; s->dimstar = 1; }
             hi = 1;
         } else if ((a->lo[i] && !const_int(a->lo[i], &lo)) || !const_int(a->hi[i], &hi)) {
-            sprintf(m, "%s: bounds not constants are not yet taken (P3)", s->name);
-            pl_error_at(line, m);
+            if (s->sc == SC_AUTO && !s->parent && s->ty.k != TK_STRUCT) {
+                s->dyn = 1;
+                s->lox[i] = a->lo[i];
+                s->hix[i] = a->hi[i];
+            } else {
+                sprintf(m, "%s: bounds not constants are taken for AUTOMATIC arrays and parameters", s->name);
+                pl_error_at(line, m);
+            }
             lo = 1; hi = 1;
         }
         if (hi < lo) {
@@ -373,6 +433,8 @@ static void sym_dims(Sym *s, Attr *a, int line) {
 
 static void env_stmts(Blk *b, Ast *list);
 static Sym *struct_decl(Blk *b, Decl **dp);
+static void entry_decl(Blk *b, Decl *d);
+static Ast *entry_shape(Decl *d, Blk *b);
 static char *proc_link(Ast *proc, Blk *b);
 
 /* Enter the declarations, labels and internal procedures one
@@ -390,6 +452,20 @@ static void env_stmt(Blk *b, Ast *s) {
     switch (s->k) {
     case S_DECL: {
         Decl *d;
+        const_env = b;
+        if (s->flags & 1) {
+            /* DEFINE CONSTANT: each name's VALUE, its type declared or
+             * the value's own */
+            for (d = s->decls; d; d = d->next) {
+                Sym *v;
+                v = new_sym(b, d->name, SK_CONST, d->line);
+                v->at = &d->a;
+                if (!d->a.value) { pl_error_at(d->line, "a named constant needs VALUE(e) (G 2.4.11.2)"); continue; }
+                if (d->a.has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL | AT_CHAR | AT_BIT)) sym_type(v, &d->a, d->line);
+                v->kind = SK_CONST;
+            }
+            break;
+        }
         for (d = s->decls; d; d = d->next) {
             Sym *v;
             if (d->level) {
@@ -398,6 +474,26 @@ static void env_stmt(Blk *b, Ast *s) {
                 dd = d;
                 struct_decl(b, &dd);
                 d = dd;
+                continue;
+            }
+            if (d->a.value) pl_error_at(d->line, "VALUE is for DEFINE CONSTANT");
+            if ((d->a.has & (AT_ENTRY | AT_RETURNS)) && !(d->a.has & AT_BUILTIN)) {
+                Sym *pv;
+                pv = blk_find(b, d->name);
+                if ((d->a.has & AT_VARIABLE) || d->a.ndim || (pv && pv->pidx >= 0 && !pv->at)) {
+                    /* an ENTRY variable or parameter: a value, its
+                     * descriptors kept for calls through it */
+                    Sym *v;
+                    if (pv && pv->pidx >= 0 && !pv->at) { v = pv; v->sc = SC_PARAM; v->line = d->line; }
+                    else { v = new_sym(b, d->name, SK_VAR, d->line); v->sc = d->a.sc ? d->a.sc : SC_AUTO; }
+                    v->at = &d->a;
+                    memset(&v->ty, 0, sizeof(v->ty));
+                    v->ty.k = TK_ENTRY;
+                    sym_dims(v, &d->a, d->line);
+                    v->edesc = entry_shape(d, b);
+                    continue;
+                }
+                entry_decl(b, d);
                 continue;
             }
             v = blk_find(b, d->name);
@@ -413,15 +509,20 @@ static void env_stmt(Blk *b, Ast *s) {
                     v->sc = SC_AUTO;
                 }
             }
+            if ((d->a.has & AT_EXTERNAL) && v->sc == SC_AUTO && !d->a.sc) v->sc = SC_STATIC;
             sym_type(v, &d->a, d->line);
             sym_dims(v, &d->a, d->line);
             if (d->a.has & AT_EXTERNAL) {
                 if (v->kind == SK_FILE) {
                     /* SYSPRINT and SYSIN are the run time's */
                 } else if (v->kind == SK_VAR) {
-                    pl_error_at(d->line, "EXTERNAL variables are not yet taken (P3)");
+                    if (v->sc != SC_STATIC) pl_error_at(d->line, "an EXTERNAL variable is STATIC (G 4.x)");
+                    if (strlen(v->name) > 8) pl_error_at(d->line, "an external name is at most 8 characters (pli370's linkage editor)");
+                    v->isext = 1;
                 }
             }
+            if (b->node && b->node->k == S_PACKAGE && v->kind == SK_VAR && v->sc != SC_STATIC && v->sc != SC_BASED)
+                pl_error_at(d->line, "a package holds STATIC and BASED variables and constants (G App. B.3 item 6)");
             if (v->sc == SC_PARAM && (d->a.has & AT_INIT))
                 pl_error_at(d->line, "a parameter has no INITIAL");
         }
@@ -468,9 +569,10 @@ static Blk *blk_make(Ast *node, Blk *up) {
     b->node = node;
     if (blk_all_tail) blk_all_tail->allnext = b; else blk_all = b;
     blk_all_tail = b;
-    b->proc = node->k == S_PROC ? node : up->proc;
+    b->proc = node->k == S_PROC ? node : node->k == S_PACKAGE ? NULL : up->proc;
     node->blk = b;
     if (node->k == S_PROC) b->link = proc_link(node, up);
+    if (node->k == S_PACKAGE) b->link = node->lbl[0];
     if (node->k == S_PROC) {
         Ast *pa;
         int i;
@@ -513,6 +615,8 @@ static Ast *pu_ast[MAX_UNIT];      /* procedure, or NULL for the main stub */
 static Blk *pu_up[MAX_UNIT];       /* the block the procedure is declared in */
 static Node pu_node[MAX_UNIT];
 static int pu_n;
+static Sym *pu_thunk[MAX_UNIT];    /* a thunk unit: the procedure it calls */
+static int pl_nunits;              /* the units the backend is given, thunks too */
 static Node pl_program;
 static Ast *pl_main;               /* the OPTIONS(MAIN) procedure */
 
@@ -527,7 +631,20 @@ static char *pl_strcat3(char *a, char *b, char *c) {
 /* An external procedure links by its name, which must fit the S/370
  * linkage editor (8 characters); an internal one by HOST.NAME, local
  * to the object. */
+static int pkg_exports(Ast *pkg, char *name) {
+    Ast *e;
+    if (pkg->hasargs == 2) return 1;
+    for (e = pkg->args; e; e = e->next)
+        if (strcmp(e->s, name) == 0) return 1;
+    return 0;
+}
+
 static char *proc_link(Ast *proc, Blk *b) {
+    if (b != pl_outer && b->node && b->node->k == S_PACKAGE) {
+        /* a package's procedure: exported, its own name; else local */
+        if (!pkg_exports(b->node, proc->lbl[0])) return pl_strcat3(b->link, ".", proc->lbl[0]);
+        b = pl_outer;
+    }
     if (b == pl_outer) {
         if (strlen(proc->lbl[0]) > 8)
             pl_error_at(proc->line, "an external name is at most 8 characters (pli370's linkage editor)");
@@ -707,11 +824,18 @@ static Ast *proc_parent(Ast *p) {
 }
 
 static void up_ref(Ast *r, Blk *env, Ast *proc);
+static int up_in_goto;     /* the reference is a GO TO's target */
 
 static void up_tree(Ast *e, Blk *env, Ast *proc) {
     for (; e; e = e->next) {
         if (e->k == S_PROC) continue;              /* a unit of its own */
         if (e->k == S_BEGIN) { up_tree(e->body, e->blk, proc); continue; }
+        if (e->k == S_GOTO && e->x && e->x->k == E_REF) {
+            up_in_goto = 1;
+            up_ref(e->x, env, proc);
+            up_in_goto = 0;
+            continue;
+        }
         if (e->k == E_REF) up_ref(e, env, proc);
         else {
             if (e->x) up_tree(e->x, env, proc);
@@ -765,8 +889,16 @@ static void up_ref(Ast *r, Blk *env, Ast *proc) {
     }
     if (s && s->kind == SK_VAR && (s->sc == SC_AUTO || s->sc == SC_PARAM) && s->blk->proc != proc)
         s->upoff = 1;            /* placed below, when all are known */
+    /* a label reached from another procedure, or used as a value: its
+     * procedure keeps a jmp_buf, and it a number for longjmp */
+    if (s && s->kind == SK_LABEL && (s->blk->proc != proc || !up_in_goto)) s->lidx = -1;
     for (c = r; c; c = c->z)
         if (c->args) up_tree(c->args, env, proc);
+    if (r->cv) up_ref(r->cv, env, proc);
+    if (s && s->sc == SC_BASED && s->at && s->at->based && s->blk->proc != proc)
+        up_tree(s->at->based, s->blk, proc);
+    if (s && s->sc == SC_DEFINED && s->at && s->at->defref && s->blk->proc != proc)
+        up_tree(s->at->defref, s->blk, proc);
 }
 
 /* Mark every up-level reference, then lay out each procedure's area:
@@ -788,21 +920,82 @@ static void uplevel_layout(void) {
         if (!b->proc) continue;
         pb = b->proc->blk;
         if (!pb->upsize) pb->upsize = 4;
+        for (s = b->syms; s; s = s->next)
+            if (s->kind == SK_LABEL && s->lidx) {
+                pb->njmp = pb->njmp + 1;
+                s->lidx = pb->njmp;
+                if (!pb->jboff) { pb->jboff = align_up(pb->upsize, 4); pb->upsize = pb->jboff + 4; }
+            }
         for (s = b->syms; s; s = s->next) {
             int sz;
             int al;
             if (!s->upoff) continue;
-            if (s->sc == SC_PARAM) {
-                sz = s->ty.k == TK_CHAR && s->ty.len < 0 ? 8 : 4;
+            if (s->sc == SC_PARAM || s->dyn || s->dynlen) {
+                /* by its address, then its bounds, then its length */
+                sz = 4 + (s->dyn ? 8 * s->ndim : 0) + (s->ty.k == TK_CHAR && s->ty.len < 0 ? 4 : 0);
                 al = 4;
             } else {
                 sz = s->ty.k == TK_STRUCT ? s->size * own_nelem(s) : own_nelem(s) * ty_bytes(s->ty);
                 al = s->ty.k == TK_STRUCT ? s->align : ty_align(s->ty);
-                if (al < 4) al = al;     /* bytes keep their own boundary */
             }
             pb->upsize = align_up(pb->upsize, al > 0 ? al : 1);
             s->upoff = pb->upsize;
             pb->upsize = pb->upsize + (sz > 0 ? sz : 1);
         }
     }
+}
+
+/* --- ENTRY declarations (G 2.4.11.3, CH44) --------------------------- */
+
+/* DECLARE F ENTRY(descriptors) [RETURNS(...)] [EXTERNAL]: a procedure
+ * compiled elsewhere, its parameters described.  It is given the shape
+ * of a procedure without a body -- a tree with parameters named P1..Pn
+ * and a block holding them, typed by the descriptors -- so that a call
+ * to it is a call to an internal procedure but for the name. */
+static void entry_decl(Blk *b, Decl *d) {
+    Sym *p;
+    p = new_sym(b, d->name, SK_PROC, d->line);
+    p->ty.k = TK_ENTRY;
+    if (strlen(d->name) > 8) pl_error_at(d->line, "an external name is at most 8 characters (pli370's linkage editor)");
+    p->proc = entry_shape(d, b);
+    p->link = d->name;
+}
+
+/* the descriptors of an ENTRY attribute as a procedure without a body */
+static Ast *entry_shape(Decl *d, Blk *b) {
+    Ast *fake;
+    Blk *fb;
+    Ast *last;
+    int i;
+    (void)b;
+    fake = new_ast(S_PROC, d->line);
+    fake->lbl = malloc(sizeof(char *));
+    fake->lbl[0] = d->name;
+    fake->nlbl = 1;
+    fake->ret = d->a.ret;
+    fb = calloc(1, sizeof(Blk));
+    if (!fb) { fdputs("pli: out of memory\n", 2); exit(1); }
+    fb->up = pl_outer;
+    fb->node = fake;
+    fb->proc = fake;
+    fb->link = d->name;
+    fb->done = 1;
+    fake->blk = fb;
+    last = NULL;
+    for (i = 0; i < d->a.ndesc; i++) {
+        Sym *ps;
+        Ast *pa;
+        char nm[16];
+        sprintf(nm, "P%d", i + 1);
+        pa = new_ast(E_REF, d->line);
+        pa->s = pl_save(nm, (int)strlen(nm));
+        if (last) last->next = pa; else fake->args = pa;
+        last = pa;
+        ps = new_sym(fb, pa->s, SK_VAR, d->line);
+        ps->pidx = i;
+        ps->sc = SC_PARAM;
+        sym_type(ps, &d->a.desc[i], d->line);
+        sym_dims(ps, &d->a.desc[i], d->line);
+    }
+    return fake;
 }

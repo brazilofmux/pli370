@@ -156,6 +156,12 @@ static char *s370_rt_map[] = {
     "pli_fill",          "PLIFILL",
     "pli_collate",       "PLICOLL",
     "pli_datetime",      "PLIDATIM",
+    "pli_alloc",         "PLIALLOC",
+    "pli_free",          "PLIFREE",
+    /* pli370: non-local GO TO (pli's P3g): libc370's, whose setjmp is
+     * the macro for __setj */
+    "setjmp",            "@@SETJ",
+    "longjmp",           "LONGJMP",
     0 };
 
 /* Is this libm name one whose REAL argument widens to double? */
@@ -179,6 +185,7 @@ static int s370_rt_is_c(char *name) {
     if (strncmp(name, "f77_", 4) == 0 || strncmp(name, "f77i_", 5) == 0) return 1;
     if (strncmp(name, "pli_", 4) == 0) return 1;     /* pli370 */
     if (strcmp(name, "memmove") == 0) return 1;      /* pli370: a structure's assignment */
+    if (strcmp(name, "setjmp") == 0 || strcmp(name, "longjmp") == 0) return 1;   /* pli370 */
     if (strcmp(name, "exit") == 0) return 1;
     return s370_rt_libm(name);
 }

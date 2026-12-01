@@ -3,10 +3,13 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `8a91f40a` on 2026-12-01: its milestone P2
-(PL/I's data) and P3a-b (up-level references, functions returning
-strings), with the S/370 hooks this side asked for.  First taken at
-`214d6ffe`, its milestone P1, and again at `96421976`, the same day.
+the SLOW-32 tree's commit `ae945b3c` on 2026-12-01: its milestones P2
+(PL/I's data) and P3a-h (storage and procedures: up-level references,
+BASED, DEFINED, separate compilation, non-local GO TO, ENTRY
+variables), with the S/370 forms this side asked for (native long
+FLOAT, FLOAT constants as their text, STATIC images in S/370's bytes,
+binary constants apart from text).  Taken first at `214d6ffe`, its
+milestone P1, then at `96421976` and `8a91f40a`, the same day.
 It is a copy, not a submodule: the S/370 port must be able to change
 without breaking SLOW-32, and the other way round.  Front-end fixes are
 made in pli first, gated there (`pli/tests/run-tests.sh`), and pulled
@@ -83,8 +86,10 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `8a91f40a`,
-but for `src/pli.c`'s back-end selection (`docs/FRONTEND-NOTES.md`).
+The copied front end is byte-identical to its original at `ae945b3c`,
+but for `src/pli.c`, which is pli's with the S/370 back-end selection
+made by `s370/select.py` (`python3 -I s370/select.py
+../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
 Its SHA-256 at the copy (`src/pli.c`'s before that change):
 
 ```
@@ -92,12 +97,12 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 d5c6b14667c1e4507189cad08f7bd8f92d4f4ee770cabe2c68427fb1d48a652f  src/pli_lexer_gen.c
 4928ee115727c92a04630817930ebfa5a62f720528149eb00180ea8897b97b7f  src/pli_lexer.rl
 0e851976e6bb35204da1c687a0f98eed243823eda959cf88295c38e6b25e397c  src/pli_bits.h
-21184a7052487d6fa4375c695eebcac6fa6cb6ca7113c894073726e7f66f6684  src/pli_float.h
-c27c0641490ff0c31e492f136f9b0554888545e559795a7c1270d10991a01b41  src/pli_lower.h
-bbf015327aeadc336b51fbd3b119ae91488e50df4edd2b242a840057e0691a71  src/pli_parse.h
-141dae83c636310903c4a83a07954324fd573af4192f5bcd3ac06b72a2402a4d  src/pli_stmt.h
-c51d3555944dae688b04c68c31e26923aca1ba5db430ad26d380c2c6efc1c861  src/pli_walk.h
-8e99a7e5a9df65a03c698fb2deeed9423d8f36cfad88b6e04976c20dd06ea9b2  src/pli.c
+86d883d56d7632fd7249ca591412a5a265b858107ddcbf5ebfa8a6db948a83a8  src/pli_float.h
+218c0344af4a1ee2001076c42b1702e2896614a5c2189f60c9bdaf7860df0a8d  src/pli_lower.h
+5f36792f970b49258d0af7d94dec4a48e56ab98cb097f62907861ee88974d29e  src/pli_parse.h
+420a1fa84ea69309cf2533a65cdfc1e9853eba18eebe27a0c68abeef7e515974  src/pli_stmt.h
+ff0ea51949e44f36127960372f13723c0c51fb6a9b667849a3b70e79b93d96ec  src/pli_walk.h
+5fd66dd4cce764299ccf179fcdfe557498cf723807f06ff2ac03c49411c5b0eb  src/pli.c
 ```
 
 To see what pli has changed since:

@@ -368,6 +368,7 @@ static char *s370_gname(char *name) {
     while (i < ps_nglobals) {
         if (strcmp(ps_gname[i], name) == 0) {
             if (ps_gextern[i]) return s370_gname_ext(name);     /* pli370 */
+            if (!ps_glocal[i]) return s370_extname(name);      /* pli370: EXTERNAL, defined here */
             if (s370_glbl[i] == 0) s370_glbl[i] = cg_label();
             strcpy(s370_gbuf, s370_lab('G', s370_glbl[i]));
             return s370_gbuf;
@@ -4358,8 +4359,10 @@ static void gen_data(void) {
     while (i < ps_nglobals) {
         if (ps_gextern[i]) { i = i + 1; continue; }
         nm = s370_gname(ps_gname[i]);
-        if (nm[0] == 'G' && s370_glbl[i] == 0) { i = i + 1; continue; }   /* never referenced */
-        if (strncmp(ps_gname[i], "f77c_", 5) != 0 && s370_glbl[i] == 0) { i = i + 1; continue; }
+        if (ps_glocal[i] || strncmp(ps_gname[i], "f77c_", 5) == 0) {     /* pli370: an EXTERNAL one always */
+            if (nm[0] == 'G' && s370_glbl[i] == 0) { i = i + 1; continue; }   /* never referenced */
+            if (strncmp(ps_gname[i], "f77c_", 5) != 0 && s370_glbl[i] == 0) { i = i + 1; continue; }
+        }
         if (ps_ginit_start[i] >= 0) {
             /* initialized: a named CSECT with its image (DATA in a
              * COMMON block is BLOCK DATA's business in Fortran; here

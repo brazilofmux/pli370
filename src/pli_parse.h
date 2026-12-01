@@ -30,6 +30,10 @@
 #define S_STOP    13
 #define S_NULL    14
 #define S_LEAVE   15
+#define S_ALLOC   16   /* args: E_REF items, each SET in y, IN in rep */
+#define S_FREE    17   /* args: E_REF items (a locator in cv), IN in rep */
+#define S_PACKAGE 18   /* body: its declarations and procedures; args: EXPORTS
+                        * names (E_REF), hasargs 2 for EXPORTS(*) */
 /* expressions */
 #define E_NUM     20   /* s: the constant's text */
 #define E_STR     21   /* s, len */
@@ -61,7 +65,7 @@ struct Ast {
     int   len;
     Ast  *x, *y, *z;     /* operands; DO: x start, y TO, z BY; IF: x the test, y THEN */
     Ast  *rep, *wh, *un; /* DO: REPEAT, WHILE, UNTIL */
-    Ast  *cv;            /* DO: the control variable */
+    Ast  *cv;            /* DO: the control variable; E_REF: its locator (P -> X) */
     Ast  *args;          /* reference: its subscripts or arguments; PROCEDURE: parameters */
     int   hasargs;       /* a reference written with a parenthesized list */
     Ast  *body;          /* group or block: its statements */
@@ -85,6 +89,7 @@ struct Ast {
 #define SC_STATIC  2
 #define SC_BASED   3
 #define SC_PARAM   4
+#define SC_DEFINED 5   /* DEFINED(ref): another's storage */
 
 /* attribute bits (Attr.has) */
 #define AT_FIXED     0x00001
@@ -112,6 +117,7 @@ struct Ast {
 #define AT_OUTPUT   0x400000
 #define AT_INPUT    0x800000
 #define AT_UNION   0x1000000
+#define AT_VARIABLE 0x2000000
 
 struct Attr {
     int   has;
@@ -125,6 +131,12 @@ struct Attr {
     Ast  *hi[MAX_DIM];
     int   dimstar[MAX_DIM];
     Attr *ret;           /* ENTRY ... RETURNS */
+    Ast  *based;         /* BASED(p): the pointer reference, or NULL */
+    Ast  *defref;        /* DEFINED(ref): the base reference */
+    Ast  *value;         /* VALUE(e): a named constant's (DEFINE CONSTANT) */
+    Attr *desc;          /* ENTRY(descriptors): an array of them */
+    int   ndesc;
+    int   hasdesc;       /* ENTRY was given a list */
     char *bad;           /* an attribute P1 does not take yet: its name */
     char *badwhen;       /* ... and the milestone that takes it */
 };
@@ -260,7 +272,25 @@ static Ast *p_list_after_lp(void) {
 /* A reference (G CH169-CH173): a name, its subscripts or arguments,
  * and qualified names after it -- S(2).A.B: each component an E_REF,
  * the next in z. */
+static Ast *p_ref1(void);
+
 static Ast *p_ref(void) {
+    Ast *r;
+    r = p_ref1();
+    /* P -> X: the reference after -> is qualified by this one, its
+     * locator (G CH169-CH170), left to right: P -> Q -> X */
+    while (tk() == T_ARROW && tk_at(tp + 1) == T_ID) {
+        Ast *n;
+        adv();
+        n = p_ref1();
+        n->cv = r;
+        r = n;
+    }
+    return r;
+}
+
+/* one reference without a locator */
+static Ast *p_ref1(void) {
     Ast *r;
     Ast *c;
     r = new_ast(E_REF, tline());
@@ -286,7 +316,6 @@ static Ast *p_ref(void) {
         c->z = q;
         c = q;
     }
-    if (tk() == T_ARROW) p_error("locators (->) are not yet taken (P3)");
     return r;
 }
 
@@ -584,7 +613,11 @@ static void p_attrs(Attr *a) {
         else if (is_kw2("NONVARYING", "NONVAR")) { adv(); a->has |= AT_NONVAR; }
         else if (is_kw2("AUTOMATIC", "AUTO")) { adv(); a->sc = SC_AUTO; }
         else if (is_kw("STATIC")) { adv(); a->sc = SC_STATIC; }
-        else if (is_kw("BASED")) { adv(); a->sc = SC_BASED; at_bad(a, "BASED", "P3"); if (tk() == T_LP) tp = match_paren(tp); }
+        else if (is_kw("BASED")) {
+            adv();
+            a->sc = SC_BASED;
+            if (accept(T_LP)) { a->based = p_expr(); expect(T_RP, ")"); }
+        }
         else if (is_kw2("PARAMETER", "PARM")) { adv(); a->sc = SC_PARAM; }
         else if (is_kw2("EXTERNAL", "EXT")) {
             adv(); a->has |= AT_EXTERNAL;
@@ -593,9 +626,28 @@ static void p_attrs(Attr *a) {
         else if (is_kw2("INTERNAL", "INT")) { adv(); a->has |= AT_INTERNAL; }
         else if (is_kw("BUILTIN")) { adv(); a->has |= AT_BUILTIN; }
         else if (is_kw("ENTRY")) {
-            adv(); a->has |= AT_ENTRY;
-            at_bad(a, "ENTRY declarations", "P3");
-            if (tk() == T_LP) tp = match_paren(tp);
+            /* ENTRY(descriptors) (G CH38, CH44): each a dimension
+             * suffix and attributes, as a parameter's declaration */
+            adv();
+            a->has |= AT_ENTRY;
+            if (accept(T_LP)) {
+                a->hasdesc = 1;
+                if (!accept(T_RP)) {
+                    for (;;) {
+                        Attr *d;
+                        a->desc = realloc(a->desc, (size_t)(a->ndesc + 1) * sizeof(Attr));
+                        d = &a->desc[a->ndesc];
+                        memset(d, 0, sizeof(Attr));
+                        if (tk() == T_NUM) { adv(); p_error("structure descriptors are not yet taken"); }
+                        if (tk() == T_LP) p_dims(d);
+                        p_attrs(d);
+                        a->ndesc = a->ndesc + 1;
+                        if (accept(T_COMMA)) continue;
+                        expect(T_RP, ")");
+                        break;
+                    }
+                }
+            }
         }
         else if (is_kw("RETURNS")) { adv(); a->has |= AT_RETURNS; a->ret = p_returns(); }
         else if (is_kw("FILE")) { adv(); a->has |= AT_FILE; }
@@ -603,8 +655,8 @@ static void p_attrs(Attr *a) {
         else if (is_kw("STREAM")) { adv(); a->has |= AT_STREAM; }
         else if (is_kw("OUTPUT")) { adv(); a->has |= AT_OUTPUT; }
         else if (is_kw("INPUT")) { adv(); a->has |= AT_INPUT; }
-        else if (is_kw("LABEL")) { adv(); a->has |= AT_LABEL; at_bad(a, "LABEL variables", "P3"); }
-        else if (is_kw2("POINTER", "PTR")) { adv(); a->has |= AT_POINTER; at_bad(a, "POINTER", "P3"); }
+        else if (is_kw("LABEL")) { adv(); a->has |= AT_LABEL; }
+        else if (is_kw2("POINTER", "PTR")) { adv(); a->has |= AT_POINTER; }
         else if (is_kw("ALIGNED")) { adv(); a->has |= AT_ALIGNED; }
         else if (is_kw2("UNALIGNED", "UNAL")) { adv(); a->has |= AT_UNALIGNED; }
         else if (is_kw2("INITIAL", "INIT")) {
@@ -613,13 +665,26 @@ static void p_attrs(Attr *a) {
             if (expect(T_LP, "( after INITIAL")) a->init = p_init_items();
         }
         else if (is_kw2("DIMENSION", "DIM")) { adv(); if (tk() == T_LP) p_dims(a); }
-        else if (is_kw2("DEFINED", "DEF")) { adv(); at_bad(a, "DEFINED", "P3"); if (tk() == T_LP) tp = match_paren(tp); }
+        else if (is_kw2("DEFINED", "DEF")) {
+            /* DEFINED(ref) (G CH37); the parentheses as full PL/I may omit them */
+            adv();
+            a->sc = SC_DEFINED;
+            if (accept(T_LP)) { if (tk() == T_ID) a->defref = p_ref(); else p_error("expected a reference"); expect(T_RP, ")"); }
+            else if (tk() == T_ID) a->defref = p_ref();
+            else p_error("expected a reference after DEFINED");
+        }
+        else if (is_kw("VALUE") && tk_at(tp + 1) == T_LP) {
+            adv(); adv();
+            a->value = p_expr();
+            expect(T_RP, ")");
+        }
         else if (is_kw2("PICTURE", "PIC")) { adv(); at_bad(a, "PICTURE", "P2"); if (tk() == T_STR) adv(); }
         else if (is_kw("CONTROLLED") || is_kw("CTL")) { at_bad(a, "CONTROLLED (not Subset G: G App. D.5.3)", NULL); adv(); }
         else if (is_kw("COMPLEX") || is_kw("CPLX")) { at_bad(a, "COMPLEX (not Subset G: G App. D.5.3)", NULL); adv(); }
         else if (is_kw("LIKE")) { at_bad(a, "LIKE (not Subset G: G App. D.5.3)", NULL); adv(); if (tk() == T_ID) adv(); }
         else if (is_kw("REAL")) { adv(); }
         else if (is_kw("UNION")) { adv(); a->has |= AT_UNION; }
+        else if (is_kw("VARIABLE")) { adv(); a->has |= AT_VARIABLE; }
         else if (is_kw("STRUCTURE") || is_kw("MEMBER")) {
             /* G's own words, not to be written (G 2.4.11.3 Note) */
             at_bad(a, tk_s[tp], NULL);
@@ -649,6 +714,10 @@ static void merge_attr(Attr *into, Attr *from) {
     if (from->sc) into->sc = from->sc;
     if (from->init) into->init = from->init;
     if (from->ret) into->ret = from->ret;
+    if (from->based) into->based = from->based;
+    if (from->defref) into->defref = from->defref;
+    if (from->value) into->value = from->value;
+    if (from->hasdesc) { into->desc = from->desc; into->ndesc = from->ndesc; into->hasdesc = 1; }
     if (from->ndim && !into->ndim) {
         into->ndim = from->ndim;
         for (i = 0; i < from->ndim; i++) {
@@ -1123,6 +1192,35 @@ static Ast *p_stmt(void) {
     } else if (is_kw2("PROCEDURE", "PROC")) {
         adv();
         s = p_proc(line, lbl, nlbl);
+    } else if (is_kw("PACKAGE")) {
+        /* PACKAGE EXPORTS(names | *) [OPTIONS(...)]; (G CH56-CH58) */
+        adv();
+        s = new_ast(S_PACKAGE, line);
+        s->lbl = lbl;
+        s->nlbl = nlbl;
+        if (is_kw("EXPORTS") && tk_at(tp + 1) == T_LP) {
+            Ast *last;
+            adv(); adv();
+            last = NULL;
+            if (tk() == T_STAR) { adv(); s->hasargs = 2; }
+            else for (;;) {
+                Ast *n;
+                if (tk() != T_ID) { p_error("expected a procedure name in EXPORTS"); break; }
+                n = new_ast(E_REF, tline());
+                n->s = tk_s[tp];
+                adv();
+                if (is_kw2("EXTERNAL", "EXT")) { adv(); if (tk() == T_LP) tp = match_paren(tp); p_error("EXTERNAL('name') in EXPORTS is not yet taken"); }
+                if (last) last->next = n; else s->args = n;
+                last = n;
+                if (accept(T_COMMA)) continue;
+                break;
+            }
+            expect(T_RP, ")");
+        } else p_error("a PACKAGE has EXPORTS (G CH56)");
+        if (is_kw("OPTIONS")) { adv(); if (tk() == T_LP) tp = match_paren(tp); }
+        if (!expect(T_SEMI, "; after PACKAGE")) skip_stmt();
+        s->body = p_body(s);
+        return s;
     } else if (is_kw("BEGIN")) {
         adv();
         if (is_kw("OPTIONS")) { adv(); if (tk() == T_LP) tp = match_paren(tp); }
@@ -1177,6 +1275,37 @@ static Ast *p_stmt(void) {
         s = new_ast(S_LEAVE, line);
         if (tk() == T_ID) { s->s = tk_s[tp]; adv(); }
         if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw2("ALLOCATE", "ALLOC") || is_kw("FREE")) {
+        /* ALLOCATE X [SET(p)] [IN(a)], ...;  FREE [p ->] X [IN(a)], ...;
+         * (G CH90-CH95) */
+        int alloc;
+        Ast *last;
+        alloc = !is_kw("FREE");
+        adv();
+        s = new_ast(alloc ? S_ALLOC : S_FREE, line);
+        last = NULL;
+        for (;;) {
+            Ast *it;
+            if (tk() != T_ID) { p_error("expected a name"); skip_stmt(); break; }
+            it = p_ref();
+            for (;;) {
+                if (alloc && is_kw("SET") && tk_at(tp + 1) == T_LP) {
+                    adv(); adv(); it->y = p_ref(); expect(T_RP, ")");
+                } else if (is_kw("IN") && tk_at(tp + 1) == T_LP) {
+                    adv(); adv(); it->rep = p_ref(); expect(T_RP, ")");
+                } else break;
+            }
+            if (last) last->next = it; else s->args = it;
+            last = it;
+            if (accept(T_COMMA)) continue;
+            if (!expect(T_SEMI, ";")) skip_stmt();
+            break;
+        }
+    } else if (is_kw("DEFINE") && kw_at(tp + 1, "CONSTANT")) {
+        /* DEFINE CONSTANT (G CH29): named constants, by VALUE(e) */
+        adv(); adv();
+        s = p_declare(line);
+        s->flags |= 1;
     } else if (is_kw("ITERATE")) {
         p_error("ITERATE is not Subset G (G 2.4.5, CH6)");
         skip_stmt();
@@ -1194,7 +1323,7 @@ static Ast *p_stmt(void) {
         static char *later[] = {
             "ON", "P4", "SIGNAL", "P4", "REVERT", "P4", "GET", "P5", "OPEN", "P5", "CLOSE", "P5",
             "FORMAT", "P5", "READ", "P6", "WRITE", "P6", "REWRITE", "P6", "DELETE", "P6",
-            "ALLOCATE", "P3", "ALLOC", "P3", "FREE", "P3", "DEFINE", "P3", "PACKAGE", "P3",
+            
             "LOCATE", NULL, "ENTRY", NULL, "DEFAULT", NULL, "DISPLAY", NULL, 0 };
         int i;
         for (i = 0; later[i]; i = i + 2)
@@ -1220,12 +1349,12 @@ static Ast *pl_parse(void) {
     tp = 0;
     if (tk() == T_EOF) { pl_error_at(1, "empty source"); return NULL; }
     s = p_stmt();
-    if (s && s->k != S_PROC) {
-        pl_error_at(s->line, "a program is one PROCEDURE (or PACKAGE, P3)");
+    if (s && s->k != S_PROC && s->k != S_PACKAGE) {
+        pl_error_at(s->line, "a translation unit is one PROCEDURE or one PACKAGE (G 2.4.1)");
         return NULL;
     }
     if (s && s->nlbl != 1) {
-        pl_error_at(s->line, "a PROCEDURE needs its name as its label");
+        pl_error_at(s->line, "a PROCEDURE or PACKAGE needs its name as its label");
         return NULL;
     }
     if (tk() != T_EOF) pl_error_at(tline(), "text after the program's END");

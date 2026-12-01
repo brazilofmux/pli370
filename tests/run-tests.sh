@@ -45,7 +45,11 @@ echo "programs:"
 for dn in "${names[@]}"; do
     d=$(dirname "$dn"); n=$(basename "$dn")
     src="$HERE/$dn.pli"
-    if ! "$PDIR/compile.sh" "$src" -o "$W/$n.s32x" >/dev/null 2>"$W/$n.cerr"; then
+    # a test's first line may name other sources it is linked with,
+    # in its directory's lib/: /* WITH: a.pli b.pli */
+    with=$(sed -n '1s/.*WITH: \(.*\) \*\//\1/p' "$src")
+    more=(); for w in $with; do more+=("$HERE/$d/lib/$w"); done
+    if ! "$PDIR/compile.sh" "$src" ${more[@]+"${more[@]}"} -o "$W/$n.s32x" >/dev/null 2>"$W/$n.cerr"; then
         report "$dn" 1 "compile: $(head -1 "$W/$n.cerr")"
         continue
     fi

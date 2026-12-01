@@ -151,6 +151,8 @@ void pli_datetime(char *r, int which) __asm__("PLIDATIM");
 void pli_start(void) __asm__("PLISTART");
 void pli_finish(void) __asm__("PLIFINSH");
 void pli_stop(void) __asm__("PLISTOP");
+void *pli_alloc(int n, int line) __asm__("PLIALLOC");
+void pli_free(void *p, int line) __asm__("PLIFREE");
 void pli_select_error(int line) __asm__("PLISELER");
 void pli_no_return(int line) __asm__("PLINORET");
 
@@ -1384,6 +1386,20 @@ static void raise_error(const char *what, int line) {
     pli_finish();
     fprintf(stderr, "pli: ERROR condition raised: %s (line %d)\n", what, line);
     exit(1);
+}
+
+/* ALLOCATE and FREE of BASED storage (G 7.3): no storage is the
+ * STORAGE condition, whose standard action (P4) ends the program */
+void *pli_alloc(int n, int line) {
+    void *p;
+    p = malloc((size_t)(n > 0 ? n : 1));
+    if (!p) raise_error("STORAGE: no storage for ALLOCATE", line);
+    return p;
+}
+
+void pli_free(void *p, int line) {
+    if (!p) raise_error("FREE of the null pointer", line);
+    free(p);
 }
 
 void pli_select_error(int line) { raise_error("no WHEN of the SELECT applies and it has no OTHERWISE", line); }

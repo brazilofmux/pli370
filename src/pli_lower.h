@@ -54,6 +54,7 @@ typedef struct {
 #define DOP_MOVE  13
 
 static int to_int(Val x);
+static Val ex(Ast *e);
 static int ddesc(PTy t);
 static int dec_addr(Val *x);
 static int ty_float(PTy t);
@@ -68,6 +69,7 @@ static Val flt_neg(Val x);
 static int flt_compare(int op, Val x, Val y);
 static Val ex_power(Val x, Val y);
 static Val flt_const(double d, PTy t);
+static Val flt_const_text(char *text, PTy t);
 static PTy ty_flt(int k, int p);
 static Val bit_const(Ast *e);
 static int bit_reg(Val x);
@@ -87,6 +89,16 @@ static int  cur_live;       /* the current HIR block can be reached */
 static int  frame;          /* frame bytes used, from 8 (fp, ra) */
 static Blk *cur_env;        /* the innermost block the walk is in */
 static int  cur_up = -1;    /* this activation's up-level area (if it has one) */
+static Ast *cur_loc;        /* the locator of the reference being addressed (P -> X) */
+static int  cur_jb = -1;    /* this activation's jmp_buf, if its labels are reached by longjmp */
+static int addi(int a, int k);
+static int chain_to(Ast *T);
+
+/* the jmp_buf of procedure T's activation: this one's, or by the link */
+static int jb_of(Ast *T) {
+    if (T == cur_proc) return cur_jb;
+    return hi_emit(HI_LOAD, TY_INT, addi(chain_to(T), T->blk->jboff), -1, 0, NULL);
+}
 static int  cur_link = -1;  /* the area of the procedure it is in, given by the caller */
 
 /* the up-level area of procedure T, an enclosing one or this one:
@@ -173,7 +185,13 @@ static int frame_alloc(int n, int al) {
     frame = (frame + al - 1) & ~(al - 1);
     if (frame & 3) frame = (frame + 3) & ~3;
     t = hi_emit(HI_ALLOCA, TY_INT, -1, -1, 0 - frame, NULL);
+    /* registered as a named local (slot 1): in a procedure that calls
+     * setjmp -- one with labels a GO TO reaches from elsewhere -- the
+     * SSA pass then keeps it in memory, where a longjmp finds what was
+     * last stored (hir_ssa.h, ssa_fn_setjmp); elsewhere the slot is
+     * not looked at */
     f77_alloca_add(t, 0 - frame);
+    hl_aslot[hl_nalloca - 1] = 1;
     return t;
 }
 
@@ -223,6 +241,22 @@ static int g_add(char *name, int size) {
     return i;
 }
 
+/* EXTERNAL variables no INITIAL defines here: common symbols, which
+ * the linker makes one of across compilations (as f77's COMMON) */
+static void cg_s(char *s);
+static void cg_n(int v);
+static void pl_ext_comm(void) {
+    int i;
+    for (i = 0; i < ps_nglobals; i++) {
+        if (!ps_gextern[i] || ps_glocal[i]) continue;
+        cg_s(".comm ");
+        cg_s(ps_gname[i]);
+        cg_s(", ");
+        cg_n(ps_gsize[i] > 0 ? ps_gsize[i] : 4);
+        cg_s(", 8\n");
+    }
+}
+
 static int sym_nelem(Sym *s) {
     int n;
     int i;
@@ -238,6 +272,40 @@ static int sym_bytes(Sym *s) {
 
 static int sym_align(Sym *s) {
     return s->ty.k == TK_STRUCT ? s->align : ty_align(s->ty);
+}
+
+/* --- extents, constant or known at run time -------------------------- */
+
+static int vmul(int a, int b) {
+    if (h_kind[a] == HI_ICONST && h_kind[b] == HI_ICONST) return iconst(h_val[a] * h_val[b]);
+    if (h_kind[a] == HI_ICONST && h_val[a] == 1) return b;
+    if (h_kind[b] == HI_ICONST && h_val[b] == 1) return a;
+    return bin(HI_MUL, a, b);
+}
+
+static int dim_lo(Sym *s, int d) { return s->dyn ? s->lov[d] : iconst(s->lo[d]); }
+static int dim_ext(Sym *s, int d) { return s->dyn ? s->extv[d] : iconst(s->ext[d]); }
+
+/* a string element's length known at run time: a CHARACTER(*)
+ * parameter's, or an AUTOMATIC's by an expression */
+static int len_dyn(Sym *s) { return s->ty.k == TK_CHAR && s->ty.len < 0; }
+
+/* kept in an up-level area by its address and descriptors, not itself */
+static int up_byref(Sym *s) { return s->sc == SC_PARAM || s->dyn || s->dynlen; }
+
+/* one element's bytes */
+static int elem_bytes_v(Sym *s) {
+    if (s->ty.k == TK_STRUCT) return iconst(s->size);
+    if (len_dyn(s)) return s->ty.var ? addi(s->lenv, 2) : s->lenv;
+    return iconst(ty_bytes(s->ty));
+}
+
+static int nelem_v(Sym *s) {
+    int n;
+    int d;
+    n = iconst(1);
+    for (d = 0; d < s->ndim; d++) n = vmul(n, dim_ext(s, d));
+    return n;
 }
 
 /* --- INITIAL -------------------------------------------------------- */
@@ -473,16 +541,52 @@ static void sym_fresh(Sym *s) {
     }
 }
 
+static int defined_addr(Sym *s);
+
 static int sym_addr(Sym *s) {
     sym_fresh(s);
+    if (s->sc == SC_DEFINED) return defined_addr(s);
+    if (s->sc == SC_BASED) {
+        /* its locator's value, P -> X, or its BASED(p) pointer's,
+         * read in the declaring block's environment (G 4.x) */
+        Ast *loc;
+        Blk *save;
+        Val p;
+        loc = cur_loc;
+        cur_loc = NULL;
+        save = cur_env;
+        if (!loc) {
+            loc = s->at ? s->at->based : NULL;
+            if (loc) cur_env = s->blk;
+        }
+        if (!loc) {
+            char m[200];
+            sprintf(m, "%s is BASED without a pointer: it needs a locator, P -> %s", s->name, s->name);
+            w_error(m);
+            return iconst(0);
+        }
+        p = ex(loc);
+        cur_env = save;
+        if (p.t.k != TK_PTR) { w_error("a locator is a POINTER (OFFSET is not yet taken)"); return iconst(0); }
+        return p.v;
+    }
     if (s->sc == SC_STATIC) {
         if (s->gname < 0) {
             char nb[32];
+            int init;
+            init = (s->at && (s->at->has & AT_INIT)) || (s->ty.k == TK_STRUCT && struct_has_init(s));
             sprintf(nb, ".%d", ps_nglobals);
-            s->link = pl_strcat3(s->blk->proc->blk->link, ".", pl_strcat3(s->name, nb, ""));
+            if (s->isext) s->link = s->name;      /* EXTERNAL: its own name, every compilation's */
+            else s->link = pl_strcat3(s->blk->proc ? s->blk->proc->blk->link : s->blk->link, ".",
+                                      pl_strcat3(s->name, nb, ""));
             s->gname = g_add(s->link, sym_bytes(s));
-            if ((s->at && (s->at->has & AT_INIT)) || (s->ty.k == TK_STRUCT && struct_has_init(s)))
-                init_static(s, s->gname);
+            if (s->isext) {
+                /* defined here if INITIAL is here, else common: the
+                 * linker makes one of every compilation's (pl_ext_comm) */
+                ps_glocal[s->gname] = 0;
+                if (!init) ps_gextern[s->gname] = 1;
+            }
+            if (init) init_static(s, s->gname);
         }
         if (s->addr < 0 || h_blk[s->addr] != hl_cur_blk)
             s->addr = hi_emit(HI_GADDR, TY_INT, -1, -1, 0, s->link);
@@ -500,9 +604,15 @@ static int sym_addr(Sym *s) {
         }
         a = chain_to(s->blk->proc);
         s->addr = -1;
-        if (s->sc == SC_PARAM) {
-            if (s->ty.k == TK_CHAR && s->ty.len < 0)
-                s->lenv = hi_emit(HI_LOAD, TY_INT, addi(a, s->upoff + 4), -1, 0, NULL);
+        if (up_byref(s)) {
+            /* its address, its bounds, its length, as the owner left them */
+            int d;
+            for (d = 0; s->dyn && d < s->ndim; d++) {
+                s->lov[d] = hi_emit(HI_LOAD, TY_INT, addi(a, s->upoff + 4 + 8 * d), -1, 0, NULL);
+                s->extv[d] = hi_emit(HI_LOAD, TY_INT, addi(a, s->upoff + 8 + 8 * d), -1, 0, NULL);
+            }
+            if (len_dyn(s))
+                s->lenv = hi_emit(HI_LOAD, TY_INT, addi(a, s->upoff + 4 + (s->dyn ? 8 * s->ndim : 0)), -1, 0, NULL);
             return hi_emit(HI_LOAD, TY_INT, addi(a, s->upoff), -1, 0, NULL);
         }
         return addi(a, s->upoff);
@@ -543,12 +653,27 @@ static Val load_at(int addr, PTy t, Sym *s) {
     case TK_FIXDEC:
         r.v = addr;          /* packed, in place */
         break;
+    case TK_PTR:
+        r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
+        break;
+    case TK_ENTRY:
+    case TK_LABEL:
+        r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
+        r.vhi = hi_emit(HI_LOAD, TY_INT, addi(addr, 4), -1, 0, NULL);
+        break;
     case TK_FLTBIN:
     case TK_FLTDEC:
+        r.vhi = -1;
+#ifdef PLI_NATIVE_F64
+        if (flt_long(t)) r.v = hi_emit(HI_LOAD, TY_DOUBLE, addr, -1, 0, NULL);
+        else
+#else
         if (flt_long(t)) {
             r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
             r.vhi = hi_emit(HI_LOAD, TY_INT, addi(addr, 4), -1, 0, NULL);
-        } else r.v = hi_emit(HI_LOAD, TY_FLOAT, addr, -1, 0, NULL);
+        } else
+#endif
+        r.v = hi_emit(HI_LOAD, TY_FLOAT, addr, -1, 0, NULL);
         break;
     case TK_CHAR:
         if (t.var) {
@@ -568,6 +693,7 @@ static Val load_at(int addr, PTy t, Sym *s) {
 }
 
 static Val to_char_val(Val x);
+static Val fix_to(Val x, PTy rt);
 static Val char_to_arith(Val x, PTy t);
 
 /* Assign x to the scalar at addr of type t (G 7.x ASSIGN, the
@@ -597,10 +723,16 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
             return;
         }
         x = to_flt(x, t);
+#ifdef PLI_NATIVE_F64
+        if (flt_long(t)) hi_emit(HI_STORE, TY_DOUBLE, addr, x.v, 0, NULL);
+        else
+#else
         if (flt_long(t)) {
             hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
             hi_emit(HI_STORE, TY_INT, addi(addr, 4), x.vhi, 0, NULL);
-        } else hi_emit(HI_STORE, TY_FLOAT, addr, x.v, 0, NULL);
+        } else
+#endif
+        hi_emit(HI_STORE, TY_FLOAT, addr, x.v, 0, NULL);
         return;
     case TK_FIXDEC:
         if (ty_float(x.t)) {
@@ -631,6 +763,21 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
     case TK_BIT:
         bit_store(addr, t, x);
         return;
+    case TK_ENTRY:
+    case TK_LABEL:
+        if (x.t.k != t.k) { w_error(t.k == TK_LABEL ? "a LABEL variable is assigned a label" : "an ENTRY variable is assigned an entry"); return; }
+        hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
+        hi_emit(HI_STORE, TY_INT, addi(addr, 4), x.vhi, 0, NULL);
+        return;
+    case TK_PTR:
+        if (x.t.k != TK_PTR) {
+            ty_name(x.t, a);
+            sprintf(m, "%s to POINTER: no conversion (G App. D.7.2)", a);
+            w_error(m);
+            return;
+        }
+        hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
+        return;
     case TK_CHAR:
         if (x.t.k != TK_CHAR) {
             if (ty_arith(x.t) || x.t.k == TK_BIT) x = to_char_val(x);
@@ -641,7 +788,7 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
                 return;
             }
         }
-        if (t.var) call4("pli_vmove", addr, iconst(t.len), x.v, x.len);
+        if (t.var) call4("pli_vmove", addr, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len), x.v, x.len);
         else call4("pli_cmove", addr, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len), x.v, x.len);
         return;
     default:
@@ -697,6 +844,8 @@ static int need_bit(Val x, char *what) {
 
 static Val ex(Ast *e);
 static Val call_proc(Sym *p, Ast *ref, int want_value);
+static Val call_entry_var(Sym *v, Ast *ref, int want);
+static Val entry_value(Sym *p);
 static Val builtin(Ast *e, int *done);
 
 static Val v_arith(int v, PTy t) {
@@ -821,7 +970,7 @@ static Val ex_num(Ast *e) {
              * (G 2.5.4, 4.x) */
             if (p < 1) p = 1;
             if (p > N_FLTDEC) p = N_FLTDEC;
-            return flt_const(strtod(e->s, NULL), ty_flt(TK_FLTDEC, p));
+            return flt_const_text(e->s, ty_flt(TK_FLTDEC, p));
         }
         p = p + 1;
         if (dot) q = q + 1;
@@ -945,8 +1094,8 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
         int d;
         L = path[i];
         if (L->parent) off = off + L->off;
-        stride = L->size > 0 ? L->size : ty_bytes(L->ty);
-        for (d = L->ndim - 1; d >= 0; d--) { strides[d] = stride; stride = stride * L->ext[d]; }
+        stride = (L->dyn || len_dyn(L)) ? elem_bytes_v(L) : iconst(L->size > 0 ? L->size : ty_bytes(L->ty));
+        for (d = L->ndim - 1; d >= 0; d--) { strides[d] = stride; stride = vmul(stride, dim_ext(L, d)); }
         for (d = 0; d < L->ndim; d++) {
             Val x;
             int t;
@@ -958,8 +1107,8 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
             x = ex(subs[k]);
             k = k + 1;
             if (!need_arith(x, "a subscript")) continue;
-            t = bin(HI_SUB, to_int(x), iconst(L->lo[d]));
-            if (strides[d] != 1) t = bin(HI_MUL, t, iconst(strides[d]));
+            t = bin(HI_SUB, to_int(x), dim_lo(L, d));
+            t = vmul(t, strides[d]);
             addr = hi_emit(HI_ADD, TY_INT, addr, t, 0, NULL);
         }
     }
@@ -1001,7 +1150,13 @@ static int ref_addr(Ast *r, int *addr, PTy *t, Sym **sp) {
         w_error(m);
         return 0;
     }
+    if (r->cv && major_of(s)->sc != SC_BASED) {
+        sprintf(m, "%s is not BASED: a locator qualifies BASED variables (G 4.x)", s->name);
+        w_error(m);
+    }
+    cur_loc = r->cv;
     *addr = member_addr(s, subs, n);
+    cur_loc = NULL;
     return s->ty.k != TK_STRUCT;
 }
 
@@ -1012,6 +1167,20 @@ static Val ex_ref(Ast *e) {
     char m[200];
     if (strcmp(e->s, "*") == 0) { w_error("* is not an expression here"); return v_bad(); }
     s = e->z ? NULL : lookup(cur_env, e->s);
+    if (s && s->kind == SK_CONST) {
+        /* a named constant: its VALUE, as the declared type (a
+         * constant still, when it can be) */
+        Val x;
+        Blk *save;
+        save = cur_env;
+        cur_env = s->blk;
+        x = ex(s->at->value);
+        cur_env = save;
+        if (s->ty.k == 0) return x;
+        if (ty_fixed(s->ty) && ty_arith(x.t)) return fix_to(x, s->ty);
+        if (ty_float(s->ty) && ty_arith(x.t)) return to_flt(x, s->ty);
+        return x;
+    }
     if (!s && !e->z) {
         /* a member named alone, or a built-in */
         Sym *f;
@@ -1040,7 +1209,21 @@ static Val ex_ref(Ast *e) {
         r = builtin(e, &done);
         if (done) return r;
     }
-    if (s && s->kind == SK_PROC) return call_proc(s, e, 1);
+    if (s && s->kind == SK_PROC) {
+        if (!e->hasargs && !s->proc->ret) return entry_value(s);   /* no RETURNS: its value */
+        return call_proc(s, e, 1);
+    }
+    if (s && s->kind == SK_VAR && s->ty.k == TK_ENTRY && e->hasargs && !e->z) return call_entry_var(s, e, 1);
+    if (s && s->kind == SK_LABEL) {
+        /* a label value: its activation's jmp_buf and its number */
+        Val r;
+        memset(&r, 0, sizeof(r));
+        if (!s->lidx) { w_error("this label's value is not known here"); return v_bad(); }
+        r.t.k = TK_LABEL;
+        r.v = jb_of(s->blk->proc);
+        r.vhi = iconst(s->lidx);
+        return r;
+    }
     if (s && s->kind != SK_VAR) {
         sprintf(m, "%s is not a value here", s->name);
         w_error(m);
@@ -1055,6 +1238,16 @@ static Val ex_ref(Ast *e) {
     }
     sym_fresh(s);
     return load_at(addr, t, s);
+}
+
+/* the ENTRY variable or procedure a reference names, for an ENTRY
+ * target or argument: its value; 0 if it names neither */
+static int entry_ref_value(Ast *e, Val *out) {
+    Sym *s;
+    if (!e || e->k != E_REF || e->hasargs || e->z || e->cv) return 0;
+    s = lookup(cur_env, e->s);
+    if (s && s->kind == SK_PROC) { *out = entry_value(s); return 1; }
+    return 0;
 }
 
 /* A character temporary of n bytes (n known now) */
@@ -1226,6 +1419,16 @@ static Val ex_compare(int op, Val x, Val y) {
     }
     if (x.t.k == TK_BIT && y.t.k == TK_BIT)
         return v_bit(bit_compare(op, x, y));
+    if ((x.t.k == TK_LABEL && y.t.k == TK_LABEL) || (x.t.k == TK_ENTRY && y.t.k == TK_ENTRY)) {
+        int c;
+        if (op != T_EQ && op != T_NE) { w_error("labels compare by = and ^= alone"); return v_bit(iconst(0)); }
+        c = bin(HI_AND, bin(HI_SEQ, x.v, y.v), bin(HI_SEQ, x.vhi, y.vhi));
+        return v_bit(op == T_EQ ? c : bin(HI_XOR, c, iconst(1)));
+    }
+    if (x.t.k == TK_PTR && y.t.k == TK_PTR) {
+        if (op != T_EQ && op != T_NE) { w_error("pointers compare by = and ^= alone"); return v_bit(iconst(0)); }
+        return v_bit(bin(cmp_op(op), x.v, y.v));
+    }
     ty_name(x.t, a); ty_name(y.t, b);
     if (ty_arith(x.t) && ty_arith(y.t)) sprintf(m, "comparing %s with %s is not yet taken (P2)", a, b);
     else sprintf(m, "%s and %s are not comparable: both arithmetic, both strings of a kind (G App. D.7.2)", a, b);

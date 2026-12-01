@@ -1,0 +1,7 @@
+ /* EXPECT: a locator qualifies BASED variables */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL P POINTER;
+    DCL X FIXED BINARY;
+    P = ADDR(X);
+    P -> X = 1;
+ END R;

@@ -1237,5 +1237,19 @@ static void raise_error(const char *what, int line) {
     exit(1);
 }
 
+/* ALLOCATE and FREE of BASED storage (G 7.3): no storage is the
+ * STORAGE condition, whose standard action (P4) ends the program */
+void *pli_alloc(int n, int line) {
+    void *p;
+    p = malloc((size_t)(n > 0 ? n : 1));
+    if (!p) raise_error("STORAGE: no storage for ALLOCATE", line);
+    return p;
+}
+
+void pli_free(void *p, int line) {
+    if (!p) raise_error("FREE of the null pointer", line);
+    free(p);
+}
+
 void pli_select_error(int line) { raise_error("no WHEN of the SELECT applies and it has no OTHERWISE", line); }
 void pli_no_return(int line) { raise_error("the END of a function procedure was reached", line); }

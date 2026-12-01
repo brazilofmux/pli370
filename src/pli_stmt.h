@@ -2,6 +2,8 @@
  * procedure calls, statements, and the backend's entry, hl_func. */
 
 static int ret_hidden(Ast *proc);
+static void dyn_var(Sym *s);
+static void assign_params(int n);
 static int same_type(PTy a, PTy b);
 
 /* --- built-in functions (G 9.5.4) ----------------------------------- */
@@ -58,6 +60,7 @@ static Sym *whole_array(Ast *a) {
     if (!s || s->kind != SK_VAR || s->ndim == 0) return NULL;
     for (p = s->parent; p; p = p->parent)
         if (p->ndim) return NULL;   /* an array of structures' member: a cross-section */
+    cur_loc = a->cv;                /* for the base_addr that follows */
     return s;
 }
 
@@ -72,6 +75,7 @@ static Sym *whole_struct(Ast *a) {
     if (s && s->ty.k != TK_STRUCT && !a->z) return NULL;
     s = resolve(a);
     if (!s || s->ty.k != TK_STRUCT || path_dims(s) > 0) return NULL;
+    cur_loc = a->cv;                /* for the base_addr that follows */
     return s;
 }
 
@@ -91,7 +95,7 @@ static int struct_same(Sym *a, Sym *b) {
 
 /* a loop over an array's n elements, its index (from 0) a HIR value
  * the body is given */
-static void elem_loop(int n, void (*body)(int, void *), void *cx) {
+static void elem_loop(int nv, void (*body)(int, void *), void *cx) {
     int islot;
     int bhead;
     int bbody;
@@ -105,7 +109,7 @@ static void elem_loop(int n, void (*body)(int, void *), void *cx) {
     goto_blk(bhead);
     begin_blk(bhead);
     i = hi_emit(HI_LOAD, TY_INT, islot, -1, 0, NULL);
-    hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, i, iconst(n)), bbody, bexit, NULL);
+    hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, i, nv), bbody, bexit, NULL);
     begin_blk(bbody);
     i = hi_emit(HI_LOAD, TY_INT, islot, -1, 0, NULL);
     body(i, cx);
@@ -116,9 +120,9 @@ static void elem_loop(int n, void (*body)(int, void *), void *cx) {
 }
 
 static int elem_at(Sym *s, int i) {
-    int sz;
-    sz = s->ty.k == TK_STRUCT ? s->size : ty_bytes(s->ty);
-    return bin(HI_ADD, base_addr(s), sz == 1 ? i : bin(HI_MUL, i, iconst(sz)));
+    int base;
+    base = base_addr(s);
+    return bin(HI_ADD, base, vmul(i, elem_bytes_v(s)));
 }
 
 /* SUM and PROD's accumulation */
@@ -154,8 +158,10 @@ static int aggregate_bif(Ast *e, Val *r) {
             return 1;
         }
         d = d - 1;
-        *r = v_arith(iconst(n[0] == 'L' ? s->lo[d] : n[0] == 'H' ? s->lo[d] + s->ext[d] - 1 : s->ext[d]),
-                     ty_fixbin(INT_P));
+        if (s->dyn) sym_addr(major_of(s));     /* an up-level one's bounds, loaded */
+        if (n[0] == 'L') *r = v_arith(dim_lo(s, d), ty_fixbin(INT_P));
+        else if (n[0] == 'H') *r = v_arith(addi(bin(HI_ADD, dim_lo(s, d), dim_ext(s, d)), -1), ty_fixbin(INT_P));
+        else *r = v_arith(dim_ext(s, d), ty_fixbin(INT_P));
         return 1;
     }
     if (strcmp(n, "SUM") == 0 || strcmp(n, "PROD") == 0) {
@@ -173,7 +179,7 @@ static int aggregate_bif(Ast *e, Val *r) {
         c.op = n[0] == 'S' ? T_PLUS : T_STAR;
         c.acc = frame_alloc(ty_bytes(c.rt), 4);
         store_at(c.acc, c.rt, v_deck(n[0] == 'S' ? 0 : 1, ty_fixdec(1, 0)), NULL);
-        elem_loop(sym_nelem(s), acc_body, &c);
+        elem_loop(nelem_v(s), acc_body, &c);
         *r = load_at(c.acc, c.rt, NULL);
         return 1;
     }
@@ -409,6 +415,33 @@ static Val builtin(Ast *e, int *done) {
         k = n[0] == 'D' ? TK_FIXDEC : n[0] == 'B' ? TK_FIXBIN : a[0].t.k;
         if (!bif_pq(e, a, 1, k, ty_conv_fixed(a[0].t, k), &r)) return v_bad();
         return fix_to(a[0], r);
+    }
+    if (strcmp(n, "NULL") == 0) {
+        /* the null pointer value (G 9.5.4.51): address 0 */
+        Val r;
+        if (e->hasargs && e->args) { w_error("NULL takes no arguments"); return v_bad(); }
+        memset(&r, 0, sizeof(r));
+        r.v = iconst(0);
+        r.t.k = TK_PTR;
+        return r;
+    }
+    if (strcmp(n, "ADDR") == 0) {
+        /* a variable's address (G 9.5.4.4): a scalar element, or an
+         * array or structure whole */
+        Val r;
+        int addr;
+        PTy t;
+        Sym *s;
+        if (!e->hasargs || nargs_of(e) != 1 || e->args->k != E_REF) { w_error("ADDR takes a variable"); return v_bad(); }
+        memset(&r, 0, sizeof(r));
+        r.t.k = TK_PTR;
+        if ((s = whole_struct(e->args)) != NULL || (s = whole_array(e->args)) != NULL) {
+            r.v = base_addr(s);
+            return r;
+        }
+        if (!ref_addr(e->args, &addr, &t, &s)) { w_error("ADDR takes a variable"); return v_bad(); }
+        r.v = addr;
+        return r;
     }
     if (strcmp(n, "LENGTH") == 0) {
         if (!bif_args(e, 1, 1, a)) return v_bad();
@@ -656,6 +689,9 @@ static int same_type(PTy a, PTy b) {
     return 1;
 }
 
+/* a call through an ENTRY value: set around call_proc */
+static Val *call_ev;
+
 static Val call_proc(Sym *p, Ast *ref, int want_value) {
     Ast *callee;
     Blk *cb;
@@ -691,7 +727,8 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         r.v = frame_alloc(ty_bytes(r.t), ty_align(r.t));
         slots[ns++] = r.v;
     }
-    if (proc_parent(callee)) slots[ns++] = chain_to(proc_parent(callee));
+    if (call_ev) slots[ns++] = call_ev->vhi;            /* the value's link, always */
+    else if (proc_parent(callee)) slots[ns++] = chain_to(proc_parent(callee));
     i = 0;
     for (a = ref->args; a; a = a->next, i++) {
         Sym *ps;
@@ -716,23 +753,31 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
             continue;
         }
         if (ps->ndim > 0) {
-            /* an array parameter: the same array, connected */
+            /* an array parameter: an array of its element type, its
+             * bounds the parameter's or, for (*), whatever they are --
+             * passed after its address */
             Sym *s;
             int k;
-            s = a->k == E_REF ? lookup(cur_env, a->s) : NULL;
-            if (!s || s->kind != SK_VAR || a->hasargs || s->ndim != ps->ndim || !same_type(s->ty, ps->ty)) {
-                sprintf(m, "argument %d of %s must be an array like parameter %s (P3 makes dummies of arrays)", i + 1, p->name, ps->name);
+            s = whole_array(a);
+            if (!s || s->ndim != ps->ndim || !same_type(s->ty, ps->ty)) {
+                sprintf(m, "argument %d of %s must be an array like parameter %s (no dummy arrays in Subset G)", i + 1, p->name, ps->name);
                 w_error(m);
                 slots[ns++] = iconst(0);
                 continue;
             }
-            for (k = 0; k < s->ndim; k++)
+            if (ns + 2 + 2 * s->ndim > 64) { w_error("too many arguments"); return v_bad(); }
+            for (k = 0; k < s->ndim && !ps->dimstar && !s->dyn; k++)
                 if (s->lo[k] != ps->lo[k] || s->ext[k] != ps->ext[k]) {
                     sprintf(m, "argument %d of %s has other bounds than parameter %s", i + 1, p->name, ps->name);
                     w_error(m);
                     break;
                 }
-            slots[ns++] = sym_addr(s);
+            slots[ns++] = base_addr(s);
+            for (k = 0; ps->dimstar && k < s->ndim; k++) {
+                slots[ns++] = dim_lo(s, k);
+                slots[ns++] = dim_ext(s, k);
+            }
+            if (len_dyn(ps)) slots[ns++] = len_dyn(s) ? s->lenv : iconst(s->ty.len);
             continue;
         }
         /* by reference when the argument is a variable of the
@@ -751,7 +796,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         }
         {
             Val x;
-            x = ex(a);
+            if (!(ps->ty.k == TK_ENTRY && entry_ref_value(a, &x))) x = ex(a);
             wl_line = a->line;
             if (ps->ty.k == TK_CHAR && ps->ty.len < 0) {
                 if (x.t.k != TK_CHAR) {
@@ -771,11 +816,23 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
     wl_line = ref->line;
     {
         int c;
-        c = call_n(p->link, ns, slots);
+        if (call_ev) {
+            int cb2;
+            int k;
+            cb2 = h_ncarg;
+            for (k = 0; k < ns; k++) carg(slots[k], 0);
+            c = hi_emit(HI_CALLP, TY_INT, call_ev->v, -1, ns, NULL);
+            h_cbase[c] = cb2;
+        } else c = call_n(p->link, ns, slots);
         if (!ret_hidden(callee)) r.v = c;
         if (callee->ret && ty_float(r.t)) {
+            r.vhi = -1;
+#ifdef PLI_NATIVE_F64
+            h_ty[c] = flt_long(r.t) ? TY_DOUBLE : TY_FLOAT;
+#else
             if (flt_long(r.t)) r.vhi = hi_emit(HI_CALLHI, TY_INT, c, -1, 0, NULL);
             else h_ty[c] = TY_FLOAT;
+#endif
         }
     }
     r.len = iconst(0);
@@ -785,6 +842,127 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         return load_at(r.v, r.t, NULL);
     }
     if (!callee->ret) r.t = ty_fixbin(INT_P);
+    return r;
+}
+
+/* the hidden and parameter words a procedure takes (proc_params's) */
+static int param_words(Ast *proc) {
+    int n;
+    int i;
+    Ast *a;
+    n = ret_hidden(proc) ? 1 : 0;
+    if (proc_parent(proc)) n = n + 1;
+    i = 0;
+    for (a = proc->args; a; a = a->next, i++) {
+        Sym *s;
+        s = param_sym(proc->blk, i);
+        n = n + 1;
+        if (s && s->dimstar) n = n + 2 * s->ndim;
+        if (s && len_dyn(s)) n = n + 1;
+    }
+    return n;
+}
+
+/* An ENTRY value (G 4.x): the code and the static link.  An internal
+ * procedure is its own code and its parent's area; one that takes no
+ * link -- external, or declared ENTRY -- is reached by a thunk this
+ * compilation adds, which takes the link with the rest and drops it,
+ * so that every call through a value passes the same words. */
+static char *thunk_for(Sym *p) {
+    int i;
+    for (i = 0; i < pl_nunits; i++)
+        if (pu_thunk[i] && strcmp(pu_thunk[i]->link, p->link) == 0) return pu_node[i].name;
+    if (pl_nunits >= MAX_UNIT) { w_error("too many procedures"); return p->link; }
+    i = pl_nunits;
+    pl_nunits = pl_nunits + 1;
+    pu_ast[i] = p->proc;
+    pu_thunk[i] = p;
+    pu_node[i].unit = i;
+    pu_node[i].name = pl_strcat3("pli.thunk.", p->link, "");
+    pu_node[i].is_static = 1;
+    pu_node[i].next = NULL;
+    pu_node[i].body = NULL;
+    pu_node[i].is_varargs = 0;
+    pu_node[i - 1].next = &pu_node[i];
+    return pu_node[i].name;
+}
+
+static Val entry_value(Sym *p) {
+    Val r;
+    memset(&r, 0, sizeof(r));
+    r.t.k = TK_ENTRY;
+    if (proc_parent(p->proc)) {
+        r.v = hi_emit(HI_FADDR, TY_INT, -1, -1, 0, p->link);
+        r.vhi = chain_to(proc_parent(p->proc));
+    } else {
+        r.v = hi_emit(HI_FADDR, TY_INT, -1, -1, 0, thunk_for(p));
+        r.vhi = iconst(0);
+    }
+    return r;
+}
+
+/* a thunk's body: its words but the link, to the procedure, its result
+ * back as the procedure gives it */
+static void lower_thunk(Node *fn, Sym *p) {
+    Ast *proc;
+    int n;
+    int i;
+    int k;
+    int prm[64];
+    int out[64];
+    int c;
+    PTy rt;
+    proc = p->proc;
+    n = param_words(proc) + (proc_parent(proc) ? 0 : 1);
+    if (n > 64) { w_error("too many arguments for a thunk"); n = 64; }
+    fn->nparams = n;
+    assign_params(n);
+    for (i = 0; i < n; i++) prm[i] = hi_emit(HI_PARAM, TY_INT, -1, -1, i, NULL);
+    /* the link is after the hidden result, if there is one */
+    k = 0;
+    for (i = 0; i < n; i++)
+        if (i != (ret_hidden(proc) ? 1 : 0)) out[k++] = prm[i];
+    c = call_n(p->link, k, out);
+    if (proc->ret && !ret_hidden(proc)) {
+        rt = attr_type(proc->ret, p->name, proc->line);
+        if (ty_float(rt) && flt_long(rt)) {
+#ifdef PLI_NATIVE_F64
+            h_ty[c] = TY_DOUBLE;
+            hi_emit(HI_RET, 0, c, -1, 0, NULL);
+#else
+            hi_emit(HI_RET, 0, c, hi_emit(HI_CALLHI, TY_INT, c, -1, 0, NULL), 0, NULL);
+#endif
+            cur_live = 0;
+            return;
+        }
+        if (ty_float(rt)) h_ty[c] = TY_FLOAT;
+        hi_emit(HI_RET, 0, c, -1, 0, NULL);
+        cur_live = 0;
+        return;
+    }
+    hi_emit(HI_RET, TY_INT, iconst(0), -1, 0, NULL);
+    cur_live = 0;
+}
+
+/* A call through an ENTRY variable (G 6.4.x): its value -- code and
+ * link -- and its descriptors for the arguments */
+static Val call_entry_var(Sym *v, Ast *ref, int want) {
+    Val ev;
+    Val r;
+    Sym fake;
+    int addr;
+    if (!v->edesc) { w_error("an ENTRY variable without descriptors"); return v_bad(); }
+    if (v->ndim) { w_error("calls through an array of ENTRY values are not yet taken"); return v_bad(); }
+    sym_fresh(v);
+    addr = sym_addr(v);
+    ev = load_at(addr, v->ty, v);
+    memset(&fake, 0, sizeof(fake));
+    fake.name = v->name;
+    fake.proc = v->edesc;
+    fake.kind = SK_PROC;
+    call_ev = &ev;
+    r = call_proc(&fake, ref, want);
+    call_ev = NULL;
     return r;
 }
 
@@ -852,6 +1030,7 @@ static void block_init(Blk *b) {
         s = v[n];
         if (s->kind != SK_VAR || s->sc != SC_AUTO) continue;
         if (s->ty.k == TK_STRUCT) { init_auto_members(s); continue; }
+        if (s->dyn || s->dynlen) dyn_var(s);
         if (s->ty.k == TK_CHAR && !s->ty.var) {
             /* nothing: an uninitialized CHARACTER is undefined */
         }
@@ -1107,7 +1286,7 @@ static void put_struct(int f, Sym *s, int addr) {
             c.m = m;
             c.base = a;
             c.f = f;
-            elem_loop(own_nelem(m), put_str_elem, &c);
+            elem_loop(iconst(own_nelem(m)), put_str_elem, &c);
         } else put_struct(f, m, a);
     }
 }
@@ -1135,7 +1314,7 @@ static void put_items(int f, Ast *a) {
             PutArr c;
             c.s = arr;
             c.f = f;
-            elem_loop(sym_nelem(arr), put_elem, &c);
+            elem_loop(nelem_v(arr), put_elem, &c);
         } else {
             Val x;
             x = ex(a);
@@ -1232,19 +1411,109 @@ static void assign_array(Sym *ts, Ast *src) {
             w_error("an array assigned an array: the two are described alike in Subset G (G App. D.7.2 item 12)");
             return;
         }
-        for (k = 0; k < ss->ndim; k++)
+        for (k = 0; k < ss->ndim && !ss->dyn && !ts->dyn; k++)
             if (ss->lo[k] != ts->lo[k] || ss->ext[k] != ts->ext[k]) {
                 w_error("an array assigned an array: the bounds are the same in Subset G (G App. D.7.2 item 12)");
                 return;
             }
-        call3("memmove", base_addr(ts), base_addr(ss), iconst(sym_bytes(ts)));
+        {
+            int dst;
+            dst = base_addr(ts);
+            call3("memmove", dst, base_addr(ss), vmul(nelem_v(ts), elem_bytes_v(ts)));
+        }
         return;
     }
     c.s = ts;
     c.x = ex(src);
     wl_line = src->line;
     if (c.x.t.k == TK_FIXDEC) dec_addr(&c.x);
-    elem_loop(sym_nelem(ts), asg_elem, &c);
+    elem_loop(nelem_v(ts), asg_elem, &c);
+}
+
+static int blk_has_dyn(Blk *b) {
+    Sym *s;
+    for (s = b->syms; s; s = s->next)
+        if (s->kind == SK_VAR && s->sc == SC_AUTO && (s->dyn || s->dynlen)) return 1;
+    return 0;
+}
+
+/* ALLOCATE and FREE of BASED variables (G 7.3): the storage is the run
+ * time's (pli_alloc, pli_free); ALLOCATE sets SET's pointer, or the
+ * variable's own BASED one, and applies its INITIAL */
+static void init_based_one(Sym *s, int idx, Ast *item, void *cx) {
+    int base;
+    Val x;
+    base = *(int *)cx;
+    x = ex(item);
+    store_at(bin(HI_ADD, base, iconst(idx * ty_bytes(s->ty))), s->ty, x, s);
+}
+
+static void init_based(Sym *s, int p) {
+    wl_line = s->line;
+    init_walk(s, s->at->init, 0, sym_nelem(s), init_based_one, &p);
+}
+
+static void w_alloc(Ast *st) {
+    Ast *it;
+    for (it = st->args; it; it = it->next) {
+        Sym *s;
+        char m[200];
+        wl_line = it->line;
+        s = resolve(it);
+        if (!s) {
+            sprintf(m, "%s is not declared (G App. D.5.2)", it->s);
+            w_error(m);
+            continue;
+        }
+        if (s->sc != SC_BASED || s->parent) {
+            sprintf(m, "%s is not a BASED variable (CONTROLLED is not Subset G)", s->name);
+            w_error(m);
+            continue;
+        }
+        if (it->rep) { w_error("IN(area) is not yet taken"); continue; }
+        if (st->k == S_ALLOC) {
+            int p;
+            Ast *tgt;
+            int addr;
+            PTy t;
+            Sym *ts;
+            if (s->dyn || s->dynlen) { w_error("a BASED variable's extents are constants here"); continue; }
+            p = call2("pli_alloc", iconst(sym_bytes(s) > 0 ? sym_bytes(s) : 1), iconst(wl_line));
+            tgt = it->y ? it->y : (s->at ? s->at->based : NULL);
+            if (!tgt || tgt->k != E_REF) {
+                sprintf(m, "ALLOCATE %s: SET(p) is needed, its BASED names no pointer variable", s->name);
+                w_error(m);
+                continue;
+            }
+            {
+                Blk *save;
+                save = cur_env;
+                if (!it->y) cur_env = s->blk;
+                if (!ref_addr(tgt, &addr, &t, &ts) || t.k != TK_PTR) {
+                    cur_env = save;
+                    w_error("SET names a POINTER variable");
+                    continue;
+                }
+                hi_emit(HI_STORE, TY_INT, addr, p, 0, NULL);
+                cur_env = save;
+            }
+            if (s->ty.k != TK_STRUCT && s->at && (s->at->has & AT_INIT)) {
+                init_based(s, p);    /* INITIAL, at the new generation */
+            }
+        } else {
+            Ast *loc;
+            Val pv;
+            Blk *save;
+            loc = it->cv ? it->cv : (s->at ? s->at->based : NULL);
+            if (!loc) { sprintf(m, "FREE %s: it needs a locator, P -> %s", s->name, s->name); w_error(m); continue; }
+            save = cur_env;
+            if (!it->cv) cur_env = s->blk;
+            pv = ex(loc);
+            cur_env = save;
+            if (pv.t.k != TK_PTR) { w_error("a locator is a POINTER"); continue; }
+            call2("pli_free", pv.v, iconst(wl_line));
+        }
+    }
 }
 
 static void w_stmt1(Ast *s);
@@ -1267,6 +1536,7 @@ static void w_stmt(Ast *s) {
 static void w_stmt1(Ast *s) {
     int i;
     wl_line = s->line;
+    const_env = cur_env;
     if (s->k != S_PROC) {
         for (i = 0; i < s->nlbl; i++) {
             Sym *l;
@@ -1286,10 +1556,13 @@ static void w_stmt1(Ast *s) {
         return;
     case S_BEGIN: {
         Blk *save;
+        int sp0;
         save = cur_env;
         cur_env = s->blk;
+        sp0 = blk_has_dyn(s->blk) ? hi_emit(HI_GETSP, TY_INT, -1, -1, 0, NULL) : -1;
         block_init(s->blk);
         w_stmts(s->body);
+        if (sp0 >= 0 && cur_live) hi_emit(HI_SETSP, TY_INT, sp0, -1, 0, NULL);
         cur_env = save;
         return;
     }
@@ -1341,7 +1614,7 @@ static void w_stmt1(Ast *s) {
             else if (ts) w_error("the target of an assignment is a variable");
             return;
         }
-        x = ex(s->y);
+        if (!(t.k == TK_ENTRY && entry_ref_value(s->y, &x))) x = ex(s->y);
         wl_line = s->line;
         sym_fresh(ts);
         store_at(addr, t, x, ts);
@@ -1357,6 +1630,7 @@ static void w_stmt1(Ast *s) {
             w_error(m);
             return;
         }
+        if (p->kind == SK_VAR && p->ty.k == TK_ENTRY) { call_entry_var(p, s->x, 0); return; }
         if (p->kind != SK_PROC) { w_error("CALL names no procedure"); return; }
         call_proc(p, s->x, 0);
         return;
@@ -1367,9 +1641,24 @@ static void w_stmt1(Ast *s) {
     case S_GOTO: {
         Sym *l;
         if (!s->x) return;
-        l = lookup(cur_env, s->x->s);
-        if (!l || l->kind != SK_LABEL) { w_error("GO TO names no label"); return; }
-        if (l->blk->proc != cur_proc) { w_error("GO TO out of a procedure is not yet taken (P3)"); return; }
+        l = s->x->z || s->x->hasargs ? NULL : lookup(cur_env, s->x->s);
+        if (!l || l->kind != SK_LABEL) {
+            /* a LABEL variable: longjmp to its activation, its number */
+            Val x;
+            x = ex(s->x);
+            wl_line = s->line;
+            if (x.t.k != TK_LABEL) { w_error("GO TO names no label"); return; }
+            call2("longjmp", x.v, x.vhi);
+            dead_blk();
+            return;
+        }
+        if (l->blk->proc != cur_proc) {
+            /* out of this procedure to an enclosing one's label: its
+             * activation's jmp_buf, by the static link (G 6.4.x) */
+            call2("longjmp", jb_of(l->blk->proc), iconst(l->lidx));
+            dead_blk();
+            return;
+        }
         goto_blk(label_blk(l));
         dead_blk();
         return;
@@ -1379,6 +1668,10 @@ static void w_stmt1(Ast *s) {
         return;
     case S_STOP:
         call0("pli_stop");
+        return;
+    case S_ALLOC:
+    case S_FREE:
+        w_alloc(s);
         return;
     case S_LEAVE: {
         int k;
@@ -1394,7 +1687,89 @@ static void w_stmt1(Ast *s) {
     }
 }
 
+/* DEFINED (G 4.x; App. D.5.2): the base reference's address, read in
+ * the declaring block each time; the two described alike (simple
+ * defining), or both nonvarying strings of a kind and the defined one
+ * no longer (string overlay defining) */
+static int defined_addr(Sym *s) {
+    Blk *save;
+    Ast *r;
+    Sym *bs;
+    int addr;
+    PTy t;
+    char m[200];
+    r = s->at ? s->at->defref : NULL;
+    if (!r) { w_error("DEFINED needs a base reference"); return iconst(0); }
+    save = cur_env;
+    cur_env = s->blk;
+    bs = NULL;
+    addr = -1;
+    if ((bs = whole_struct(r)) != NULL || (bs = whole_array(r)) != NULL) addr = base_addr(bs);
+    else if (!ref_addr(r, &addr, &t, &bs)) addr = -1;
+    cur_env = save;
+    if (addr < 0 || !bs) { w_error("DEFINED's base is a variable"); return iconst(0); }
+    {
+        int simple;
+        int overlay;
+        simple = s->ty.k == TK_STRUCT ? (bs->ty.k == TK_STRUCT && struct_same(s, bs)) : same_type(s->ty, bs->ty);
+        if (simple && s->ndim != (r->hasargs ? 0 : bs->ndim)) simple = 0;
+        overlay = (s->ty.k == TK_CHAR || s->ty.k == TK_BIT) && bs->ty.k == s->ty.k && !s->ty.var && !bs->ty.var &&
+                  s->ty.len >= 0 && bs->ty.len >= 0 && sym_bytes(s) <= (r->hasargs ? ty_bytes(bs->ty) : sym_bytes(bs));
+        if (!simple && !overlay) {
+            sprintf(m, "%s DEFINED %s: neither described alike nor a string overlay (G App. D.5.2)", s->name, bs->name);
+            w_error(m);
+        }
+    }
+    return addr;
+}
+
 /* --- the procedure's entry ------------------------------------------ */
+
+/* a variable kept in the up-level area by reference: its address, its
+ * bounds, its length (G 4.x; the layout uplevel_layout made) */
+static void up_store(Sym *s) {
+    int d;
+    hi_emit(HI_STORE, TY_INT, addi(cur_up, s->upoff), s->addr, 0, NULL);
+    for (d = 0; s->dyn && d < s->ndim; d++) {
+        hi_emit(HI_STORE, TY_INT, addi(cur_up, s->upoff + 4 + 8 * d), s->lov[d], 0, NULL);
+        hi_emit(HI_STORE, TY_INT, addi(cur_up, s->upoff + 8 + 8 * d), s->extv[d], 0, NULL);
+    }
+    if (len_dyn(s))
+        hi_emit(HI_STORE, TY_INT, addi(cur_up, s->upoff + 4 + (s->dyn ? 8 * s->ndim : 0)), s->lenv, 0, NULL);
+}
+
+/* An AUTOMATIC with extents known at run time, as its block is
+ * entered: bounds and length evaluated, in declaration order, and its
+ * storage taken from the stack (the procedure's end, or its BEGIN
+ * block's, gives it back). */
+static void dyn_var(Sym *s) {
+    int d;
+    int bytes;
+    int sp;
+    wl_line = s->line;
+    for (d = 0; s->dyn && d < s->ndim; d++) {
+        int lo;
+        int hi;
+        lo = s->lox[d] ? to_int(ex(s->lox[d])) : iconst(1);
+        hi = to_int(ex(s->hix[d]));
+        s->lov[d] = lo;
+        /* an upper bound below the lower: no elements */
+        s->extv[d] = addi(bin(HI_SUB, hi, lo), 1);
+        s->extv[d] = bin(HI_AND, s->extv[d], bin(HI_XOR, bin(HI_SRA, s->extv[d], iconst(31)), iconst(-1)));
+    }
+    if (s->dynlen) {
+        int n;
+        n = to_int(ex(s->lenx));
+        /* a negative length is 0 (G 4.x) */
+        s->lenv = bin(HI_AND, n, bin(HI_XOR, bin(HI_SRA, n, iconst(31)), iconst(-1)));
+    }
+    bytes = vmul(nelem_v(s), elem_bytes_v(s));
+    sp = hi_emit(HI_GETSP, TY_INT, -1, -1, 0, NULL);
+    sp = bin(HI_SUB, sp, bin(HI_AND, addi(bytes, 7), iconst(-8)));
+    hi_emit(HI_SETSP, TY_INT, sp, -1, 0, NULL);
+    s->addr = sp;
+    if (s->upoff) up_store(s);
+}
 
 /* Every AUTOMATIC variable of the procedure, its BEGIN blocks' too, in
  * the entry block, where its address dominates every use. */
@@ -1403,6 +1778,7 @@ static void frame_vars(Blk *b) {
     for (s = b->syms; s; s = s->next)
         if (s->kind == SK_VAR && s->sc == SC_AUTO) {
             sym_fresh(s);
+            if (s->dyn || s->dynlen) continue;          /* on block entry */
             if (s->upoff) { s->addr = addi(cur_up, s->upoff); continue; }
             s->addr = frame_alloc(sym_bytes(s) > 0 ? sym_bytes(s) : 1, sym_align(s));
         }
@@ -1454,6 +1830,15 @@ static int proc_params(Ast *proc) {
         sym_fresh(s);
         s->addr = hi_emit(HI_PARAM, TY_INT, -1, -1, slot, NULL);
         slot = slot + 1;
+        if (s->dimstar) {
+            /* (*) bounds: each dimension's lower bound and extent */
+            int d;
+            for (d = 0; d < s->ndim; d++) {
+                s->lov[d] = hi_emit(HI_PARAM, TY_INT, -1, -1, slot, NULL);
+                s->extv[d] = hi_emit(HI_PARAM, TY_INT, -1, -1, slot + 1, NULL);
+                slot = slot + 2;
+            }
+        }
         if (s->ty.k == TK_CHAR && s->ty.len < 0) {
             s->lenv = hi_emit(HI_PARAM, TY_INT, -1, -1, slot, NULL);
             slot = slot + 1;
@@ -1499,14 +1884,43 @@ static void lower_proc(Node *fn, Ast *proc) {
         for (a = proc->args; a; a = a->next, i++) {
             s = param_sym(proc->blk, i);
             if (!s || !s->upoff) continue;
-            hi_emit(HI_STORE, TY_INT, addi(cur_up, s->upoff), s->addr, 0, NULL);
-            if (s->ty.k == TK_CHAR && s->ty.len < 0)
-                hi_emit(HI_STORE, TY_INT, addi(cur_up, s->upoff + 4), s->lenv, 0, NULL);
+            up_store(s);
         }
     }
     frame_vars(proc->blk);
     frame_begins(proc->body);
     block_init(proc->blk);
+    cur_jb = -1;
+    if (proc->blk->njmp) {
+        /* labels reached by longjmp: setjmp here, after INITIAL; a
+         * nonzero return is a label's number, and control goes there */
+        int r;
+        int bgo;
+        Blk *b;
+        cur_jb = frame_alloc(84, 4);          /* jmp_buf: 21 words */
+        if (cur_up >= 0) hi_emit(HI_STORE, TY_INT, addi(cur_up, proc->blk->jboff), cur_jb, 0, NULL);
+        r = call1("setjmp", cur_jb);
+        bgo = hir_new_block();
+        {
+            int bdisp;
+            bdisp = hir_new_block();
+            hi_emit(HI_BRC, TY_VOID, r, bdisp, bgo, NULL);
+            begin_blk(bdisp);
+        }
+        for (b = blk_all; b; b = b->allnext) {
+            Sym *l;
+            if (b->proc != proc) continue;
+            for (l = b->syms; l; l = l->next)
+                if (l->kind == SK_LABEL && l->lidx) {
+                    int bnext;
+                    bnext = hir_new_block();
+                    hi_emit(HI_BRC, TY_VOID, bin(HI_SEQ, r, iconst(l->lidx)), label_blk(l), bnext, NULL);
+                    begin_blk(bnext);
+                }
+        }
+        hi_emit(HI_RET, TY_INT, iconst(0), -1, 0, NULL);
+        begin_blk(bgo);
+    }
     w_stmts(proc->body);
     if (cur_live) {
         wl_line = proc->line;
@@ -1541,7 +1955,8 @@ static void hl_func(Node *fn) {
     fn_gen = fn_gen + 1;
     lv_n = 0;
     begin_blk(hir_new_block());
-    if (pu_ast[u]) lower_proc(fn, pu_ast[u]);
+    if (pu_thunk[u]) lower_thunk(fn, pu_thunk[u]);
+    else if (pu_ast[u]) lower_proc(fn, pu_ast[u]);
     else lower_main_stub(fn);
     if (pl_nerr > 0) {
         /* no HIR worth optimizing after an error: a bare return */

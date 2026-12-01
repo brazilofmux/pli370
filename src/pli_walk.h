@@ -984,6 +984,15 @@ static void up_tree(Ast *e, Blk *env, Ast *proc) {
             up_in_goto = 0;
             continue;
         }
+        if (e->k == E_FMT) {
+            /* a format item: its expressions; R's name is a FORMAT
+             * statement's, not a label used as a value */
+            if (e->x) up_tree(e->x, env, proc);
+            if (e->y) up_tree(e->y, env, proc);
+            if (e->rep) up_tree(e->rep, env, proc);
+            if (e->args) up_tree(e->args, env, proc);
+            continue;
+        }
         if (e->k == E_REF) up_ref(e, env, proc);
         else {
             if (e->x) up_tree(e->x, env, proc);

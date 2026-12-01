@@ -27,9 +27,13 @@ is not decided yet.  "S/370" is pli370's answer where it differs.
 | 32 | Standard system action for STORAGE | as ERROR's |
 | 33 | Standard system action for ERROR | the comment (none when ERROR came from another condition's system action, whose comment stands), FINISH, exit code 1 |
 | 38 | Representation of a dataset | a stream file is text: a linemark is a newline, a pagemark a form feed, a carriage return (SKIP(0)) a carriage return |
+| 41 | Stream dataset control items | a linemark is a newline (a carriage return before it is dropped on input), a pagemark a form feed, a carriage return a CR |
+| 42 | Determination of a dataset on opening | the title -- TITLE's, else the file's name, trailing blanks off -- names a host file, or the environment's `DD_<title>` names it when set; SYSPRINT and SYSIN without a TITLE are standard output and input.  pli370 maps the title to a DD name |
+| 43 | Length of a file title | 255 characters |
 | 44 | Default LINESIZE, STREAM OUTPUT | 120 |
 | 45 | Default PAGESIZE, PRINT | 60 |
 | 46 | Default tab positions, PRINT | 1, 25, 49, 73, 97, 121 -- PL/I (F)'s IHETAB, with 1 first, which G's PUT-LIST needs to begin a line's first item in column 1 |
+| 48 | Maximum digits in F editing | 15, FIXED DECIMAL's |
 
 Storage (not in G's list, since G does not fix it, but it matters to
 anyone who looks at memory): FIXED BINARY(p) is a halfword for p <= 15
@@ -101,4 +105,15 @@ it.
   precision's IEEE format, UNDERFLOW one nonzero and below the
   smallest normal one (its value then 0); both tested after + - * /
   where enabled.
+
+## EDIT and pictures: choices within G
+
+- The currency symbol of a picture (G 9.6.2.2, Figure 26) is `$`.
+- An E item's exponent field (G 8.8.2.5.3 Step 3.2.4, n) is two
+  digits; an exponent that needs three takes one of the field's
+  leading blanks when it has one (IEEE double reaches 10**308, S/370's
+  floats 10**75), else SIZE as G has it.
+- A data item an F or E item cannot hold (G's MUSTs on w and d) is
+  written as w asterisks.
+- A picture's precision is at most 15 digits (FIXED DECIMAL's).
 

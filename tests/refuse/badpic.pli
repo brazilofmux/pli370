@@ -1,0 +1,4 @@
+ /* EXPECT: is not a numeric picture */
+ BP: PROCEDURE OPTIONS(MAIN);
+    PUT EDIT(1) (P'99X9');
+ END BP;

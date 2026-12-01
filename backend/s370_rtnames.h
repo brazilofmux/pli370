@@ -198,6 +198,14 @@ static char *s370_rt_map[] = {
     "pli_sfile_in",      "PLISFIN",
     "pli_sfile_out",     "PLISFOUT",
     "pli_sfile_len",     "PLISFLEN",
+    /* EDIT (pli's P5b) */
+    "pli_eout_int",      "PLIEOINT",
+    "pli_eout_dec",      "PLIEODEC",
+    "pli_eout_flt",      "PLIEOFLT",
+    "pli_eout_char",     "PLIEOCHR",
+    "pli_eout_bits",     "PLIEOBIT",
+    "pli_fmt_ctl",       "PLIFMTC",
+    "pli_ein",           "PLIEIN",
     /* pli370: non-local GO TO (pli's P3g): libc370's, whose setjmp is
      * the macro for __setj */
     "setjmp",            "@@SETJ",

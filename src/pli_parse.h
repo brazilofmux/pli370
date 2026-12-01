@@ -12,6 +12,8 @@
  * the keyword.
  */
 
+#include "pli_pic.h"
+
 /* PLI_NATIVE_F64 (the S/370 build sets it, as fort370's F77_NATIVE_F64):
  * a long float is one HIR value of TY_DOUBLE, operated on by HI_FADD
  * and the rest, loaded and stored whole, returned in one register; the
@@ -228,6 +230,25 @@ struct Decl {
 /* a repetitive data item (G CH125, CH130): (items DO spec) -- args
  * the items, cv x y z rep wh un the DO specification as S_DO has it */
 #define E_DOLIST  27
+#define E_FMT     28   /* a format item (G CH133-CH152): op FK_* or FC_*; x w, y d,
+                        * s an expanded picture, len a B item's radix; rep an
+                        * iteration factor, args its list (op FK_ITER); z R's name */
+#define E_PAIR    29   /* an EDIT pair: args the data list, y the format list */
+#define S_FORMAT  46   /* label: FORMAT(list); args the format list */
+#define FK_F 1
+#define FK_E 2
+#define FK_P 3
+#define FK_A 4
+#define FK_B 5
+#define FK_L 6
+#define FC_X 11
+#define FC_SKIP 12
+#define FC_LINE 13
+#define FC_PAGE 14
+#define FC_TAB 15
+#define FC_COLUMN 16
+#define FK_R 20
+#define FK_ITER 30
 
 /* --- Diagnostics ---------------------------------------------------- */
 
@@ -1068,6 +1089,142 @@ static Ast *p_data_list(void) {
 }
 
 /* PUT [FILE(f)] [PAGE] [SKIP[(n)]] [LINE(n)] [LIST(items)] in any order */
+/* --- format lists (G CH133-CH153) ----------------------------------- */
+
+static Ast *p_fmt_list(void);
+
+static Ast *p_fmt_paren_expr(void) {
+    Ast *e;
+    expect(T_LP, "(");
+    e = p_expr();
+    expect(T_RP, ")");
+    return e;
+}
+
+/* a format item (CH136-CH152) */
+static Ast *p_fmt_item(void) {
+    Ast *f;
+    char *n;
+    f = new_ast(E_FMT, tline());
+    if (tk() != T_ID) { p_error("expected a format item"); return NULL; }
+    n = tk_s[tp];
+    adv();
+    if (!strcmp(n, "F") || !strcmp(n, "E")) {
+        f->op = n[0] == 'F' ? FK_F : FK_E;
+        expect(T_LP, "(");
+        f->x = p_expr();
+        if (accept(T_COMMA)) f->y = p_expr();
+        expect(T_RP, ")");
+    } else if (!strcmp(n, "P")) {
+        /* P 'picture' (CH141): expanded and checked now */
+        char buf[PIC_MAX * 2];
+        int k;
+        Pic pc;
+        f->op = FK_P;
+        if (tk() != T_STR) { p_error("P is followed by a picture string"); return NULL; }
+        k = pic_expand(tk_s[tp], tk_len[tp], buf, (int)sizeof(buf));
+        if (k < 0 || !pic_parse(&pc, buf, k)) p_error("this picture is not a numeric picture G takes (G 4.6.6.1)");
+        f->s = pl_save(buf, k < 0 ? 0 : k);
+        f->len = k < 0 ? 0 : k;
+        adv();
+    } else if (!strcmp(n, "A")) {
+        f->op = FK_A;
+        if (tk() == T_LP) f->x = p_fmt_paren_expr();
+    } else if (!strcmp(n, "B") || !strcmp(n, "B1") || !strcmp(n, "B2") || !strcmp(n, "B3") || !strcmp(n, "B4")) {
+        f->op = FK_B;
+        f->len = n[1] ? n[1] - '0' : 1;
+        if (tk() == T_LP) f->x = p_fmt_paren_expr();
+    } else if (!strcmp(n, "L")) {
+        f->op = FK_L;
+    } else if (!strcmp(n, "X")) {
+        f->op = FC_X;
+        f->x = p_fmt_paren_expr();
+    } else if (!strcmp(n, "SKIP")) {
+        f->op = FC_SKIP;
+        if (tk() == T_LP) f->x = p_fmt_paren_expr();
+    } else if (!strcmp(n, "LINE")) {
+        f->op = FC_LINE;
+        f->x = p_fmt_paren_expr();
+    } else if (!strcmp(n, "PAGE")) {
+        f->op = FC_PAGE;
+    } else if (!strcmp(n, "TAB")) {
+        f->op = FC_TAB;
+        if (tk() == T_LP) f->x = p_fmt_paren_expr();
+    } else if (!strcmp(n, "COLUMN") || !strcmp(n, "COL")) {
+        f->op = FC_COLUMN;
+        f->x = p_fmt_paren_expr();
+    } else if (!strcmp(n, "R")) {
+        f->op = FK_R;
+        expect(T_LP, "(");
+        if (tk() == T_ID) { f->z = new_ast(E_REF, tline()); f->z->s = tk_s[tp]; adv(); }
+        else p_error("R names a FORMAT statement");
+        expect(T_RP, ")");
+    } else {
+        char m[160];
+        sprintf(m, "%s is not a format item (G CH136)", n);
+        p_error(m);
+        return NULL;
+    }
+    return f;
+}
+
+/* a format specification (CH133-CH135): an item, or an iteration
+ * factor -- an integer, or a parenthesized expression -- and an item or
+ * a parenthesized list */
+static Ast *p_fmt_spec(void) {
+    Ast *it;
+    Ast *factor;
+    factor = NULL;
+    if (tk() == T_NUM) {
+        factor = new_ast(E_NUM, tline());
+        factor->s = tk_s[tp];
+        adv();
+    } else if (tk() == T_LP) factor = p_fmt_paren_expr();
+    if (!factor) return p_fmt_item();
+    it = new_ast(E_FMT, tline());
+    it->op = FK_ITER;
+    it->rep = factor;
+    if (tk() == T_LP) {
+        adv();
+        it->args = p_fmt_list();
+        expect(T_RP, ")");
+    } else it->args = p_fmt_item();
+    return it;
+}
+
+/* a format specification list, to the ) after it (not taken) */
+static Ast *p_fmt_list(void) {
+    Ast *first;
+    Ast *last;
+    first = last = NULL;
+    for (;;) {
+        Ast *f;
+        f = p_fmt_spec();
+        if (f) { if (last) last->next = f; else first = f; last = f; }
+        if (!accept(T_COMMA)) return first;
+    }
+}
+
+/* EDIT (data list) (format list) ... (CH126-CH127, CH131-CH132) */
+static Ast *p_edit_pairs(void) {
+    Ast *first;
+    Ast *last;
+    first = last = NULL;
+    while (tk() == T_LP) {
+        Ast *pr;
+        pr = new_ast(E_PAIR, tline());
+        adv();
+        pr->args = p_data_list();
+        expect(T_LP, "( and the format list of an EDIT pair");
+        pr->y = p_fmt_list();
+        expect(T_RP, ")");
+        if (last) last->next = pr; else first = pr;
+        last = pr;
+    }
+    if (!first) p_error("EDIT needs (data list) (format list)");
+    return first;
+}
+
 static Ast *p_put(int line) {
     Ast *s;
     s = new_ast(S_PUT, line);
@@ -1093,9 +1250,9 @@ static Ast *p_put(int line) {
             s->args = p_data_list();
             s->hasargs = 1;
         } else if (is_kw("EDIT")) {
-            p_error("PUT EDIT is not yet taken (P5)");
-            skip_stmt();
-            return s;
+            adv();
+            s->args = p_edit_pairs();
+            s->hasargs = 2;
         } else if (is_kw("DATA")) {
             p_error("PUT DATA is not Subset G (G App. D.4.3)");
             skip_stmt();
@@ -1596,9 +1753,9 @@ static Ast *p_stmt(void) {
                 s->args = p_data_list();
                 s->hasargs = 1;
             } else if (is_kw("EDIT")) {
-                p_error("GET EDIT is not yet taken (P5b)");
-                skip_stmt();
-                break;
+                adv();
+                s->args = p_edit_pairs();
+                s->hasargs = 2;
             } else if (is_kw("DATA")) {
                 p_error("GET DATA is not Subset G (G App. D.4.3)");
                 skip_stmt();
@@ -1610,6 +1767,14 @@ static Ast *p_stmt(void) {
             }
         }
         if (s->cv && (s->x || (s->flags & 2))) pl_error_at(line, "GET STRING has no FILE or SKIP (G CH115-CH118)");
+    } else if (is_kw("FORMAT") && tk_at(tp + 1) == T_LP) {
+        /* FORMAT (list); (CH153): the format constant its label names */
+        adv(); adv();
+        s = new_ast(S_FORMAT, line);
+        s->args = p_fmt_list();
+        expect(T_RP, ")");
+        if (!expect(T_SEMI, ";")) skip_stmt();
+        if (nlbl == 0) pl_error_at(line, "a FORMAT statement is named by its label");
     } else if (is_kw("STOP")) {
         adv();
         s = new_ast(S_STOP, line);
@@ -1666,7 +1831,7 @@ static Ast *p_stmt(void) {
         char m[200];
         static char *later[] = {
              
-            "FORMAT", "P5", "READ", "P6", "WRITE", "P6", "REWRITE", "P6", "DELETE", "P6",
+            "READ", "P6", "WRITE", "P6", "REWRITE", "P6", "DELETE", "P6",
             
             "LOCATE", NULL, "ENTRY", NULL, "DEFAULT", NULL, "DISPLAY", NULL, 0 };
         int i;

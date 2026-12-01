@@ -17,6 +17,7 @@
 #include <math.h>
 #include <time.h>
 #include <sys/time.h>
+#include "../src/pli_pic.h"
 
 /* conditions (G 6.5): see "the conditions" below */
 #define C_CONVERSION 1
@@ -2201,3 +2202,739 @@ void pli_area_copy(int *d, const int *s, int line) {
 
 void pli_select_error(int line) { raise_error("no WHEN of the SELECT applies and it has no OTHERWISE", line); }
 void pli_no_return(int line) { raise_error("the END of a function procedure was reached", line); }
+
+/* --- EDIT-directed I/O (G 8.8.1.5, 8.8.2.5) ---
+ *
+ * The compiler finds each data item's format item and passes it as
+ * fm[]: the kind, w (-1 absent), d (-1 absent), the expanded picture,
+ * a B item's radix, and whether SIZE is enabled there.  The control
+ * items come to pli_fmt_ctl. */
+
+#define FK_F 1
+#define FK_E 2
+#define FK_P 3
+#define FK_A 4
+#define FK_B 5
+#define FK_L 6
+#define FC_X 11
+#define FC_SKIP 12
+#define FC_LINE 13
+#define FC_PAGE 14
+#define FC_TAB 15
+#define FC_COLUMN 16
+
+typedef struct {
+    int kind;
+    int w;
+    int d;
+    const char *pic;
+    int m;
+    int sizeok;
+} Fmt;
+
+static void out_str(struct pli_file *f, const char *s, int n) {
+    int i;
+    for (i = 0; i < n; i++) out_symbol(f, (unsigned char)s[i]);
+}
+
+static void out_stars(struct pli_file *f, int w) {
+    int i;
+    for (i = 0; i < w; i++) out_symbol(f, '*');
+}
+
+static int is_input(struct pli_file *f) { return f->sio == 1 || (f->oattrs & F_INPUT); }
+
+
+/* a double's 18 significant digits and the exponent of the first */
+static void dbl_sig(double v, char *dig, int *ex) {
+    char b[64];
+    int i;
+    int k;
+    snprintf(b, sizeof(b), "%.17e", v < 0 ? -v : v);
+    k = 0;
+    for (i = 0; b[i] && b[i] != 'e'; i++)
+        if (b[i] != '.') dig[k++] = b[i];
+    dig[k] = 0;
+    *ex = b[i] ? atoi(b + i + 1) : 0;
+}
+
+static void dec_from_dbl(Dec *x, double v) {
+    char dig[32];
+    int ex;
+    int i;
+    int n;
+    memset(x, 0, sizeof(*x));
+    if (v == 0) return;
+    dbl_sig(v, dig, &ex);
+    n = (int)strlen(dig);
+    x->neg = v < 0;
+    /* value = 0.dig * 10^(ex+1); q fraction digits */
+    x->q = n - 1 - ex;
+    if (x->q < 0) {
+        int z;
+        z = -x->q;
+        for (i = 0; i < z && x->n < DEC_MAX; i++) x->d[x->n++] = 0;
+        x->q = 0;
+    }
+    if (x->q > DEC_MAX - 20) {
+        /* tinier than any F item shows: 0 */
+        memset(x, 0, sizeof(*x));
+        return;
+    }
+    for (i = n - 1; i >= 0 && x->n < DEC_MAX; i--) x->d[x->n++] = (unsigned char)(dig[i] - '0');
+    dec_trim(x);
+}
+
+/* round x's magnitude at d fraction digits, half up (8.8.2.5.3 Step
+ * 3.1.3: x + 0.5*sign*10**-d, then truncated) */
+static void dec_round(Dec *x, int d) {
+    if (x->q > d) {
+        int cut;
+        int up;
+        int i;
+        cut = x->q - d;
+        up = cut - 1 < x->n && x->d[cut - 1] >= 5;
+        dec_rescale(x, d);
+        if (up) {
+            i = 0;
+            while (i < DEC_MAX) {
+                if (i >= x->n) { x->d[i] = 1; x->n = i + 1; break; }
+                if (x->d[i] < 9) { x->d[i]++; break; }
+                x->d[i] = 0;
+                i++;
+            }
+        }
+    } else dec_rescale(x, d);
+    dec_trim(x);
+}
+
+/* the p digits of x at scale q, as characters, most significant first;
+ * 0 if x has more (SIZE) */
+static int dec_digits(Dec *x, int p, char *out) {
+    int i;
+    int fits;
+    fits = x->n <= p;
+    for (i = 0; i < p; i++) out[i] = (char)('0' + (p - 1 - i < x->n ? x->d[p - 1 - i] : 0));
+    out[p] = 0;
+    return fits;
+}
+
+static int dec_iszero(Dec *x) {
+    int i;
+    for (i = 0; i < x->n; i++)
+        if (x->d[i]) return 0;
+    return 1;
+}
+
+/* edit through an expanded picture; nc symbols into out */
+static int edit_pic(const char *pic, Dec *x, int sizeok, char *out, int *nc, int line) {
+    Pic pc;
+    char dig[32];
+    int ok;
+    if (!pic_parse(&pc, pic, (int)strlen(pic))) return 0;
+    dec_rescale(x, pc.q);      /* CONVERT to FIXED DECIMAL(p,q): truncated */
+    dec_trim(x);
+    ok = dec_digits(x, pc.p, dig);
+    if (!ok && sizeok) pli_raise(C_SIZE, 341, line, NULL, NULL);
+    if (!pic_edit(&pc, dig, x->neg && !dec_iszero(x) ? -1 : 1, out) && sizeok) pli_raise(C_SIZE, 341, line, NULL, NULL);
+    *nc = pc.nc;
+    return 1;
+}
+
+static void rep_char(char *p, int *k, char c, int n) {
+    int i;
+    for (i = 0; i < n; i++) p[(*k)++] = c;
+}
+
+/* F(w,d) (8.8.2.5.3 Case 3.1) */
+static void edit_f(struct pli_file *f, Fmt *fm, Dec *x) {
+    char pic[PIC_MAX];
+    char out[PIC_MAX * 2];
+    int w;
+    int d;
+    int n;
+    int p;
+    int i;
+    int j;
+    int k;
+    int nc;
+    int neg;
+    w = fm->w;
+    d = fm->d < 0 ? 0 : fm->d;
+    neg = x->neg && !dec_iszero(x);
+    dec_round(x, d);
+    if (w < 1 || w + 2 >= PIC_MAX) { out_stars(f, w > 0 ? w : 0); return; }
+    k = 0;
+    if (d == 0 && !neg) { n = w; p = n < 15 ? n : 15; i = w - p; j = p - 1; rep_char(pic, &k, 'B', i); rep_char(pic, &k, 'Z', j); pic[k++] = '9'; }
+    else if (d == 0) { n = w - 1; p = n < 15 ? n : 15; i = w - p - 1; j = p; if (n < 1) { out_stars(f, w); return; } rep_char(pic, &k, 'B', i); rep_char(pic, &k, '-', j); pic[k++] = '9'; }
+    else if (!neg) {
+        n = w - 1; p = n < 15 ? n : 15; i = w - p - 1; j = p - d - 1;
+        if (w <= d + 1 || j < 0) { out_stars(f, w); return; }
+        rep_char(pic, &k, 'B', i); rep_char(pic, &k, 'Z', j); pic[k++] = '9'; pic[k++] = 'V'; pic[k++] = '.'; rep_char(pic, &k, '9', d);
+    } else {
+        n = w - 2; p = n < 15 ? n : 15; i = w - p - 2; j = p - d - 1;
+        if (w <= d + 2 || j < 0) { out_stars(f, w); return; }
+        rep_char(pic, &k, 'B', i); rep_char(pic, &k, '-', j + 1); pic[k++] = '9'; pic[k++] = 'V'; pic[k++] = '.'; rep_char(pic, &k, '9', d);
+    }
+    pic[k] = 0;
+    if (!edit_pic(pic, x, fm->sizeok, out, &nc, io_line)) { out_stars(f, w); return; }
+    out_str(f, out, nc);
+}
+
+/* E(w,d) (8.8.2.5.3 Case 3.2): s significant digits, d after the point;
+ * the exponent's field two digits, three when it needs them and the
+ * field has a blank to give (G 1.5.2 item 23) */
+static void edit_e(struct pli_file *f, Fmt *fm, const char *dig0, int ex, int neg, int sdef) {
+    char dig[40];
+    char pic[PIC_MAX];
+    char out[PIC_MAX * 2];
+    char edig[8];
+    int s;
+    int d;
+    int w;
+    int i;
+    int j;
+    int k;
+    int m;
+    int n;
+    int nc;
+    int zero;
+    Pic pc;
+    w = fm->w;
+    if (fm->d >= 0) { d = fm->d; s = d + 1; }
+    else { s = sdef < 1 ? 1 : sdef; d = s - 1; }
+    if (s > 33) s = 33;
+    /* s significant digits, rounded half up */
+    zero = 1;
+    for (i = 0; dig0[i]; i++)
+        if (dig0[i] != '0') zero = 0;
+    {
+        /* the digits there are, then 0s: never past dig0's end */
+        int nd;
+        nd = (int)strlen(dig0);
+        for (i = 0; i < s; i++) dig[i] = i < nd ? dig0[i] : '0';
+    }
+    if (!zero && (int)strlen(dig0) > s && dig0[s] >= '5') {
+        for (i = s - 1; i >= 0; i--) {
+            if (dig[i] < '9') { dig[i]++; break; }
+            dig[i] = '0';
+        }
+        if (i < 0) { for (i = s - 1; i > 0; i--) dig[i] = dig[i - 1]; dig[0] = '1'; ex++; }
+    }
+    dig[s] = 0;
+    if (zero) { ex = 0; neg = 0; }
+    i = neg ? 1 : 0;
+    j = s - d > 1 ? s - d : 1;
+    k = d == 0 ? 0 : 1;
+    n = 2;
+    m = w - i - j - k - d - 2 - n;
+    if (ex >= 100 || ex <= -100) {
+        if (m >= 1 && ex < 1000 && ex > -1000) { n = 3; m = m - 1; }
+        else m = -1;
+    }
+    if (m < 0) {
+        if (fm->sizeok) pli_raise(C_SIZE, 342, io_line, NULL, NULL);
+        out_stars(f, w > 0 ? w : 0);
+        return;
+    }
+    k = 0;
+    {
+        int t;
+        t = 0;
+        rep_char(pic, &t, 'B', m);
+        if (i) pic[t++] = '-';
+        rep_char(pic, &t, '9', j);
+        pic[t++] = 'V';
+        if (d) { pic[t++] = '.'; rep_char(pic, &t, '9', d); }
+        pic[t] = 0;
+    }
+    if (!pic_parse(&pc, pic, (int)strlen(pic))) { out_stars(f, w); return; }
+    pic_edit(&pc, dig, neg ? -1 : 1, out);
+    nc = pc.nc;
+    out_str(f, out, nc);
+    /* the exponent: '<E>S(n)9' */
+    out_symbol(f, 'E');
+    out_symbol(f, ex < 0 ? '-' : '+');
+    {
+        int a;
+        a = ex < 0 ? -ex : ex;
+        for (i = n - 1; i >= 0; i--) { edig[i] = (char)('0' + a % 10); a = a / 10; }
+        out_str(f, edig, n);
+    }
+}
+
+/* the significant digits of a Dec, and its exponent */
+static void dec_sig(Dec *x, char *dig, int *ex) {
+    int i;
+    int k;
+    Dec y;
+    y = *x;
+    dec_trim(&y);
+    k = 0;
+    if (y.n == 0) { strcpy(dig, "0"); *ex = 0; return; }
+    for (i = y.n - 1; i >= 0 && k < 38; i--) dig[k++] = (char)('0' + y.d[i]);
+    dig[k] = 0;
+    *ex = y.n - 1 - y.q;
+}
+
+/* A(w) and A: the characters, cut or padded to w */
+static void edit_a(struct pli_file *f, Fmt *fm, const char *s, int n) {
+    int i;
+    int w;
+    w = fm->w < 0 ? n : fm->w;
+    for (i = 0; i < w; i++) out_symbol(f, i < n ? (unsigned char)s[i] : ' ');
+}
+
+/* B(w), B1-B4 (8.8.2.5.2 Case 1): bits in groups of m, then blanks */
+static void edit_b(struct pli_file *f, Fmt *fm, const char *bits, int n) {
+    static const char *digs = "0123456789ABCDEF";
+    int m;
+    int nn;
+    int k;
+    int w;
+    int i;
+    m = fm->m < 1 ? 1 : fm->m;
+    nn = (n + m - 1) / m * m;
+    k = nn / m;
+    w = fm->w;
+    if (w >= 0 && nn > w * m) k = w;
+    if (w < 0) w = k;
+    for (i = 0; i < k; i++) {
+        int v;
+        int t;
+        v = 0;
+        for (t = 0; t < m; t++) v = v * 2 + (i * m + t < n && bits[i * m + t] == '1');
+        out_symbol(f, digs[v]);
+    }
+    for (; i < w; i++) out_symbol(f, ' ');
+}
+
+/* one data item's output by its format item; num the value as digits,
+ * chr its CONVERT-TO-CHARACTER, bits its bits, isflt with its double */
+static void eout(struct pli_file *f, int *fmv, Dec *num, const char *chr, int nchr, const char *bits, int nbits,
+                 int isflt, double fv, int sdef) {
+    Fmt fm;
+    fm.kind = fmv[0];
+    fm.w = fmv[1];
+    fm.d = fmv[2];
+    fm.pic = (const char *)(size_t)fmv[3];
+    fm.m = fmv[4];
+    fm.sizeok = fmv[5];
+    switch (fm.kind) {
+    case FK_F:
+        edit_f(f, &fm, num);
+        return;
+    case FK_E: {
+        char dig[40];
+        int ex;
+        if (isflt) dbl_sig(fv, dig, &ex);
+        else dec_sig(num, dig, &ex);
+        edit_e(f, &fm, dig, ex, isflt ? fv < 0 : num->neg && !dec_iszero(num), sdef);
+        return;
+    }
+    case FK_P: {
+        char out[PIC_MAX * 2];
+        int nc;
+        if (!edit_pic(fm.pic, num, fm.sizeok, out, &nc, io_line)) { out_str(f, "?", 1); return; }
+        out_str(f, out, nc);
+        return;
+    }
+    case FK_A:
+        edit_a(f, &fm, chr, nchr);
+        return;
+    case FK_B:
+        edit_b(f, &fm, bits, nbits);
+        return;
+    case FK_L:
+        if (f->sio) { pli_raise(C_ERROR, 3, io_line, NULL, "the L format is for a file"); return; }
+        out_str(f, chr, nchr);
+        pli_put_skip(f, 1);
+        return;
+    }
+}
+
+/* the bits of a numeric value (CONVERT-TO-BIT, G 9.6.1.4): |x|'s
+ * integer part in nb bits */
+static int num_bits(Dec *x, int nb, char *out) {
+    unsigned long long v;
+    int i;
+    Dec y;
+    y = *x;
+    dec_rescale(&y, 0);
+    v = 0;
+    for (i = y.n - 1; i >= 0; i--) v = v * 10 + y.d[i];
+    if (nb > 64) nb = 64;
+    for (i = 0; i < nb; i++) out[i] = (v >> (nb - 1 - i)) & 1 ? '1' : '0';
+    return nb;
+}
+
+/* the output entries, one for each kind of source: FIXED BINARY (v,
+ * its decimal precision pd for CONVERT-TO-CHARACTER, nb its bits),
+ * FIXED DECIMAL, FLOAT (pd its decimal precision), CHARACTER, BIT */
+void pli_eout_int(struct pli_file *f, int *fm, int v, int pd, int nb) {
+    Dec x;
+    char c[48];
+    char b[64];
+    int n;
+    dec_from_ll(&x, v, 0);
+    n = fix_chars(c, v, pd, 0);
+    eout(f, fm, &x, c, n, b, num_bits(&x, nb, b), 0, 0, pd);
+}
+
+void pli_eout_dec(struct pli_file *f, int *fm, const unsigned char *a, int ad) {
+    Dec x;
+    char c[48];
+    char b[64];
+    int n;
+    int p;
+    dec_unpack(&x, a, ad);
+    n = pli_dec2char(c, a, ad);
+    p = ad & 255;
+    eout(f, fm, &x, c, n, b, num_bits(&x, (p * 332 + 99) / 100, b), 0, 0, p);
+}
+
+void pli_eout_flt(struct pli_file *f, int *fm, double v, int pd) {
+    Dec x;
+    char c[64];
+    char b[64];
+    int n;
+    dec_from_dbl(&x, v);
+    n = pli_flt2char(c, pd, v);
+    eout(f, fm, &x, c, n, b, num_bits(&x, (pd * 332 + 99) / 100, b), 1, v, pd);
+}
+
+void pli_eout_char(struct pli_file *f, int *fm, const char *s, int n, int line) {
+    Dec x;
+    double fv;
+    int isf;
+    char *bits;
+    int nb;
+    int i;
+    io_line = line;
+    memset(&x, 0, sizeof(x));
+    fv = 0;
+    isf = 0;
+    if (fm[0] == FK_F || fm[0] == FK_E || fm[0] == FK_P) {
+        /* CONVERT-TO-ARITHMETIC (8.8.2.5.3 Step 1.2) */
+        char_num(s, n, &x, &fv, &isf, line);
+        if (isf) dec_from_dbl(&x, fv);
+    }
+    bits = malloc((size_t)(n > 0 ? n : 1));
+    if (!bits) { fprintf(stderr, "pli: no storage\n"); exit(1); }
+    nb = 0;
+    if (fm[0] == FK_B) {
+        /* characters to bits: 0s and 1s (G 9.6.1.4 Case 3), CONVERSION else */
+        for (i = 0; i < n; i++) {
+            if (s[i] != '0' && s[i] != '1') {
+                free(bits);
+                pli_raise(C_CONVERSION, 615, line, NULL, "a character not 0 or 1, to BIT");
+                return;
+            }
+            bits[nb++] = s[i];
+        }
+    }
+    eout(f, fm, &x, s, n, bits, nb, isf, fv, 15);
+    free(bits);
+}
+
+void pli_eout_bits(struct pli_file *f, int *fm, const unsigned char *a, int n) {
+    Dec x;
+    char *c;
+    unsigned long long v;
+    int i;
+    c = malloc((size_t)(n > 0 ? n : 1));
+    if (!c) { fprintf(stderr, "pli: no storage\n"); exit(1); }
+    v = 0;
+    for (i = 0; i < n; i++) {
+        c[i] = bit_get(a, i) ? '1' : '0';
+        v = v * 2 + (unsigned long long)bit_get(a, i);
+    }
+    dec_from_ll(&x, (long long)v, 0);
+    eout(f, fm, &x, c, n, c, n, 0, 0, (n * 30 + 99) / 100);
+    free(c);
+}
+
+/* the control format items (8.8.1.5.1, 8.8.2.5.1): -1 when the data
+ * ended an input statement */
+int pli_fmt_ctl(struct pli_file *f, int kind, int w, int line) {
+    int i;
+    int c;
+    io_line = line;
+    if (f->sio && kind != FC_X) {
+        pli_raise(C_ERROR, 3, line, NULL, "a STRING's format has no control items but X (G 8.8.1.5.1 Case 2)");
+        return 0;
+    }
+    if (is_input(f)) {
+        switch (kind) {
+        case FC_X:
+            for (i = 0; i < w; i++) {
+                c = in_next(f);
+                if (c == LINEMARK) { i--; continue; }
+                if (c == ENDDATA) {
+                    if (i == 0) { end_of_data(f); return -1; }
+                    pli_raise(C_ERROR, 1018, line, NULL, "the end of the data inside an X item");
+                    return -1;
+                }
+            }
+            return 0;
+        case FC_SKIP:
+            pli_get_skip(f, w < 0 ? 1 : w);
+            return 0;
+        case FC_COLUMN: {
+            /* to column w of this line, or of the next */
+            int cc;
+            if (w <= 0) w = 1;
+            if (in_peek(f) == ENDDATA) { end_of_data(f); return -1; }
+            cc = f->ihave ? f->ipos : 0;
+            if (cc > w - 1) { pli_get_skip(f, 1); cc = 0; }
+            while (cc < w - 1) {
+                c = in_peek(f);
+                if (c == LINEMARK || c == ENDDATA) break;
+                in_next(f);
+                cc++;
+            }
+            return 0;
+        }
+        default:
+            pli_raise(C_ERROR, 3, line, NULL, "PAGE, LINE and TAB are output's format items");
+            return 0;
+        }
+    }
+    switch (kind) {
+    case FC_X:
+        for (i = 0; i < w; i++) out_symbol(f, ' ');
+        return 0;
+    case FC_SKIP:
+        pli_put_skip(f, w < 0 ? 1 : w);
+        return 0;
+    case FC_LINE:
+        pli_put_line(f, w);
+        return 0;
+    case FC_PAGE:
+        pli_put_page(f);
+        return 0;
+    case FC_TAB:
+        tab(f, w < 0 ? 1 : w);
+        return 0;
+    case FC_COLUMN:
+        if (w <= 0 || w > f->linesize) w = 1;
+        if (f->col < w - 1) { while (f->col < w - 1) out_symbol(f, ' '); }
+        else if (f->col > w - 1) { pli_put_skip(f, 1); while (f->col < w - 1) out_symbol(f, ' '); }
+        return 0;
+    }
+    return 0;
+}
+
+/* --- EDIT input (8.8.1.5.2, 8.8.1.5.3) --- */
+
+/* w symbols for a data item, linemarks passed over (8.8.1.9) */
+static int in_field(struct pli_file *f, int w, int *k) {
+    int i;
+    int c;
+    *k = 0;
+    for (i = 0; i < w; i++) {
+        c = in_next(f);
+        if (c == LINEMARK) { i--; continue; }
+        if (c == ENDDATA) {
+            if (i == 0) { end_of_data(f); return -1; }
+            pli_raise(C_ERROR, 1018, io_line, NULL, "the end of the data inside a data item");
+            return -1;
+        }
+        tok_add(k, c);
+    }
+    tokb[*k] = 0;
+    return 0;
+}
+
+/* F and E input (VALIDATE-INPUT-FORMAT Cases 4, 5): the value as the
+ * text of a constant, d applied where there is no point; 0 if invalid */
+static int val_num(const char *s, int n, int d, int ise, char *out) {
+    int i;
+    int k;
+    int sign;
+    int digs;
+    int dot;
+    int ndig_after;
+    char mant[64];
+    int mk;
+    char expo[16];
+    int ek;
+    i = 0;
+    while (i < n && s[i] == ' ') i++;
+    if (i == n) { strcpy(out, "0"); return 1; }
+    sign = 0;
+    if (s[i] == '+' || s[i] == '-') { sign = s[i] == '-'; i++; }
+    mk = 0;
+    digs = 0;
+    dot = 0;
+    ndig_after = 0;
+    while (i < n && (pic_isdigit((unsigned char)s[i]) || (s[i] == '.' && !dot))) {
+        if (s[i] == '.') dot = 1;
+        else { digs++; if (dot) ndig_after++; }
+        if (mk < 60) mant[mk++] = s[i];
+        i++;
+    }
+    mant[mk] = 0;
+    if (!digs) return 0;
+    ek = 0;
+    if (ise && i < n && s[i] != ' ') {
+        /* [E][+|-]integer, or E integer */
+        int had;
+        had = 0;
+        if (s[i] == 'E' || s[i] == 'e') { i++; had = 1; }
+        if (i < n && (s[i] == '+' || s[i] == '-')) { expo[ek++] = s[i]; i++; had = 1; }
+        if (!had) return 0;
+        while (i < n && pic_isdigit((unsigned char)s[i]) && ek < 12) expo[ek++] = s[i++];
+        if (ek == 0 || !pic_isdigit((unsigned char)expo[ek - 1])) return 0;
+    }
+    expo[ek] = 0;
+    while (i < n && s[i] == ' ') i++;
+    if (i != n) return 0;
+    k = 0;
+    if (sign) out[k++] = '-';
+    if (!dot && d > 0) {
+        /* the point d digits from the right */
+        int t;
+        int lead;
+        lead = mk - d;
+        if (lead <= 0) { out[k++] = '.'; for (t = 0; t < -lead; t++) out[k++] = '0'; for (t = 0; t < mk; t++) out[k++] = mant[t]; }
+        else { for (t = 0; t < mk; t++) { if (t == lead) out[k++] = '.'; out[k++] = mant[t]; } }
+    } else {
+        int t;
+        for (t = 0; t < mk; t++) out[k++] = mant[t];
+    }
+    if (ek) { out[k++] = 'E'; strcpy(out + k, expo); k += ek; }
+    out[k] = 0;
+    (void)ndig_after;
+    return 1;
+}
+
+/* one data item's input by its format item: as pli_get_item's kinds */
+int pli_ein(struct pli_file *f, int *fmv, char **s, int *n) {
+    Fmt fm;
+    int k;
+    static char *vb;
+    static int vcap;
+    fm.kind = fmv[0];
+    fm.w = fmv[1];
+    fm.d = fmv[2];
+    fm.pic = (const char *)(size_t)fmv[3];
+    fm.m = fmv[4];
+    fm.sizeok = fmv[5];
+    if (fm.kind == FK_L) {
+        /* the rest of the line */
+        int c;
+        if (f->sio) { pli_raise(C_ERROR, 3, io_line, NULL, "the L format is for a file"); return -1; }
+        k = 0;
+        if (in_peek(f) == ENDDATA) { end_of_data(f); return -1; }
+        for (;;) {
+            c = in_next(f);
+            if (c == LINEMARK || c == ENDDATA) break;
+            tok_add(&k, c);
+        }
+        tok_add(&k, 0);
+        *s = tokb;
+        *n = k - 1;
+        return 1;
+    }
+    {
+        int w;
+        Pic pc;
+        if (fm.kind == FK_P) {
+            if (!pic_parse(&pc, fm.pic, (int)strlen(fm.pic))) return -1;
+            w = pc.nc;
+        } else w = fm.w;
+        if (w < 0) { pli_raise(C_ERROR, 3, io_line, NULL, "an input format item needs its width"); return -1; }
+        if (w == 0) { *s = ""; *n = 0; return fm.kind == FK_B ? 2 : fm.kind == FK_A ? 1 : 3; }
+        if (in_field(f, w, &k) < 0) return -1;
+        if (vcap < k * 4 + 80) {
+            vcap = k * 4 + 80;
+            vb = realloc(vb, (size_t)vcap);
+            if (!vb) { fprintf(stderr, "pli: no storage for input\n"); exit(1); }
+        }
+        {
+            const char *src;
+            int srcn;
+            char *keep;
+            keep = malloc((size_t)k + 1);
+            if (!keep) { fprintf(stderr, "pli: no storage for input\n"); exit(1); }
+            memcpy(keep, tokb, (size_t)k + 1);
+            src = keep;
+            srcn = k;
+            for (;;) {
+                int ok;
+                ok = 0;
+                switch (fm.kind) {
+                case FK_A:
+                    memcpy(vb, src, (size_t)srcn);
+                    *n = srcn;
+                    *s = vb;
+                    free(keep);
+                    return 1;
+                case FK_F:
+                case FK_E:
+                    if (vcap < srcn * 2 + 80) { vcap = srcn * 2 + 80; vb = realloc(vb, (size_t)vcap); }
+                    ok = val_num(src, srcn, fm.d < 0 ? 0 : fm.d, fm.kind == FK_E, vb);
+                    if (ok) { *s = vb; *n = (int)strlen(vb); free(keep); return 3; }
+                    break;
+                case FK_B: {
+                    /* [blanks] digits of the radix [blanks] */
+                    int i;
+                    int t;
+                    int bits;
+                    i = 0;
+                    while (i < srcn && src[i] == ' ') i++;
+                    bits = 0;
+                    ok = 1;
+                    while (i < srcn && src[i] != ' ') {
+                        int v;
+                        v = hexval((unsigned char)src[i]);
+                        if (v < 0 || v >= (1 << (fm.m < 1 ? 1 : fm.m))) { ok = 0; break; }
+                        for (t = (fm.m < 1 ? 1 : fm.m) - 1; t >= 0; t--) vb[bits++] = (v >> t) & 1 ? '1' : '0';
+                        i++;
+                    }
+                    while (ok && i < srcn && src[i] == ' ') i++;
+                    if (ok && i == srcn) { *s = vb; *n = bits; free(keep); return 2; }
+                    ok = 0;
+                    break;
+                }
+                case FK_P: {
+                    char dig[32];
+                    int sgn;
+                    if (srcn == pc.nc && pic_valid(&pc, src, srcn, dig, &sgn)) {
+                        int t;
+                        int kk;
+                        kk = 0;
+                        if (sgn < 0) vb[kk++] = '-';
+                        for (t = 0; t < pc.p; t++) {
+                            if (t == pc.p - pc.q) vb[kk++] = '.';
+                            vb[kk++] = dig[t];
+                        }
+                        vb[kk] = 0;
+                        *s = vb;
+                        *n = kk;
+                        free(keep);
+                        return 3;
+                    }
+                    break;
+                }
+                }
+                /* CONVERSION, with the field as ONSOURCE; tried again on a
+                 * normal return */
+                {
+                    const char *ns;
+                    int nn;
+                    ns = src;
+                    nn = srcn;
+                    if (!conv_retry(&ns, &nn, fm.kind == FK_E ? 607 : fm.kind == FK_B ? 610 : fm.kind == FK_P ? 619 : 604, io_line)) {
+                        free(keep);
+                        return -1;
+                    }
+                    src = ns;
+                    srcn = nn;
+                }
+            }
+        }
+    }
+}
+

@@ -1522,7 +1522,245 @@ static void w_open(Ast *s) {
 /* GET LIST's targets (G 8.8.1.4): each item read, then assigned to its
  * target as characters (or a bit string); a null item leaves it, and
  * the end of the data ends the statement */
-static int get_end;        /* the block after the GET */
+/* --- EDIT (G 8.8.1.5, 8.8.2.5) ----------------------------------------
+ *
+ * A pair's format list is flattened now: R items written out, an
+ * iteration a START and an END around its items, with a counter.  At
+ * each data item the code finds the next data format item from the
+ * position the last one left (ESTABLISH-NEXT-FORMAT-ITEM): control
+ * items done on the way, each item's expressions evaluated as it is
+ * reached, the list begun again at its end.  The data item's format
+ * goes to the run time in six words: kind, w, d, picture, radix,
+ * SIZE enabled. */
+#define FE_DATA 1
+#define FE_CTRL 2
+#define FE_START 3
+#define FE_END 4
+#define MAX_FE 256
+typedef struct { int type; Ast *node; int slot; int target; } FEnt;
+typedef struct {
+    FEnt prog[MAX_FE];
+    int n;
+    int pos;        /* the frame word: the position */
+    int fm;         /* the six words */
+    int f;
+    int isget;
+} EditCx;
+static EditCx *ecx;
+static int get_end;
+
+static void fmt_flatten(EditCx *c, Ast *list, int depth) {
+    char m[200];
+    for (; list; list = list->next) {
+        if (c->n + 2 >= MAX_FE) { w_error("this format list is too long"); return; }
+        if (list->op == FK_R) {
+            Sym *l;
+            l = list->z ? lookup(cur_env, list->z->s) : NULL;
+            if (!l || l->kind != SK_LABEL || !l->proc || l->proc->k != S_FORMAT) {
+                sprintf(m, "R(%s) names no FORMAT statement (G CH152)", list->z ? list->z->s : "?");
+                w_error(m);
+                continue;
+            }
+            if (depth > 16) { w_error("FORMAT statements name each other in a ring"); return; }
+            fmt_flatten(c, l->proc->args, depth + 1);
+            continue;
+        }
+        if (list->op == FK_ITER) {
+            int st;
+            int slot;
+            st = c->n;
+            slot = frame_alloc(4, 4);
+            c->prog[c->n].type = FE_START; c->prog[c->n].node = list; c->prog[c->n].slot = slot; c->n++;
+            fmt_flatten(c, list->args, depth);
+            c->prog[c->n].type = FE_END; c->prog[c->n].node = list; c->prog[c->n].slot = slot; c->prog[c->n].target = st;
+            c->prog[st].target = c->n;
+            c->n++;
+            continue;
+        }
+        c->prog[c->n].type = list->op < FC_X ? FE_DATA : FE_CTRL;
+        c->prog[c->n].node = list;
+        c->n++;
+    }
+}
+
+static int fmt_int(Ast *e, int dflt) {
+    Val x;
+    if (!e) return iconst(dflt);
+    x = ex(e);
+    if (!need_arith(x, "a format item's value")) return iconst(dflt);
+    return to_int(x);
+}
+
+/* the next data format item into ecx->fm (ESTABLISH-NEXT-FORMAT-ITEM) */
+static void edit_next(void) {
+    EditCx *c;
+    int bloop;
+    int bdone;
+    int bwrap;
+    int *bent;
+    int i;
+    c = ecx;
+    bent = malloc(sizeof(int) * (size_t)(c->n + 1));
+    if (!bent) { fdputs("pli: out of memory\n", 2); exit(1); }
+    bloop = hir_new_block();
+    bdone = hir_new_block();
+    bwrap = hir_new_block();
+    for (i = 0; i < c->n; i++) bent[i] = hir_new_block();
+    goto_blk(bloop);
+    begin_blk(bloop);
+    {
+        int pos;
+        pos = hi_emit(HI_LOAD, TY_INT, c->pos, -1, 0, NULL);
+        for (i = 0; i < c->n; i++) {
+            int bn;
+            bn = hir_new_block();
+            hi_emit(HI_BRC, TY_VOID, bin(HI_SEQ, pos, iconst(i)), bent[i], bn, NULL);
+            begin_blk(bn);
+        }
+        goto_blk(bwrap);
+    }
+    begin_blk(bwrap);
+    hi_emit(HI_STORE, TY_INT, c->pos, iconst(0), 0, NULL);
+    goto_blk(bloop);
+    for (i = 0; i < c->n; i++) {
+        FEnt *e;
+        Ast *nd;
+        e = &c->prog[i];
+        nd = e->node;
+        begin_blk(bent[i]);
+        wl_line = nd->line;
+        switch (e->type) {
+        case FE_DATA: {
+            int w;
+            int d;
+            w = fmt_int(nd->x, -1);
+            d = fmt_int(nd->y, -1);
+            hi_emit(HI_STORE, TY_INT, c->fm, iconst(nd->op), 0, NULL);
+            hi_emit(HI_STORE, TY_INT, addi(c->fm, 4), w, 0, NULL);
+            hi_emit(HI_STORE, TY_INT, addi(c->fm, 8), d, 0, NULL);
+            hi_emit(HI_STORE, TY_INT, addi(c->fm, 12),
+                    nd->op == FK_P ? hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(nd->s, nd->len + 1), NULL) : iconst(0),
+                    0, NULL);
+            hi_emit(HI_STORE, TY_INT, addi(c->fm, 16), iconst(nd->len), 0, NULL);
+            hi_emit(HI_STORE, TY_INT, addi(c->fm, 20), iconst(cond_enabled(C_SIZE)), 0, NULL);
+            hi_emit(HI_STORE, TY_INT, c->pos, iconst(i + 1), 0, NULL);
+            goto_blk(bdone);
+            break;
+        }
+        case FE_CTRL: {
+            int w;
+            int a[4];
+            int r;
+            w = fmt_int(nd->x, -1);
+            a[0] = c->f;
+            a[1] = iconst(nd->op);
+            a[2] = w;
+            a[3] = iconst(nd->line);
+            r = call_n("pli_fmt_ctl", 4, a);
+            hi_emit(HI_STORE, TY_INT, c->pos, iconst(i + 1), 0, NULL);
+            if (c->isget) {
+                hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, r, iconst(0)), get_end, bloop, NULL);
+                cur_live = 0;
+            } else goto_blk(bloop);
+            break;
+        }
+        case FE_START: {
+            int k;
+            int bskip;
+            int bin_;
+            k = fmt_int(nd->rep, 0);
+            hi_emit(HI_STORE, TY_INT, e->slot, k, 0, NULL);
+            bskip = hir_new_block();
+            bin_ = hir_new_block();
+            hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, iconst(0), k), bin_, bskip, NULL);
+            begin_blk(bskip);
+            hi_emit(HI_STORE, TY_INT, c->pos, iconst(e->target + 1), 0, NULL);
+            goto_blk(bloop);
+            begin_blk(bin_);
+            hi_emit(HI_STORE, TY_INT, c->pos, iconst(i + 1), 0, NULL);
+            goto_blk(bloop);
+            break;
+        }
+        case FE_END: {
+            int k;
+            int bagain;
+            int bout;
+            k = addi(hi_emit(HI_LOAD, TY_INT, e->slot, -1, 0, NULL), -1);
+            hi_emit(HI_STORE, TY_INT, e->slot, k, 0, NULL);
+            bagain = hir_new_block();
+            bout = hir_new_block();
+            hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, iconst(0), k), bagain, bout, NULL);
+            begin_blk(bagain);
+            hi_emit(HI_STORE, TY_INT, c->pos, iconst(e->target + 1), 0, NULL);
+            goto_blk(bloop);
+            begin_blk(bout);
+            hi_emit(HI_STORE, TY_INT, c->pos, iconst(i + 1), 0, NULL);
+            goto_blk(bloop);
+            break;
+        }
+        }
+    }
+    free(bent);
+    begin_blk(bdone);
+}
+
+/* a pair's context: its list flattened, the position at its start */
+static void edit_begin(EditCx *c, Ast *pair, int f, int isget, int line) {
+    int i;
+    int has;
+    c->n = 0;
+    c->f = f;
+    c->isget = isget;
+    fmt_flatten(c, pair->y, 0);
+    has = 0;
+    for (i = 0; i < c->n; i++) {
+        Ast *nd;
+        nd = c->prog[i].node;
+        if (c->prog[i].type == FE_DATA) has = 1;
+        if (c->prog[i].type == FE_CTRL && isget && (nd->op == FC_LINE || nd->op == FC_PAGE || nd->op == FC_TAB))
+            pl_error_at(nd->line, "PAGE, LINE and TAB are output's format items (G 8.8.1.5.1 Step 1.1)");
+        if (c->prog[i].type == FE_DATA && !isget && nd->op != FK_A && nd->op != FK_B && nd->op != FK_L && !nd->x && nd->op != FK_P)
+            pl_error_at(nd->line, "F and E have a width (G CH139-CH140)");
+    }
+    if (!has) pl_error_at(line, "a format list needs a data format item (G 8.8.3.5)");
+    c->pos = frame_alloc(4, 4);
+    c->fm = frame_alloc(24, 4);
+    hi_emit(HI_STORE, TY_INT, c->pos, iconst(0), 0, NULL);
+}
+
+/* a data item's output by its format item */
+static void edit_put_value(int f, Val x) {
+    edit_next();
+    if (ty_float(x.t)) {
+        int args[6];
+        int tags[6];
+        int hi;
+        int na;
+        int lo;
+        args[0] = f; args[1] = ecx->fm;
+        tags[0] = tags[1] = 0;
+        na = 2;
+        lo = flt_wide(x, &hi);
+        push_dbl(args, tags, &na, lo, hi);
+        args[na] = iconst(ty_conv_flt(x.t, 0).p); tags[na] = 0; na++;
+        call_t("pli_eout_flt", na, args, tags, NULL);
+    } else if (x.t.k == TK_FIXDEC) call4("pli_eout_dec", f, ecx->fm, dec_addr(&x), ddesc(x.t));
+    else if (ty_fixed(x.t)) {
+        int a[5];
+        a[0] = f; a[1] = ecx->fm; a[2] = to_int(x);
+        a[3] = iconst(ty_conv_fixed(x.t, TK_FIXDEC).p);
+        a[4] = iconst(x.t.p);
+        call_n("pli_eout_int", 5, a);
+    } else if (x.t.k == TK_CHAR) {
+        int a[5];
+        a[0] = f; a[1] = ecx->fm; a[2] = x.v; a[3] = x.len; a[4] = iconst(wl_line);
+        call_n("pli_eout_char", 5, a);
+    } else if (x.t.k == TK_BIT) {
+        x = bit_mem(x);
+        call4("pli_eout_bits", f, ecx->fm, x.v, x.len);
+    } else w_error("this EDIT item has no conversion to a stream");
+}
+
 static int get_sp, get_np; /* the item's text and length, from the run time */
 
 typedef struct { Sym *s; int f; } GetArr;
@@ -1548,7 +1786,10 @@ static void get_at(int f, int addr, PTy ty, Sym *ts) {
     int bbit;
     int bchar;
     Val v;
-    k = call3("pli_get_item", f, get_sp, get_np);
+    if (ecx) {
+        edit_next();
+        k = call4("pli_ein", f, ecx->fm, get_sp, get_np);
+    } else k = call3("pli_get_item", f, get_sp, get_np);
     bnull = hir_new_block();
     bnext = hir_new_block();
     b3 = hir_new_block();
@@ -1659,7 +1900,21 @@ static void w_get(Ast *s) {
     get_end = hir_new_block();
     get_sp = frame_alloc(4, 4);
     get_np = frame_alloc(4, 4);
-    get_items(f, s->args);
+    if (s->hasargs == 2) {
+        Ast *pr;
+        for (pr = s->args; pr; pr = pr->next) {
+            EditCx *c;
+            EditCx *save;
+            c = malloc(sizeof(EditCx));
+            if (!c) { fdputs("pli: out of memory\n", 2); exit(1); }
+            edit_begin(c, pr, f, 1, s->line);
+            save = ecx;
+            ecx = c;
+            get_items(f, pr->args);
+            ecx = save;
+            free(c);
+        }
+    } else get_items(f, s->args);
     goto_blk(get_end);
     begin_blk(get_end);
     call0("pli_io_end");
@@ -1670,6 +1925,7 @@ static void w_get(Ast *s) {
 
 /* one scalar PUT LIST item (G 8.8.2.4 Steps 5-9) */
 static void put_value(int f, Val x) {
+    if (ecx) { edit_put_value(f, x); return; }
     if (ty_float(x.t)) put_flt(f, x);
     else if (x.t.k == TK_FIXDEC) call3("pli_put_dec", f, dec_addr(&x), ddesc(x.t));
     else if (ty_fixed(x.t)) {
@@ -1790,10 +2046,26 @@ static void w_put(Ast *s) {
         if (s->y) { Val x; x = ex(s->y); if (need_arith(x, "SKIP")) n = to_int(x); }
         call2("pli_put_skip", f, n);
     }
-    if (s->hasargs) call1("pli_put_list", f);
-    (void)a;
-    put_items(f, s->args);
-    if (s->hasargs) call1("pli_put_list_end", f);
+    if (s->hasargs == 2) {
+        Ast *pr;
+        for (pr = s->args; pr; pr = pr->next) {
+            EditCx *c;
+            EditCx *save;
+            c = malloc(sizeof(EditCx));
+            if (!c) { fdputs("pli: out of memory\n", 2); exit(1); }
+            edit_begin(c, pr, f, 0, s->line);
+            save = ecx;
+            ecx = c;
+            put_items(f, pr->args);
+            ecx = save;
+            free(c);
+        }
+    } else {
+        if (s->hasargs) call1("pli_put_list", f);
+        (void)a;
+        put_items(f, s->args);
+        if (s->hasargs) call1("pli_put_list_end", f);
+    }
     if (s->cv) {
         Val v;
         memset(&v, 0, sizeof(v));
@@ -2318,6 +2590,8 @@ static void w_stmt1(Ast *s) {
     case S_CLOSE:
         w_open(s);
         return;
+    case S_FORMAT:
+        return;     /* a format constant: executed only through R */
     case S_GET:
         w_get(s);
         return;

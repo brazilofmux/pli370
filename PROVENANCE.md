@@ -3,16 +3,17 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `f066a8a5` on 2026-12-01: its milestones P2
-(PL/I's data), P3 (storage and procedures), P4 (conditions) and P5a
-(stream files, OPEN and CLOSE, GET LIST, GET and PUT STRING) (storage and procedures: up-level references,
+the SLOW-32 tree's commit `41e3bd37` on 2026-12-01: its milestones P2
+(PL/I's data), P3 (storage and procedures), P4 (conditions) and P5a-b
+(stream files, OPEN and CLOSE, GET LIST, GET and PUT STRING, EDIT and
+numeric pictures) (storage and procedures: up-level references,
 BASED, DEFINED, separate compilation, non-local GO TO, ENTRY
 variables, AREA and OFFSET, RETURNS(CHARACTER(*)), REFER, INITIAL in
 arrays of structures, BASED extents by expressions), with the S/370 forms this side asked for (native long
 FLOAT, FLOAT constants as their text, STATIC images in S/370's bytes,
 binary constants apart from text).  Taken first at `214d6ffe`, its
 milestone P1, then at `96421976`, `8a91f40a`, `ae945b3c`, `188b2639`,
-`9ec24657`, `e656fad5` and `5ee7e166`, the same day.
+`9ec24657`, `e656fad5`, `5ee7e166` and `f066a8a5`, the same day.
 It is a copy, not a submodule: the S/370 port must be able to change
 without breaking SLOW-32, and the other way round.  Front-end fixes are
 made in pli first, gated there (`pli/tests/run-tests.sh`), and pulled
@@ -20,7 +21,7 @@ here by hand; each pull updates the commit and the table below.
 
 | here | there |
 |---|---|
-| `src/pli.c`, `src/pli_*.h`, `src/pli_lexer.rl`, `src/gen_lexer.sh` | `pli/src/` -- the front end, unchanged |
+| `src/pli.c`, `src/pli_*.h`, `src/pli_lexer.rl`, `src/gen_lexer.sh` | `pli/src/` -- the front end, unchanged; `pli_pic.h` is the run time's too (`runtime/plirt.c` includes it as pli's `libpli.c` does) |
 | `src/pli_lexer_gen.c` | `pli/src/`, generated there from the `.rl`; regenerate with `src/gen_lexer.sh` |
 | `tests/p1`, `tests/p2`, `tests/p3`, `tests/refuse`, `tests/run-tests.sh` | `pli/tests/`: the programs, their SLOW-32 output (`.expected`), what PL/I (F) (`.plif`) and Iron Spring (`.iron`) printed for them, and `ORACLE-NOTES` |
 | `tools/plfrun`, `tools/isrun`, `tools/ironspring.Containerfile`, `tools/README.md` | `pli/tools/`: the oracle runners |
@@ -63,9 +64,14 @@ Changed here, each change marked `pli370:` in the file:
   DECIMAL in line; internal procedures' names; `s370_pre_operand`, a
   fix to fort370's `s370_hoist_bases` (below).
 - `backend/hir.h`: `HI_GETSP` and `HI_SETSP`, as SLOW-32's HIR has
-  them.
+  them; `HI_LINE`.
+- `backend/hir_opt.h`: a divide whose value is unused is kept (its
+  ZERODIVIDE).
+- `backend/hir_licm.h`: a loop's body the union of every latch's, as
+  SLOW-32's `fortran/src` has it since `1719cdfb` (selfhost ISSUES-122;
+  fort370 has the per-latch code still).
 
-The other nine are byte-identical to fort370's at `96cb407`; their
+The others are byte-identical to fort370's at `96cb407`; their
 SHA-256 at the copy (and of the three above before their changes):
 
 ```
@@ -92,7 +98,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `f066a8a5`,
+The copied front end is byte-identical to its original at `41e3bd37`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -104,10 +110,11 @@ d5c6b14667c1e4507189cad08f7bd8f92d4f4ee770cabe2c68427fb1d48a652f  src/pli_lexer_
 4928ee115727c92a04630817930ebfa5a62f720528149eb00180ea8897b97b7f  src/pli_lexer.rl
 0e851976e6bb35204da1c687a0f98eed243823eda959cf88295c38e6b25e397c  src/pli_bits.h
 2864e17cffb5958670a7554444143fafb595cb9c1f9534cf944787514c5aefb5  src/pli_float.h
+6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
 884e7162fbbf1b607f7c33d53cb93aeac284d6eed2feea13f48b9751f7f89a39  src/pli_lower.h
-8c23ddb7bf53b491c01ec120826264f0e35f0f8d0af298e4e70a870e82e5ee61  src/pli_parse.h
-bb56d9aa0879290992108bd97c0c073464661397356c00579ef32bbc5553f4d8  src/pli_stmt.h
-76d94cb074fdbd705861e370fe1b881a3e0d8dc74c877756b5547a30671b68cc  src/pli_walk.h
+bb6db56f4c613644cb53961ba3cc3c95f8873c557f5c5f4c57edb02a0214eb94  src/pli_parse.h
+9ebcf64c9062bff6e8ba8f43d748417679b3003bcbb94758a02f764868e3e484  src/pli_stmt.h
+82f7cce365768f09879e7ad2644e35555ff8b512cf9acb3de03cb50133c812d1  src/pli_walk.h
 5fd66dd4cce764299ccf179fcdfe557498cf723807f06ff2ac03c49411c5b0eb  src/pli.c
 ```
 

@@ -231,7 +231,8 @@ def main():
                     f"//            DCB=(RECFM=VB,LRECL=255,BLKSIZE=3120)\n")
         if inp:
             jcl += "//SYSIN    DD *\n"
-            for line in open(inp).read().split('\n'):
+            # a card a line, and none for the newline that ends the file
+            for line in open(inp).read().splitlines():
                 jcl += line[:80] + '\n'
             jcl += "/*\n"
         else:

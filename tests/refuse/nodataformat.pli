@@ -1,0 +1,4 @@
+ /* EXPECT: a format list needs a data format item */
+ ND: PROCEDURE OPTIONS(MAIN);
+    PUT EDIT(1) (SKIP, X(2));
+ END ND;

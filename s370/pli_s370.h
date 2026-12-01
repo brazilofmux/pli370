@@ -17,6 +17,11 @@
 
 #define F77_TARGET_S370 1
 #define F77_NATIVE_F64 1
+/* pli's own: a long FLOAT one value, and FLOAT constants as their
+ * text (pli_float.h, which sets them too, but after pli_lower.h has
+ * been read) */
+#define PLI_NATIVE_F64 1
+#define PLI_FCONST_TEXT 1
 
 #ifndef F77_ROOM
 #ifdef __MVS__

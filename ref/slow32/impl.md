@@ -19,6 +19,8 @@ is not decided yet.  "S/370" is pli370's answer where it differs.
 | 19 | Precision of integer-type | FIXED BINARY(31): LENGTH, INDEX, SIGN and the like return it |
 | 20 | Accuracy and range of FLOAT | the machine's: IEEE single for FLOAT BINARY(p <= 21) and FLOAT DECIMAL(p <= 6), IEEE double past them (S/370: short and long hexadecimal); arithmetic at the result's size, the mathematical built-ins in double |
 | 23 | Digits in a float's exponent, edited | two, three when the exponent needs it (an IEEE double's reaches 308) |
+| 26 | Default AREA size | 1000 bytes, PL/I (F)'s |
+| 28 | Use of AREA size | an AREA(n) is a word of n, a word of bytes in use and n bytes; ALLOCATE IN takes word-aligned bytes in turn, FREE IN gives back only the last; AREA is raised when the bytes are gone |
 | 33 | Standard system action for ERROR | a line on stderr (`pli: ERROR condition raised: ...`), FINISH, exit status 1 |
 | 38 | Representation of a dataset | a stream file is text: a linemark is a newline, a pagemark a form feed, a carriage return (SKIP(0)) a carriage return |
 | 44 | Default LINESIZE, STREAM OUTPUT | 120 |

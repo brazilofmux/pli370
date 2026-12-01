@@ -1251,5 +1251,37 @@ void pli_free(void *p, int line) {
     free(p);
 }
 
+/* AREA (G 7.3, App. A.2 item 2): a word of size, a word of bytes in
+ * use, then the bytes; ALLOCATE IN(area) takes from the bytes in turn
+ * (word-aligned), raising AREA when they are gone, and FREE IN(area)
+ * gives back only the last; EMPTY() is none in use */
+void *pli_area_alloc(int *a, int n, int line) {
+    int used;
+    used = (a[1] + 3) & ~3;
+    if (n < 1) n = 1;
+    if (used + n > a[0]) raise_error("AREA: the area is full", line);
+    a[1] = used + n;
+    return (char *)(a + 2) + used;
+}
+
+void pli_area_free(int *a, char *p, int n, int line) {
+    int at;
+    at = (int)(p - (char *)(a + 2));
+    if (at < 0 || at >= a[0]) raise_error("FREE IN an area the generation is not in", line);
+    if (at + n >= a[1]) a[1] = at;
+}
+
+void pli_area_init(int *a, int size) {
+    a[0] = size;
+    a[1] = 0;
+}
+
+/* area assignment: the source's generations at the same offsets */
+void pli_area_copy(int *d, const int *s, int line) {
+    if (s[1] > d[0]) raise_error("AREA: the target area is too small", line);
+    memmove(d + 2, s + 2, (size_t)s[1]);
+    d[1] = s[1];
+}
+
 void pli_select_error(int line) { raise_error("no WHEN of the SELECT applies and it has no OTHERWISE", line); }
 void pli_no_return(int line) { raise_error("the END of a function procedure was reached", line); }

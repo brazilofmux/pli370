@@ -118,6 +118,8 @@ struct Ast {
 #define AT_INPUT    0x800000
 #define AT_UNION   0x1000000
 #define AT_VARIABLE 0x2000000
+#define AT_AREA    0x4000000
+#define AT_OFFSET  0x8000000
 
 struct Attr {
     int   has;
@@ -134,6 +136,7 @@ struct Attr {
     Ast  *based;         /* BASED(p): the pointer reference, or NULL */
     Ast  *defref;        /* DEFINED(ref): the base reference */
     Ast  *value;         /* VALUE(e): a named constant's (DEFINE CONSTANT) */
+    Ast  *offarea;       /* OFFSET(area): the area reference */
     Attr *desc;          /* ENTRY(descriptors): an array of them */
     int   ndesc;
     int   hasdesc;       /* ENTRY was given a list */
@@ -684,13 +687,28 @@ static void p_attrs(Attr *a) {
         else if (is_kw("LIKE")) { at_bad(a, "LIKE (not Subset G: G App. D.5.3)", NULL); adv(); if (tk() == T_ID) adv(); }
         else if (is_kw("REAL")) { adv(); }
         else if (is_kw("UNION")) { adv(); a->has |= AT_UNION; }
+        else if (is_kw("AREA")) {
+            /* AREA[(size | *)] (G CH38-CH39) */
+            adv();
+            a->has |= AT_AREA;
+            if (accept(T_LP)) {
+                if (tk() == T_STAR && tk_at(tp + 1) == T_RP) { adv(); a->lenstar = 1; }
+                else a->lenx = p_expr();
+                expect(T_RP, ")");
+            }
+        }
+        else if (is_kw("OFFSET")) {
+            adv();
+            a->has |= AT_OFFSET;
+            if (accept(T_LP)) { if (tk() == T_ID) a->offarea = p_ref(); expect(T_RP, ")"); }
+        }
         else if (is_kw("VARIABLE")) { adv(); a->has |= AT_VARIABLE; }
         else if (is_kw("STRUCTURE") || is_kw("MEMBER")) {
             /* G's own words, not to be written (G 2.4.11.3 Note) */
             at_bad(a, tk_s[tp], NULL);
             adv();
         }
-        else if (is_kw("AREA") || is_kw("OFFSET") || is_kw("CONDITION") ||
+        else if (is_kw("CONDITION") ||
                  is_kw("COND") || is_kw("FORMAT") || is_kw("ENVIRONMENT") || is_kw("ENV") ||
                  is_kw("RECORD") || is_kw("KEYED") || is_kw("DIRECT") || is_kw("SEQUENTIAL") ||
                  is_kw("SEQL") || is_kw("UPDATE") || is_kw("RESERVED") || is_kw("VALUE") ||
@@ -717,6 +735,7 @@ static void merge_attr(Attr *into, Attr *from) {
     if (from->based) into->based = from->based;
     if (from->defref) into->defref = from->defref;
     if (from->value) into->value = from->value;
+    if (from->offarea) into->offarea = from->offarea;
     if (from->hasdesc) { into->desc = from->desc; into->ndesc = from->ndesc; into->hasdesc = 1; }
     if (from->ndim && !into->ndim) {
         into->ndim = from->ndim;

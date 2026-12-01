@@ -55,6 +55,7 @@ typedef struct {
 
 static int to_int(Val x);
 static Val ex(Ast *e);
+static int area_addr(Ast *r, Blk *env);
 static int ddesc(PTy t);
 static int dec_addr(Val *x);
 static int ty_float(PTy t);
@@ -375,7 +376,7 @@ static int const_dec(Ast *e, long long *kv, int *q) {
  * character codes, the last two from its own pli_s370_float_image and
  * pli_s370_char_image.  Packed decimal is the same bytes on both. */
 #ifdef PLI_TARGET_S370
-static void pli_s370_float_image(unsigned char *o, double d, int n);
+static void pli_s370_float_image(unsigned char *o, double d, const char *text, int n);
 static int pli_s370_char_image(int c);
 #endif
 
@@ -398,10 +399,14 @@ static void image_int(unsigned char *o, unsigned int v, int n) {
     }
 }
 
-static void image_float(unsigned char *o, double d, int n) {
+/* text: the constant's source text, NULL for a value made or folded --
+ * so that a FLOAT's INITIAL and the same constant in an expression
+ * convert alike on S/370 */
+static void image_float(unsigned char *o, double d, const char *text, int n) {
 #ifdef PLI_TARGET_S370
-    pli_s370_float_image(o, d, n);
+    pli_s370_float_image(o, d, text, n);
 #else
+    (void)text;
     if (n == 8) memcpy(o, &d, 8);
     else { float f; f = (float)d; memcpy(o, &f, 4); }
 #endif
@@ -439,7 +444,15 @@ static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
         if (!e || e->k != E_NUM) { pl_error_at(item->line, "STATIC INITIAL takes constants"); return; }
         d = strtod(e->s, NULL);
         if (neg) d = -d;
-        image_float(ps_ginit_pool + base, d, sz);
+        if (neg) {
+            /* the sign in the text too */
+            char *t;
+            t = malloc(strlen(e->s) + 2);
+            if (!t) { fdputs("pli: out of memory\n", 2); exit(1); }
+            t[0] = '-';
+            strcpy(t + 1, e->s);
+            image_float(ps_ginit_pool + base, d, t, sz);
+        } else image_float(ps_ginit_pool + base, d, e->s, sz);
     } else if (s->ty.k == TK_FIXDEC) {
         long long v;
         int q;
@@ -469,6 +482,12 @@ static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
 
 /* a structure's members' STATIC INITIAL, at their offsets in the image
  * that starts at base */
+/* n empty areas: each its size word, nothing in use (G 7.3) */
+static void area_images(unsigned char *o, PTy t, int n) {
+    int k;
+    for (k = 0; k < n; k++) image_int(o + k * ty_bytes(t), (unsigned)t.len, 4);
+}
+
 static void init_static_members(Sym *st, int base) {
     Sym *m;
     for (m = st->members; m; m = m->sib) {
@@ -479,6 +498,7 @@ static void init_static_members(Sym *st, int base) {
             int k;
             for (k = 0; k < m->size * own_nelem(m); k++) ps_ginit_pool[b + k] = image_char(' ');
         }
+        if (m->ty.k == TK_AREA) area_images(ps_ginit_pool + b, m->ty, own_nelem(m));
         if (m->at && (m->at->has & AT_INIT)) {
             int save;
             save = ps_ginit_pool_len;
@@ -512,7 +532,8 @@ static void init_static(Sym *s, int g) {
     for (k = 0; k < sz; k++) ps_ginit_pool[ps_ginit_pool_len + k] = 0;
     if (s->ty.k == TK_CHAR && !s->ty.var)
         for (k = 0; k < sz; k++) ps_ginit_pool[ps_ginit_pool_len + k] = image_char(' ');
-    init_walk(s, s->at->init, 0, n, init_static_one, NULL);
+    if (s->ty.k == TK_AREA) area_images(ps_ginit_pool + ps_ginit_pool_len, s->ty, n);
+    else init_walk(s, s->at->init, 0, n, init_static_one, NULL);
     ps_ginit_start[g] = ps_ginit_pool_len;
     ps_ginit_count[g] = sz;
     ps_girel_start[g] = 0;
@@ -528,6 +549,7 @@ static int struct_has_init(Sym *s) {
         if (m->ty.k == TK_STRUCT && struct_has_init(m)) return 1;
         if (m->at && (m->at->has & AT_INIT) && m->ty.k != TK_STRUCT) return 1;
         if (m->ty.k == TK_CHAR) return 1;   /* blanks, not zeros */
+        if (m->ty.k == TK_AREA) return 1;   /* its size word */
     }
     return 0;
 }
@@ -567,14 +589,20 @@ static int sym_addr(Sym *s) {
         }
         p = ex(loc);
         cur_env = save;
-        if (p.t.k != TK_PTR) { w_error("a locator is a POINTER (OFFSET is not yet taken)"); return iconst(0); }
+        if (p.t.k == TK_OFFSET) {
+            /* an OFFSET: its area's bytes, plus it */
+            if (p.vhi < 0) { w_error("this OFFSET has no area to be read in"); return iconst(0); }
+            return bin(HI_ADD, addi(p.vhi, 8), p.v);
+        }
+        if (p.t.k != TK_PTR) { w_error("a locator is a POINTER or an OFFSET"); return iconst(0); }
         return p.v;
     }
     if (s->sc == SC_STATIC) {
         if (s->gname < 0) {
             char nb[32];
             int init;
-            init = (s->at && (s->at->has & AT_INIT)) || (s->ty.k == TK_STRUCT && struct_has_init(s));
+            init = (s->at && (s->at->has & AT_INIT)) || (s->ty.k == TK_STRUCT && struct_has_init(s)) ||
+                   s->ty.k == TK_AREA;
             sprintf(nb, ".%d", ps_nglobals);
             if (s->isext) s->link = s->name;      /* EXTERNAL: its own name, every compilation's */
             else s->link = pl_strcat3(s->blk->proc ? s->blk->proc->blk->link : s->blk->link, ".",
@@ -655,6 +683,14 @@ static Val load_at(int addr, PTy t, Sym *s) {
         break;
     case TK_PTR:
         r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
+        break;
+    case TK_OFFSET:
+        /* the offset, and its declared area's address beside it */
+        r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
+        r.vhi = s && s->at && s->at->offarea ? area_addr(s->at->offarea, s->blk) : -1;
+        break;
+    case TK_AREA:
+        r.v = addr;
         break;
     case TK_ENTRY:
     case TK_LABEL:
@@ -768,6 +804,15 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         if (x.t.k != t.k) { w_error(t.k == TK_LABEL ? "a LABEL variable is assigned a label" : "an ENTRY variable is assigned an entry"); return; }
         hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
         hi_emit(HI_STORE, TY_INT, addi(addr, 4), x.vhi, 0, NULL);
+        return;
+    case TK_OFFSET:
+        if (x.t.k != TK_OFFSET) { w_error("an OFFSET is assigned an offset (G App. D.7.2 item 9)"); return; }
+        hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
+        return;
+    case TK_AREA:
+        if (x.t.k != TK_AREA) { w_error("an AREA is assigned an area"); return; }
+        if (x.isk) call2("pli_area_init", addr, iconst(t.len));      /* EMPTY() */
+        else call3("pli_area_copy", addr, x.v, iconst(wl_line));
         return;
     case TK_PTR:
         if (x.t.k != TK_PTR) {
@@ -1424,6 +1469,10 @@ static Val ex_compare(int op, Val x, Val y) {
         if (op != T_EQ && op != T_NE) { w_error("labels compare by = and ^= alone"); return v_bit(iconst(0)); }
         c = bin(HI_AND, bin(HI_SEQ, x.v, y.v), bin(HI_SEQ, x.vhi, y.vhi));
         return v_bit(op == T_EQ ? c : bin(HI_XOR, c, iconst(1)));
+    }
+    if (x.t.k == TK_OFFSET && y.t.k == TK_OFFSET) {
+        if (op != T_EQ && op != T_NE) { w_error("offsets compare by = and ^= alone"); return v_bit(iconst(0)); }
+        return v_bit(bin(cmp_op(op), x.v, y.v));
     }
     if (x.t.k == TK_PTR && y.t.k == TK_PTR) {
         if (op != T_EQ && op != T_NE) { w_error("pointers compare by = and ^= alone"); return v_bit(iconst(0)); }

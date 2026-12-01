@@ -220,9 +220,12 @@ exact on HFP: out through fort370's `f77dtoa.c`, in through
 `s370_hfp.h` (`runtime/port.py`); 204 values printed at six precisions
 on the guest match their exact decimal expansions rounded half up, and
 text converted there is the host compiler's conversion bit for bit.
-The mathematical built-ins still call libc370's libm, which fort370
-replaced with its own `f77math.c` (libc370's `sqrt` took an operation
-exception); that is next once FLOAT compiles.
+FLOAT runs since pli's native form: `tests/p2/floats.pli` is G's
+answer but where HFP's chopping shows (EXP370-NOTES).  The
+mathematical built-ins still call libc370's libm; ATAND(1E0) comes to
+44.99999999999999 there.  fort370's `f77math.c` (within 0.7 of a unit,
+libc370's `sqrt` having taken an operation exception in fort370's
+tests) is the candidate.
 
 **S2 -- up-level references and non-local GO TO**, designed with pli's
 P3.

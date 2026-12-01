@@ -1,0 +1,35 @@
+ AREAS: PROCEDURE OPTIONS(MAIN);
+    DECLARE POOL AREA(64);
+    DECLARE COPY AREA(64);
+    DECLARE (O, HEAD) OFFSET(POOL);
+    DECLARE P POINTER;
+    DECLARE 1 CELL BASED(O),
+              2 V FIXED BINARY(31),
+              2 NXT OFFSET(POOL);
+    DECLARE I FIXED BINARY(31);
+    ALLOCATE CELL IN(POOL) SET(HEAD);
+    HEAD -> V = 1;
+    O = HEAD;
+    DO I = 2 TO 4;
+       ALLOCATE CELL SET(O -> NXT);
+       O = O -> NXT;
+       O -> V = I * 10;
+    END;
+    O -> NXT = HEAD;
+    O = HEAD;
+    DO I = 1 TO 4;
+       PUT LIST(O -> V);
+       O = O -> NXT;
+    END;
+    P = POINTER(HEAD, POOL);
+    PUT SKIP LIST(P -> V);
+    O = OFFSET(P, POOL);
+    IF O = HEAD THEN PUT SKIP LIST('OFFSET(POINTER(HEAD)) = HEAD');
+    COPY = POOL;
+    PUT SKIP LIST(POINTER(HEAD, COPY) -> V);
+    POOL = EMPTY();
+    DO I = 1 TO 10;
+       ALLOCATE CELL IN(POOL) SET(O);
+       PUT LIST(I);
+    END;
+ END AREAS;

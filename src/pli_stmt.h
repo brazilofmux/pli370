@@ -416,6 +416,37 @@ static Val builtin(Ast *e, int *done) {
         if (!bif_pq(e, a, 1, k, ty_conv_fixed(a[0].t, k), &r)) return v_bad();
         return fix_to(a[0], r);
     }
+    if (strcmp(n, "EMPTY") == 0) {
+        /* an area with nothing allocated in it (G 9.5.4.26) */
+        Val r;
+        if (e->hasargs && e->args) { w_error("EMPTY takes no arguments"); return v_bad(); }
+        memset(&r, 0, sizeof(r));
+        r.t.k = TK_AREA;
+        r.isk = 1;
+        r.v = iconst(0);
+        return r;
+    }
+    if (strcmp(n, "POINTER") == 0 || strcmp(n, "PTR") == 0 || strcmp(n, "OFFSET") == 0) {
+        /* POINTER(o, a), OFFSET(p, a) (G 9.5.4.58, .52) */
+        Val r;
+        Val x;
+        int ar;
+        if (!e->hasargs || nargs_of(e) != 2 || e->args->next->k != E_REF) { w_error("this takes a locator and an area"); return v_bad(); }
+        x = ex(e->args);
+        ar = area_addr(e->args->next, cur_env);
+        memset(&r, 0, sizeof(r));
+        if (n[0] == 'P') {
+            if (x.t.k != TK_OFFSET) { w_error("POINTER's first argument is an OFFSET"); return v_bad(); }
+            r.t.k = TK_PTR;
+            r.v = bin(HI_ADD, addi(ar, 8), x.v);
+        } else {
+            if (x.t.k != TK_PTR) { w_error("OFFSET's first argument is a POINTER, ADDR's (G App. D.7.2 item 9)"); return v_bad(); }
+            r.t.k = TK_OFFSET;
+            r.v = bin(HI_SUB, x.v, addi(ar, 8));
+            r.vhi = ar;
+        }
+        return r;
+    }
     if (strcmp(n, "NULL") == 0) {
         /* the null pointer value (G 9.5.4.51): address 0 */
         Val r;
@@ -998,6 +1029,13 @@ static void init_auto_members(Sym *st) {
         if (m->ty.k == TK_STRUCT) { init_auto_members(m); continue; }
         if (m->ty.k == TK_CHAR && m->ty.var && !(m->at && (m->at->has & AT_INIT)))
             hi_emit(HI_STORE, TY_SHORT, base_addr(m), iconst(0), 0, NULL);
+        if (m->ty.k == TK_AREA) {
+            /* an area member begins empty too */
+            int k;
+            if (path_dims(m) > m->ndim) { pl_error_at(m->line, "an AREA in an array of structures is not yet taken"); continue; }
+            for (k = 0; k < own_nelem(m); k++)
+                call2("pli_area_init", addi(base_addr(m), k * ty_bytes(m->ty)), iconst(m->ty.len));
+        }
         if (m->at && (m->at->has & AT_INIT)) {
             if (path_dims(m) > m->ndim) {
                 pl_error_at(m->line, "INITIAL in an array of structures is not yet taken");
@@ -1031,6 +1069,12 @@ static void block_init(Blk *b) {
         if (s->kind != SK_VAR || s->sc != SC_AUTO) continue;
         if (s->ty.k == TK_STRUCT) { init_auto_members(s); continue; }
         if (s->dyn || s->dynlen) dyn_var(s);
+        if (s->ty.k == TK_AREA) {
+            /* an area begins empty (G 7.3) */
+            int k;
+            for (k = 0; k < sym_nelem(s); k++)
+                call2("pli_area_init", addi(sym_addr(s), k * ty_bytes(s->ty)), iconst(s->ty.len));
+        }
         if (s->ty.k == TK_CHAR && !s->ty.var) {
             /* nothing: an uninitialized CHARACTER is undefined */
         }
@@ -1453,6 +1497,23 @@ static void init_based(Sym *s, int p) {
     init_walk(s, s->at->init, 0, sym_nelem(s), init_based_one, &p);
 }
 
+/* an area variable's address, its reference read in env */
+static int area_addr(Ast *r, Blk *env) {
+    Blk *save;
+    int addr;
+    PTy t;
+    Sym *s;
+    save = cur_env;
+    cur_env = env;
+    if (!ref_addr(r, &addr, &t, &s) || t.k != TK_AREA) {
+        cur_env = save;
+        w_error("an area reference names an AREA variable");
+        return iconst(0);
+    }
+    cur_env = save;
+    return addr;
+}
+
 static void w_alloc(Ast *st) {
     Ast *it;
     for (it = st->args; it; it = it->next) {
@@ -1470,7 +1531,6 @@ static void w_alloc(Ast *st) {
             w_error(m);
             continue;
         }
-        if (it->rep) { w_error("IN(area) is not yet taken"); continue; }
         if (st->k == S_ALLOC) {
             int p;
             Ast *tgt;
@@ -1478,7 +1538,7 @@ static void w_alloc(Ast *st) {
             PTy t;
             Sym *ts;
             if (s->dyn || s->dynlen) { w_error("a BASED variable's extents are constants here"); continue; }
-            p = call2("pli_alloc", iconst(sym_bytes(s) > 0 ? sym_bytes(s) : 1), iconst(wl_line));
+            /* the target first: SET's, or the variable's own BASED one */
             tgt = it->y ? it->y : (s->at ? s->at->based : NULL);
             if (!tgt || tgt->k != E_REF) {
                 sprintf(m, "ALLOCATE %s: SET(p) is needed, its BASED names no pointer variable", s->name);
@@ -1487,15 +1547,33 @@ static void w_alloc(Ast *st) {
             }
             {
                 Blk *save;
+                int ar;
+                int sz;
                 save = cur_env;
                 if (!it->y) cur_env = s->blk;
-                if (!ref_addr(tgt, &addr, &t, &ts) || t.k != TK_PTR) {
+                if (!ref_addr(tgt, &addr, &t, &ts) || (t.k != TK_PTR && t.k != TK_OFFSET)) {
                     cur_env = save;
-                    w_error("SET names a POINTER variable");
+                    w_error("SET names a POINTER or OFFSET variable");
                     continue;
                 }
-                hi_emit(HI_STORE, TY_INT, addr, p, 0, NULL);
                 cur_env = save;
+                /* the area: IN's, or the one the OFFSET is declared in;
+                 * none, the run time's heap */
+                ar = it->rep ? area_addr(it->rep, cur_env) : -1;
+                if (ar < 0 && t.k == TK_OFFSET && ts && ts->at && ts->at->offarea)
+                    ar = area_addr(ts->at->offarea, ts->blk);
+                if (t.k == TK_OFFSET && ar < 0) { w_error("an OFFSET is set by ALLOCATE in an area"); continue; }
+                sz = sym_bytes(s) > 0 ? sym_bytes(s) : 1;
+                if (ar >= 0) p = call3("pli_area_alloc", ar, iconst(sz), iconst(wl_line));
+                else p = call2("pli_alloc", iconst(sz), iconst(wl_line));
+                if (t.k == TK_OFFSET) hi_emit(HI_STORE, TY_INT, addr, bin(HI_SUB, p, addi(ar, 8)), 0, NULL);
+                else hi_emit(HI_STORE, TY_INT, addr, p, 0, NULL);
+            }
+            if (s->ty.k == TK_AREA) {
+                /* a new area generation is empty */
+                int k;
+                for (k = 0; k < sym_nelem(s); k++)
+                    call2("pli_area_init", addi(p, k * ty_bytes(s->ty)), iconst(s->ty.len));
             }
             if (s->ty.k != TK_STRUCT && s->at && (s->at->has & AT_INIT)) {
                 init_based(s, p);    /* INITIAL, at the new generation */
@@ -1510,8 +1588,21 @@ static void w_alloc(Ast *st) {
             if (!it->cv) cur_env = s->blk;
             pv = ex(loc);
             cur_env = save;
-            if (pv.t.k != TK_PTR) { w_error("a locator is a POINTER"); continue; }
-            call2("pli_free", pv.v, iconst(wl_line));
+            if (pv.t.k == TK_OFFSET) {
+                if (pv.vhi < 0) { w_error("this OFFSET has no area"); continue; }
+                pv.v = bin(HI_ADD, addi(pv.vhi, 8), pv.v);
+                if (!it->rep) {
+                    int args[4];
+                    args[0] = pv.vhi; args[1] = pv.v; args[2] = iconst(sym_bytes(s)); args[3] = iconst(wl_line);
+                    call_n("pli_area_free", 4, args);
+                    continue;
+                }
+            } else if (pv.t.k != TK_PTR) { w_error("a locator is a POINTER or an OFFSET"); continue; }
+            if (it->rep) {
+                int args[4];
+                args[0] = area_addr(it->rep, cur_env); args[1] = pv.v; args[2] = iconst(sym_bytes(s)); args[3] = iconst(wl_line);
+                call_n("pli_area_free", 4, args);
+            } else call2("pli_free", pv.v, iconst(wl_line));
         }
     }
 }

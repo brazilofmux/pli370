@@ -9,8 +9,10 @@
 # one after the last, and without trailing blanks, which the printer
 # drops.  A NAME.exp370 is MVS's own answer, where EBCDIC
 # or the hexadecimal floating point legitimately change one; it wins.
-# The reasons for each are in tests/EXP370-NOTES.  A program with none
-# of them is skipped.  Every program, or the NAMEs
+# The reasons for each are in tests/EXP370-NOTES.  A program G ends by
+# raising ERROR has the run time's message in its .expected: on MVS that
+# is SYSTERM's, and the step ends with condition code 1.  A program with
+# none of them is skipped.  Every program, or the NAMEs
 # given.
 set -uo pipefail
 T="$(cd "$(dirname "$0")" && pwd)"
@@ -43,7 +45,19 @@ for src in "${run[@]}"; do
     n="$(basename "${src%.pli}")"; d="$(dirname "$src")"
     N="$(echo "$n" | tr a-z A-Z | tr -cd 'A-Z0-9' | cut -c1-8)"
     rc="$(cat "$OUT/$N.rc" 2>/dev/null)"
-    if [ "$rc" != "cond 0000" ]; then
+    # a program that ends by raising ERROR: G's answer has the run
+    # time's message among its output, and the program ends with 1; on
+    # MVS the message is SYSTERM's and the step's condition code 1
+    wantrc="cond 0000"
+    if [ -f "$d/$n.expected" ] && grep -q '^pli: ' "$d/$n.expected"; then
+        wantrc="cond 0001"
+        grep '^pli: ' "$d/$n.expected" > "$OUT/$n.terr"
+        if ! cmp -s "$OUT/$n.terr" "$OUT/$N.SYSTERM"; then
+            echo "FAIL $n (SYSTERM)"; diff "$OUT/$n.terr" "$OUT/$N.SYSTERM" | head -5
+            fail=$((fail + 1)); continue
+        fi
+    fi
+    if [ "$rc" != "$wantrc" ]; then
         echo "FAIL $n: ${rc:-no result}" | head -3
         fail=$((fail + 1)); continue
     fi
@@ -56,7 +70,7 @@ for src in "${run[@]}"; do
     if [ -f "$d/$n.plif" ] && cmp -s "$d/$n.plif" "$OUT/$N.out"; then
         pass=$((pass + 1)); continue
     fi
-    { echo; cat "$d/$n.expected"; echo; } 2>/dev/null | sed 's/ *$//' > "$OUT/$n.g"
+    { echo; grep -v '^pli: ' "$d/$n.expected"; echo; } 2>/dev/null | sed 's/ *$//' > "$OUT/$n.g"
     if [ -f "$d/$n.expected" ] && cmp -s "$OUT/$n.g" "$OUT/$N.out"; then
         if [ -f "$d/$n.plif" ]; then echo "pass $n = G (PL/I (F) parts: ORACLE-NOTES)"
         else echo "pass $n = G"; fi

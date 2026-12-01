@@ -158,6 +158,10 @@ static char *s370_rt_map[] = {
     "pli_datetime",      "PLIDATIM",
     "pli_alloc",         "PLIALLOC",
     "pli_free",          "PLIFREE",
+    "pli_area_alloc",    "PLIAALLO",
+    "pli_area_free",     "PLIAFREE",
+    "pli_area_init",     "PLIAINIT",
+    "pli_area_copy",     "PLIACOPY",
     /* pli370: non-local GO TO (pli's P3g): libc370's, whose setjmp is
      * the macro for __setj */
     "setjmp",            "@@SETJ",

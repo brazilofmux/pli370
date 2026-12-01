@@ -74,7 +74,9 @@ def build(src, name, work):
         if r.returncode != 0 or not os.path.exists(asm):
             return 'compile: ' + os.path.basename(f) + ': ' + r.stdout + r.stderr
         r = sh(['as370', '-o', os.path.join(work, stem + '.o'), asm])
-        if r.returncode != 0:
+        # 4 is warnings only: a double in a C call's parameter list
+        # where cc370 itself puts it, at a word boundary (IFO220)
+        if r.returncode > 4:
             return 'assemble: ' + os.path.basename(f) + ': ' + r.stdout[-2000:] + r.stderr[-2000:]
         objs.append(stem + '.o')
     rt = [os.path.join(ROOT, 'out', 'rt', f) for f in RT]

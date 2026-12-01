@@ -53,16 +53,25 @@ static int pli_s370_init(void) {
 }
 
 /* A FLOAT value's image in a STATIC INITIAL, as hexadecimal floating
- * point: n = 8 long, n = 4 short (pli_lower.h, image_float).  The front
- * end gives the value as the host's double.  An IEEE double's 53 bits
- * fit a long fraction's 56 exactly, so the long image is the double's
- * own value; a short one keeps the first 24 bits of the fraction,
- * truncated, as an STE of the long value would.  The text the constant was
- * written in has been rounded to a double on the way; s370_hfp.h's
- * conversion from text, which FORTRAN H's constants agree with, would
- * avoid that rounding, and the front end does not keep the text.  On
- * MVS the host's double is HFP already. */
-static void pli_s370_float_image(unsigned char *o, double d, int n) {
+ * point: n = 8 long, n = 4 short (pli_lower.h, image_float).  From the
+ * constant's own text when the front end has it (text: a source
+ * constant, a '-' before it when the INITIAL is negated), converted as
+ * the compiler converts every FLOAT constant (s370_hfp.h, as HI_FCONST);
+ * otherwise from the host's double, for a value the front end made or
+ * folded.  An IEEE double's 53 bits fit a long fraction's 56 exactly,
+ * so a long image is the double's own value and a short one its first
+ * 24 bits, truncated.  On MVS the host's double is HFP already. */
+static void pli_s370_float_image(unsigned char *o, double d, const char *text, int n) {
+    if (text) {
+        unsigned int th;
+        unsigned int tl;
+        int k;
+        if (hfp_from_text_n(text, &th, &tl, n == 8 ? 56 : 24) >= 0) {
+            for (k = 0; k < 4; k++) o[k] = (unsigned char)(th >> (24 - 8 * k));
+            if (n == 8) for (k = 0; k < 4; k++) o[4 + k] = (unsigned char)(tl >> (24 - 8 * k));
+            return;
+        }
+    }
 #ifdef __MVS__
     if (n == 8) memcpy(o, &d, 8);
     else memcpy(o, &d, 4);

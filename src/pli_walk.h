@@ -34,6 +34,11 @@
 #define TK_ENTRY   9
 #define TK_STRUCT 10   /* a structure or union: its Sym has the members */
 #define TK_PTR    11   /* POINTER: an address in a word */
+#define TK_AREA   12   /* AREA(n): a size word, a word in use, n bytes; len is n */
+#define TK_OFFSET 13   /* OFFSET(a): a word, from a's bytes */
+
+/* AREA's default size (G 1.5.2 item 26): PL/I (F)'s */
+#define AREA_DEFAULT 1000
 
 /* The maximum precisions -- G's N for each base and scale, the
  * implementation's (G 1.5.2 item 18): PL/I (F)'s, so a program within
@@ -90,6 +95,8 @@ static int ty_bytes(PTy t) {
     if (t.k == TK_FIXBIN) return t.p <= 15 ? 2 : 4;
     if (t.k == TK_FIXDEC) return dec_bytes(t);
     if (t.k == TK_PTR) return 4;
+    if (t.k == TK_OFFSET) return 4;
+    if (t.k == TK_AREA) return 8 + (t.len > 0 ? (t.len + 3) & ~3 : 0);
     if (t.k == TK_LABEL) return 8;
     if (t.k == TK_ENTRY) return 8;
     if (t.k == TK_FLTBIN) return t.p > 21 ? 8 : 4;
@@ -119,6 +126,8 @@ static void ty_name(PTy t, char *b) {
     case TK_LABEL: strcpy(b, "LABEL"); break;
     case TK_ENTRY: strcpy(b, "ENTRY"); break;
     case TK_PTR: strcpy(b, "POINTER"); break;
+    case TK_AREA: strcpy(b, "AREA"); break;
+    case TK_OFFSET: strcpy(b, "OFFSET"); break;
     case TK_STRUCT: strcpy(b, "a structure"); break;
     default: strcpy(b, "(no type)"); break;
     }
@@ -324,6 +333,26 @@ static void sym_type(Sym *s, Attr *a, int line) {
     }
     scale = (a->has & AT_FLOAT) ? AT_FLOAT : AT_FIXED;
     base = (a->has & AT_BINARY) ? AT_BINARY : AT_DECIMAL;
+    if (a->has & AT_AREA) {
+        int n;
+        memset(&s->ty, 0, sizeof(s->ty));
+        s->ty.k = TK_AREA;
+        n = AREA_DEFAULT;
+        if (a->lenstar) n = -1;
+        else if (a->lenx && !const_int(a->lenx, &n)) {
+            sprintf(m, "%s: an AREA size not a constant is not yet taken", s->name);
+            pl_error_at(line, m);
+            n = AREA_DEFAULT;
+        }
+        if (n < 0 && s->pidx < 0) { sprintf(m, "%s: AREA(*) is for a parameter", s->name); pl_error_at(line, m); n = AREA_DEFAULT; }
+        s->ty.len = n;
+        return;
+    }
+    if (a->has & AT_OFFSET) {
+        memset(&s->ty, 0, sizeof(s->ty));
+        s->ty.k = TK_OFFSET;
+        return;
+    }
     if (a->has & AT_LABEL) {
         memset(&s->ty, 0, sizeof(s->ty));
         s->ty.k = TK_LABEL;

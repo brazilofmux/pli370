@@ -214,8 +214,12 @@ time's semantics: scales aligned, quotient truncated, a zero positive,
 a result past its precision truncated (decimal overflow is masked on
 the guest; checked against the run time and SLOW-32).  What the work
 field cannot hold stays a call; `PLI_NO_DECIN=1` makes every one a
-call.  Still to do: the other decimal operations (comparison by CP,
-the conversions by CVD and CVB) in line.  FLOAT's conversions are
+call.  Then the comparison and the conversions to and from FIXED
+BINARY (`s370_dec_inline2`): CP on the operands aligned, its condition
+code made -1, 0 or 1 by BALR 15,0 and shifts, without a branch; CVD
+and SRP up; SRP down and CVB, for an integer part of nine digits at
+most (past that the run time, which wraps where CVB would trap).
+`tests/s370/decin.pli` holds them at their edges to G's answer.  FLOAT's conversions are
 exact on HFP: out through fort370's `f77dtoa.c`, in through
 `s370_hfp.h` (`runtime/port.py`); 204 values printed at six precisions
 on the guest match their exact decimal expansions rounded half up, and

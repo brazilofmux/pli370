@@ -2152,6 +2152,91 @@ static int s370_dec_inline(int i) {
     return 1;
 }
 
+/* pli370: an in-line decimal operation's integer result, in R15 as
+ * the call would have left it, to where the call's value lives */
+static void s370_dec_result(int i) {
+    if (bg_uses[i] == 0) return;
+    if (ra_reg[i] >= 0) { f_reset(); f_s(s370_r(ra_reg[i])); f_s(",15"); asm_ins("LR", s370_line, 2); }
+    else if (ra_spill_off[i] != 0) { f_reset(); f_s("15,"); f_s(s370_slot(i)); asm_ins("ST", s370_line, 4); }
+}
+
+/* pli370: the decimal comparison and conversions in line.
+ *   pli_dec_cmp(a, ad, b, bd): CP of the two aligned to one scale, and
+ *     its condition code made -1, 0 or 1 without a branch: BALR 15,0
+ *     leaves the code in R15's bits 2-3, and (cc >> 1) - (cc & 1) maps
+ *     0, 1 and 2 to 0, -1 and 1.
+ *   pli_int2dec(r, rd, v): CVD, SRP up to rd's scale, ZAP to it.
+ *   pli_dec2int(a, ad): SRP down (truncating), CVB, where the integer
+ *     part has nine digits at most: a larger one could pass CVB's reach,
+ *     a fixed-point-divide exception where the run time wraps. */
+static int s370_dec_inline2(int i, char *nm) {
+    int base;
+    int ad, bd, rd;
+    int pa, qa, pb, qb, la, lb, q;
+    base = h_cbase[i];
+    if (strcmp(nm, "pli_dec_cmp") == 0) {
+        if (h_val[i] != 4 || !s370_dec_const(h_carg[base + 1], &ad) || !s370_dec_const(h_carg[base + 3], &bd)) return 0;
+        pa = ad & 255; qa = (ad >> 8) & 255; pb = bd & 255; qb = (bd >> 8) & 255;
+        if (pa < 1 || pa > 15 || pb < 1 || pb > 15) return 0;
+        la = pa / 2 + 1; lb = pb / 2 + 1;
+        q = qa > qb ? qa : qb;
+        if (pa + q - qa > 30 || pb + q - qb > 30) return 0;
+        s370_dec_addr(14, base);
+        s370_dec_addr(15, base + 2);
+        if (qa == qb) { f_reset(); f_s("0("); f_n(la); f_s(",14),0("); f_n(lb); f_s(",15)"); asm_ins("CP", s370_line, 6); }
+        else {
+            f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(la); f_s(",14)"); asm_ins("ZAP", s370_line, 6);
+            if (q > qa) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(q - qa); f_s(",0"); asm_ins("SRP", s370_line, 6); }
+            f_reset(); s370_dec_w(16, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("ZAP", s370_line, 6);
+            if (q > qb) { f_reset(); s370_dec_w(16, 16); f_c(','); f_n(q - qb); f_s(",0"); asm_ins("SRP", s370_line, 6); }
+            f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_w(16, 16); asm_ins("CP", s370_line, 6);
+        }
+        asm_ins("BALR", "15,0", 2);
+        asm_ins("SRL", "15,28", 4);                 /* ILC and the code: 01cc */
+        f_reset(); f_s("15,"); f_s(s370_pool_f(3)); asm_ins("N", s370_line, 4);
+        asm_ins("LR", "14,15", 2);
+        asm_ins("SRL", "14,1", 4);                  /* cc >> 1 */
+        f_reset(); f_s("15,"); f_s(s370_pool_f(1)); asm_ins("N", s370_line, 4);
+        asm_ins("SR", "14,15", 2);                  /* - (cc & 1) */
+        asm_ins("LR", "15,14", 2);
+        s370_scache_clear();
+        s370_dec_result(i);
+        return 1;
+    }
+    if (strcmp(nm, "pli_int2dec") == 0) {
+        if (h_val[i] != 3 || !s370_dec_const(h_carg[base + 1], &rd)) return 0;
+        q = (rd >> 8) & 255;
+        if ((rd & 255) < 1 || (rd & 255) > 31 || q > 20) return 0;
+        s370_load_into(0, h_carg[base + 2]);
+        f_reset(); f_s("0,"); f_s(s370_hdr(S370_HDR_DWRK + 8)); asm_ins("CVD", s370_line, 4);
+        {   /* the first eight bytes of the 16-byte field zero: CVD gave the last eight */
+            char z[24];
+            strcpy(z, s370_hdr(S370_HDR_DWRK));
+            f_reset(); f_s(z); f_s("(8),"); f_s(z); asm_ins("XC", s370_line, 6);
+        }
+        if (q > 0) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(q); f_s(",0"); asm_ins("SRP", s370_line, 6); }
+        s370_dec_addr(1, base);
+        f_reset(); f_s("0("); f_n((rd & 255) / 2 + 1); f_s(",1),"); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
+        s370_scache_clear();
+        return 1;
+    }
+    if (strcmp(nm, "pli_dec2int") == 0) {
+        if (h_val[i] != 2 || !s370_dec_const(h_carg[base + 1], &ad)) return 0;
+        pa = ad & 255; qa = (ad >> 8) & 255;
+        if (pa < 1 || pa > 15 || pa - qa > 9) return 0;
+        la = pa / 2 + 1;
+        s370_dec_addr(14, base);
+        f_reset(); s370_dec_w(8, 8); f_s(",0("); f_n(la); f_s(",14)"); asm_ins("ZAP", s370_line, 6);
+        if (qa > 0) { f_reset(); s370_dec_w(8, 8); f_c(','); f_n(64 - qa); f_s(",0"); asm_ins("SRP", s370_line, 6); }
+        /* RX: the field's address alone -- "(8)" there would be an index register */
+        f_reset(); f_s("15,"); f_s(s370_hdr(S370_HDR_DWRK + 16)); asm_ins("CVB", s370_line, 4);
+        s370_scache_clear();
+        s370_dec_result(i);
+        return 1;
+    }
+    return 0;
+}
+
 static void s370_call(int i) {
     int n;
     int base;
@@ -2167,6 +2252,7 @@ static void s370_call(int i) {
     n = h_val[i];
     base = h_cbase[i];
     if (!callp && h_name[i] && strcmp(h_name[i], "pli_dec") == 0 && !getenv("PLI_NO_DECIN") && s370_dec_inline(i)) return;   /* pli370 */
+    if (!callp && h_name[i] && strncmp(h_name[i], "pli_", 4) == 0 && !getenv("PLI_NO_DECIN") && s370_dec_inline2(i, h_name[i])) return;
     if (!callp && h_name[i] && s370_crt_on() && s370_rt_is_c(h_name[i])) { s370_ccall(i); return; }
     if (!callp && h_name[i] && !s370_crt_on() && s370_io_runtime(i)) { s370_call_result(i); return; }
     /* s370_extname's buffer is static, and an argument that is itself a

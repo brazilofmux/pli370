@@ -1,0 +1,4 @@
+ /* EXPECT: has no data type */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL X STATIC;
+ END R;

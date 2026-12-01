@@ -1,0 +1,1139 @@
+/* pli_parse.h -- the PL/I parser: tokens to a tree.
+ *
+ * The whole translation unit is parsed before any of it is lowered: a
+ * PL/I name may be declared after the statement that uses it, a label
+ * after the GO TO that names it, a procedure after its CALL.  Section
+ * numbers are the standard's, X3.74-1987 (Subset G), cited "G 2.4.6".
+ *
+ * Statements have no reserved words.  pl_stmt decides what a statement
+ * is by looking ahead: an identifier followed by `=` (or a
+ * parenthesized list and then `=`, or a qualifier) is the target of an
+ * assignment, whatever its spelling; otherwise the first identifier is
+ * the keyword.
+ */
+
+/* --- The tree ------------------------------------------------------- */
+
+/* statements */
+#define S_PROC     1
+#define S_BEGIN    2
+#define S_DO       3
+#define S_IF       4
+#define S_SELECT   5
+#define S_WHEN     6
+#define S_DECL     7
+#define S_ASSIGN   8
+#define S_CALL     9
+#define S_RETURN  10
+#define S_GOTO    11
+#define S_PUT     12
+#define S_STOP    13
+#define S_NULL    14
+#define S_LEAVE   15
+/* expressions */
+#define E_NUM     20   /* s: the constant's text */
+#define E_STR     21   /* s, len */
+#define E_BSTR    22   /* s: 0s and 1s, len */
+#define E_REF     23   /* s: name; args (hasargs) */
+#define E_UN      24   /* op, x */
+#define E_BIN     25   /* op, x, y */
+
+/* DO forms (op of S_DO) */
+#define DO_SIMPLE  0   /* DO; */
+#define DO_LOOP    1   /* DO LOOP; */
+#define DO_WHILE   2   /* DO WHILE(...) UNTIL(...); */
+#define DO_SPEC    3   /* DO v = ... */
+
+/* PROCEDURE options (flags) */
+#define F_MAIN       1
+#define F_RECURSIVE  2
+
+typedef struct Ast Ast;
+typedef struct Attr Attr;
+typedef struct Decl Decl;
+typedef struct Blk Blk;
+
+struct Ast {
+    int   k;
+    int   line;
+    int   op;
+    char *s;
+    int   len;
+    Ast  *x, *y, *z;     /* operands; DO: x start, y TO, z BY; IF: x the test, y THEN */
+    Ast  *rep, *wh, *un; /* DO: REPEAT, WHILE, UNTIL */
+    Ast  *cv;            /* DO: the control variable */
+    Ast  *args;          /* reference: its subscripts or arguments; PROCEDURE: parameters */
+    int   hasargs;       /* a reference written with a parenthesized list */
+    Ast  *body;          /* group or block: its statements */
+    Ast  *els;           /* IF: ELSE unit; SELECT: OTHERWISE unit, hasargs if present */
+    Ast  *next;
+    char **lbl;          /* statement labels */
+    int   nlbl;
+    Decl *decls;         /* DECLARE */
+    Attr *ret;           /* PROCEDURE: RETURNS */
+    int   flags;         /* PROCEDURE: F_*; PUT: PAGE; SKIP given */
+    Blk  *blk;           /* PROCEDURE, BEGIN: the block, from sema */
+};
+
+/* --- Declarations --------------------------------------------------- */
+
+#define MAX_DIM 15
+
+/* storage classes */
+#define SC_NONE    0
+#define SC_AUTO    1
+#define SC_STATIC  2
+#define SC_BASED   3
+#define SC_PARAM   4
+
+/* attribute bits (Attr.has) */
+#define AT_FIXED     0x00001
+#define AT_FLOAT     0x00002
+#define AT_BINARY    0x00004
+#define AT_DECIMAL   0x00008
+#define AT_CHAR      0x00010
+#define AT_BIT       0x00020
+#define AT_VARYING   0x00040
+#define AT_NONVAR    0x00080
+#define AT_EXTERNAL  0x00100
+#define AT_INTERNAL  0x00200
+#define AT_BUILTIN   0x00400
+#define AT_ENTRY     0x00800
+#define AT_FILE      0x01000
+#define AT_PRINT     0x02000
+#define AT_LABEL     0x04000
+#define AT_POINTER   0x08000
+#define AT_ALIGNED   0x10000
+#define AT_UNALIGNED 0x20000
+#define AT_PREC      0x40000   /* a precision was given */
+#define AT_INIT      0x80000
+#define AT_RETURNS  0x100000
+#define AT_STREAM   0x200000
+#define AT_OUTPUT   0x400000
+#define AT_INPUT    0x800000
+
+struct Attr {
+    int   has;
+    int   p, q;          /* precision */
+    Ast  *lenx;          /* CHARACTER/BIT length; NULL with lenstar for (*) */
+    int   lenstar;
+    int   sc;            /* SC_* */
+    Ast  *init;          /* INITIAL items (via next): E_* or iteration nodes */
+    int   ndim;
+    Ast  *lo[MAX_DIM];   /* NULL: 1 */
+    Ast  *hi[MAX_DIM];
+    int   dimstar[MAX_DIM];
+    Attr *ret;           /* ENTRY ... RETURNS */
+    char *bad;           /* an attribute P1 does not take yet: its name */
+    char *badwhen;       /* ... and the milestone that takes it */
+};
+
+struct Decl {
+    char *name;
+    int   level;
+    int   line;
+    Attr  a;
+    Decl *next;
+};
+
+/* an iteration factor in INITIAL: (n) item, or (n)(item, ...) */
+#define E_ITER    26   /* x: the factor (NULL for *), args: the items */
+
+/* --- Diagnostics ---------------------------------------------------- */
+
+static int pl_nerr;
+static char *pl_inname;
+
+static void pl_msg_at(int line, char *kind, char *msg) {
+    char b[32];
+    fdputs(pl_inname, 2);
+    fdputc(':', 2);
+    sprintf(b, "%d", line);
+    fdputs(b, 2);
+    fdputs(": ", 2);
+    fdputs(kind, 2);
+    fdputs(msg, 2);
+    fdputc('\n', 2);
+}
+
+static void pl_error_at(int line, char *msg) {
+    pl_msg_at(line, "", msg);
+    pl_nerr = pl_nerr + 1;
+}
+
+static void pl_lex_error(int line, char *msg) { pl_error_at(line, msg); }
+
+/* --- Token cursor --------------------------------------------------- */
+
+static int tp;   /* the current token's index */
+
+static int tk(void) { return tk_kind[tp]; }
+static int tk_at(int i) { return i < tk_n ? tk_kind[i] : T_EOF; }
+static int tline(void) { return tk_line[tp]; }
+static void adv(void) { if (tk_kind[tp] != T_EOF) tp = tp + 1; }
+static void p_error(char *msg) { pl_error_at(tline(), msg); }
+
+/* the current token is the identifier w (or its abbreviation a) */
+static int is_kw(char *w) { return tk() == T_ID && strcmp(tk_s[tp], w) == 0; }
+static int is_kw2(char *w, char *a) { return tk() == T_ID && (strcmp(tk_s[tp], w) == 0 || (a && strcmp(tk_s[tp], a) == 0)); }
+static int kw_at(int i, char *w) { return tk_at(i) == T_ID && strcmp(tk_s[i], w) == 0; }
+
+static int accept(int k) {
+    if (tk() == k) { adv(); return 1; }
+    return 0;
+}
+
+static int expect(int k, char *what) {
+    char m[128];
+    if (accept(k)) return 1;
+    sprintf(m, "expected %s", what);
+    p_error(m);
+    return 0;
+}
+
+/* Skip to just past the next `;` at this nesting level (error recovery). */
+static void skip_stmt(void) {
+    int depth;
+    depth = 0;
+    while (tk() != T_EOF) {
+        if (tk() == T_LP) depth = depth + 1;
+        else if (tk() == T_RP && depth > 0) depth = depth - 1;
+        else if (tk() == T_SEMI && depth == 0) { adv(); return; }
+        adv();
+    }
+}
+
+/* the index just past the parenthesized list opening at i */
+static int match_paren(int i) {
+    int depth;
+    depth = 0;
+    while (tk_at(i) != T_EOF) {
+        if (tk_at(i) == T_LP) depth = depth + 1;
+        else if (tk_at(i) == T_RP) { depth = depth - 1; if (depth == 0) return i + 1; }
+        else if (tk_at(i) == T_SEMI) return i;
+        i = i + 1;
+    }
+    return i;
+}
+
+static Ast *new_ast(int k, int line) {
+    Ast *a;
+    a = calloc(1, sizeof(Ast));
+    if (!a) { fdputs("pli: out of memory\n", 2); exit(1); }
+    a->k = k;
+    a->line = line;
+    return a;
+}
+
+/* --- Expressions (G 2.4.21, CH154-CH178) ---------------------------- */
+
+static Ast *p_expr(void);
+
+static Ast *p_list_after_lp(void) {
+    /* the current token follows a `(`: a comma list up to `)` */
+    Ast *first;
+    Ast *last;
+    Ast *e;
+    first = NULL;
+    last = NULL;
+    if (accept(T_RP)) return NULL;
+    for (;;) {
+        if (tk() == T_STAR && (tk_at(tp + 1) == T_COMMA || tk_at(tp + 1) == T_RP)) {
+            /* an asterisk argument: a cross-section, P2's */
+            e = new_ast(E_REF, tline());
+            e->s = "*";
+            adv();
+        } else e = p_expr();
+        if (!e) return first;
+        if (last) last->next = e; else first = e;
+        last = e;
+        if (accept(T_COMMA)) continue;
+        expect(T_RP, ")");
+        return first;
+    }
+}
+
+static Ast *p_ref(void) {
+    Ast *r;
+    r = new_ast(E_REF, tline());
+    r->s = tk_s[tp];
+    adv();
+    if (tk() == T_LP) {
+        adv();
+        r->hasargs = 1;
+        r->args = p_list_after_lp();
+    }
+    if (tk() == T_DOT || tk() == T_ARROW) {
+        p_error("structure qualification and locators are not yet taken (P2, P3)");
+    }
+    return r;
+}
+
+static Ast *p_primary(void) {
+    Ast *e;
+    int line;
+    line = tline();
+    if (tk() == T_NUM) {
+        e = new_ast(E_NUM, line);
+        e->s = tk_s[tp];
+        adv();
+        return e;
+    }
+    if (tk() == T_STR || tk() == T_BSTR) {
+        e = new_ast(tk() == T_STR ? E_STR : E_BSTR, line);
+        e->s = tk_s[tp];
+        e->len = tk_len[tp];
+        adv();
+        return e;
+    }
+    if (tk() == T_ID) return p_ref();
+    if (accept(T_LP)) {
+        e = p_expr();
+        expect(T_RP, ")");
+        if (e) e->flags |= 4;      /* parenthesized: an argument so is a dummy */
+        return e;
+    }
+    p_error("expected an expression");
+    return NULL;
+}
+
+static Ast *mk_bin(int op, Ast *x, Ast *y, int line) {
+    Ast *e;
+    e = new_ast(E_BIN, line);
+    e->op = op;
+    e->x = x;
+    e->y = y;
+    return e;
+}
+
+/* expression-two: prefix operators, and ** (right to left) */
+static Ast *p_e2(void) {
+    Ast *e;
+    int line;
+    line = tline();
+    if (tk() == T_PLUS || tk() == T_MINUS || tk() == T_NOT) {
+        int op;
+        op = tk();
+        adv();
+        e = new_ast(E_UN, line);
+        e->op = op;
+        e->x = p_e2();
+        return e;
+    }
+    e = p_primary();
+    if (tk() == T_POWER) {
+        adv();
+        return mk_bin(T_POWER, e, p_e2(), line);
+    }
+    return e;
+}
+
+static Ast *p_e3(void) {
+    Ast *e;
+    e = p_e2();
+    while (tk() == T_STAR || tk() == T_SLASH) {
+        int op;
+        int line;
+        op = tk(); line = tline(); adv();
+        e = mk_bin(op, e, p_e2(), line);
+    }
+    return e;
+}
+
+static Ast *p_e4(void) {
+    Ast *e;
+    e = p_e3();
+    while (tk() == T_PLUS || tk() == T_MINUS) {
+        int op;
+        int line;
+        op = tk(); line = tline(); adv();
+        e = mk_bin(op, e, p_e3(), line);
+    }
+    return e;
+}
+
+static Ast *p_e5(void) {
+    Ast *e;
+    e = p_e4();
+    while (tk() == T_CAT) {
+        int line;
+        line = tline(); adv();
+        e = mk_bin(T_CAT, e, p_e4(), line);
+    }
+    return e;
+}
+
+static int is_cmp(int k) {
+    return k == T_EQ || k == T_NE || k == T_LT || k == T_GT || k == T_LE ||
+           k == T_GE || k == T_NLT || k == T_NGT;
+}
+
+static Ast *p_e6(void) {
+    Ast *e;
+    e = p_e5();
+    while (is_cmp(tk())) {
+        int op;
+        int line;
+        op = tk(); line = tline(); adv();
+        e = mk_bin(op, e, p_e5(), line);
+    }
+    return e;
+}
+
+static Ast *p_e7(void) {
+    Ast *e;
+    e = p_e6();
+    while (tk() == T_AND) {
+        int line;
+        line = tline(); adv();
+        e = mk_bin(T_AND, e, p_e6(), line);
+    }
+    return e;
+}
+
+/* expression-eight: | and binary ^ (exclusive or) */
+static Ast *p_e8(void) {
+    Ast *e;
+    e = p_e7();
+    while (tk() == T_OR || tk() == T_NOT) {
+        int op;
+        int line;
+        op = tk(); line = tline(); adv();
+        e = mk_bin(op, e, p_e7(), line);
+    }
+    return e;
+}
+
+static Ast *p_e9(void) {
+    Ast *e;
+    e = p_e8();
+    while (tk() == T_ANDTHEN) {
+        int line;
+        line = tline(); adv();
+        e = mk_bin(T_ANDTHEN, e, p_e8(), line);
+    }
+    return e;
+}
+
+static Ast *p_expr(void) {
+    Ast *e;
+    e = p_e9();
+    while (tk() == T_ORELSE) {
+        int line;
+        line = tline(); adv();
+        e = mk_bin(T_ORELSE, e, p_e9(), line);
+    }
+    return e;
+}
+
+/* --- Attributes (G 2.4.11) ------------------------------------------ */
+
+static void at_bad(Attr *a, char *name, char *when) {
+    if (!a->bad) { a->bad = name; a->badwhen = when; }
+}
+
+/* (p) or (p,q) after FIXED/FLOAT/BINARY/DECIMAL/PRECISION */
+static int p_int_tok(int *v) {
+    int neg;
+    neg = 0;
+    if (accept(T_MINUS)) neg = 1;
+    else accept(T_PLUS);
+    if (tk() != T_NUM || strchr(tk_s[tp], '.') || strchr(tk_s[tp], 'E') || strchr(tk_s[tp], 'e')) {
+        p_error("expected an integer");
+        return 0;
+    }
+    *v = atoi(tk_s[tp]);
+    if (neg) *v = -*v;
+    adv();
+    return 1;
+}
+
+static void p_precision(Attr *a) {
+    if (tk() != T_LP) return;
+    adv();
+    if (!p_int_tok(&a->p)) { skip_stmt(); return; }
+    a->q = 0;
+    if (accept(T_COMMA)) p_int_tok(&a->q);
+    a->has |= AT_PREC;
+    expect(T_RP, ")");
+}
+
+static void p_attrs(Attr *a);
+
+/* ENTRY(descriptors) and RETURNS(descriptor): P1 takes RETURNS */
+static Attr *p_returns(void) {
+    Attr *r;
+    r = calloc(1, sizeof(Attr));
+    if (!r) { fdputs("pli: out of memory\n", 2); exit(1); }
+    expect(T_LP, "( after RETURNS");
+    p_attrs(r);
+    expect(T_RP, ")");
+    return r;
+}
+
+/* INITIAL (G CH50-CH55): items, iteration factors, (*) */
+static Ast *p_init_items(void) {
+    Ast *first;
+    Ast *last;
+    Ast *e;
+    first = NULL;
+    last = NULL;
+    for (;;) {
+        int line;
+        line = tline();
+        if (tk() == T_LP) {
+            /* (factor) item or (factor)(items) -- or a parenthesized
+             * expression, which G allows as an item */
+            int j;
+            j = match_paren(tp);
+            if (tk_at(j) != T_COMMA && tk_at(j) != T_RP) {
+                e = new_ast(E_ITER, line);
+                adv();
+                if (tk() == T_STAR) { adv(); e->x = NULL; }
+                else e->x = p_expr();
+                expect(T_RP, ")");
+                if (accept(T_LP)) e->args = p_init_items();
+                else if (tk() == T_STAR) { adv(); e->args = NULL; }
+                else e->args = p_e2();
+            } else e = p_expr();
+        } else if (tk() == T_STAR) {
+            e = new_ast(E_REF, line);
+            e->s = "*";
+            adv();
+        } else e = p_expr();
+        if (!e) return first;
+        if (last) last->next = e; else first = e;
+        last = e;
+        if (accept(T_COMMA)) continue;
+        expect(T_RP, ")");
+        return first;
+    }
+}
+
+static void p_dims(Attr *a) {
+    /* the current token is `(`: bound pairs */
+    adv();
+    for (;;) {
+        Ast *e;
+        if (a->ndim >= MAX_DIM) { p_error("more than 15 dimensions"); skip_stmt(); return; }
+        if (tk() == T_STAR) {
+            adv();
+            a->dimstar[a->ndim] = 1;
+            a->lo[a->ndim] = NULL;
+            a->hi[a->ndim] = NULL;
+        } else {
+            e = p_expr();
+            if (accept(T_COLON)) {
+                a->lo[a->ndim] = e;
+                a->hi[a->ndim] = p_expr();
+            } else {
+                a->lo[a->ndim] = NULL;
+                a->hi[a->ndim] = e;
+            }
+        }
+        if (is_kw("REFER")) { at_bad(a, "REFER", "P3"); adv(); if (tk() == T_LP) tp = match_paren(tp); }
+        a->ndim = a->ndim + 1;
+        if (accept(T_COMMA)) continue;
+        expect(T_RP, ")");
+        return;
+    }
+}
+
+static void p_attrs(Attr *a) {
+    for (;;) {
+        if (tk() != T_ID) {
+            if (tk() == T_LP && a->ndim == 0) { p_dims(a); continue; }
+            return;
+        }
+        if (is_kw("FIXED")) { adv(); a->has |= AT_FIXED; p_precision(a); }
+        else if (is_kw("FLOAT")) { adv(); a->has |= AT_FLOAT; p_precision(a); }
+        else if (is_kw2("BINARY", "BIN")) { adv(); a->has |= AT_BINARY; p_precision(a); }
+        else if (is_kw2("DECIMAL", "DEC")) { adv(); a->has |= AT_DECIMAL; p_precision(a); }
+        else if (is_kw2("PRECISION", "PREC")) { adv(); p_precision(a); }
+        else if (is_kw2("CHARACTER", "CHAR") || is_kw("BIT")) {
+            a->has |= is_kw("BIT") ? AT_BIT : AT_CHAR;
+            adv();
+            if (accept(T_LP)) {
+                if (tk() == T_STAR && tk_at(tp + 1) == T_RP) { adv(); a->lenstar = 1; }
+                else a->lenx = p_expr();
+                expect(T_RP, ")");
+            }
+        }
+        else if (is_kw2("VARYING", "VAR")) { adv(); a->has |= AT_VARYING; }
+        else if (is_kw2("NONVARYING", "NONVAR")) { adv(); a->has |= AT_NONVAR; }
+        else if (is_kw2("AUTOMATIC", "AUTO")) { adv(); a->sc = SC_AUTO; }
+        else if (is_kw("STATIC")) { adv(); a->sc = SC_STATIC; }
+        else if (is_kw("BASED")) { adv(); a->sc = SC_BASED; at_bad(a, "BASED", "P3"); if (tk() == T_LP) tp = match_paren(tp); }
+        else if (is_kw2("PARAMETER", "PARM")) { adv(); a->sc = SC_PARAM; }
+        else if (is_kw2("EXTERNAL", "EXT")) {
+            adv(); a->has |= AT_EXTERNAL;
+            if (tk() == T_LP) { at_bad(a, "EXTERNAL('name')", "P3"); tp = match_paren(tp); }
+        }
+        else if (is_kw2("INTERNAL", "INT")) { adv(); a->has |= AT_INTERNAL; }
+        else if (is_kw("BUILTIN")) { adv(); a->has |= AT_BUILTIN; }
+        else if (is_kw("ENTRY")) {
+            adv(); a->has |= AT_ENTRY;
+            at_bad(a, "ENTRY declarations", "P3");
+            if (tk() == T_LP) tp = match_paren(tp);
+        }
+        else if (is_kw("RETURNS")) { adv(); a->has |= AT_RETURNS; a->ret = p_returns(); }
+        else if (is_kw("FILE")) { adv(); a->has |= AT_FILE; }
+        else if (is_kw("PRINT")) { adv(); a->has |= AT_PRINT; }
+        else if (is_kw("STREAM")) { adv(); a->has |= AT_STREAM; }
+        else if (is_kw("OUTPUT")) { adv(); a->has |= AT_OUTPUT; }
+        else if (is_kw("INPUT")) { adv(); a->has |= AT_INPUT; }
+        else if (is_kw("LABEL")) { adv(); a->has |= AT_LABEL; at_bad(a, "LABEL variables", "P3"); }
+        else if (is_kw2("POINTER", "PTR")) { adv(); a->has |= AT_POINTER; at_bad(a, "POINTER", "P3"); }
+        else if (is_kw("ALIGNED")) { adv(); a->has |= AT_ALIGNED; }
+        else if (is_kw2("UNALIGNED", "UNAL")) { adv(); a->has |= AT_UNALIGNED; }
+        else if (is_kw2("INITIAL", "INIT")) {
+            adv();
+            a->has |= AT_INIT;
+            if (expect(T_LP, "( after INITIAL")) a->init = p_init_items();
+        }
+        else if (is_kw2("DIMENSION", "DIM")) { adv(); if (tk() == T_LP) p_dims(a); }
+        else if (is_kw2("DEFINED", "DEF")) { adv(); at_bad(a, "DEFINED", "P3"); if (tk() == T_LP) tp = match_paren(tp); }
+        else if (is_kw2("PICTURE", "PIC")) { adv(); at_bad(a, "PICTURE", "P2"); if (tk() == T_STR) adv(); }
+        else if (is_kw("CONTROLLED") || is_kw("CTL")) { at_bad(a, "CONTROLLED (not Subset G: G App. D.5.3)", NULL); adv(); }
+        else if (is_kw("COMPLEX") || is_kw("CPLX")) { at_bad(a, "COMPLEX (not Subset G: G App. D.5.3)", NULL); adv(); }
+        else if (is_kw("LIKE")) { at_bad(a, "LIKE (not Subset G: G App. D.5.3)", NULL); adv(); if (tk() == T_ID) adv(); }
+        else if (is_kw("REAL")) { adv(); }
+        else if (is_kw("AREA") || is_kw("OFFSET") || is_kw("UNION") || is_kw("CONDITION") ||
+                 is_kw("COND") || is_kw("FORMAT") || is_kw("ENVIRONMENT") || is_kw("ENV") ||
+                 is_kw("RECORD") || is_kw("KEYED") || is_kw("DIRECT") || is_kw("SEQUENTIAL") ||
+                 is_kw("SEQL") || is_kw("UPDATE") || is_kw("RESERVED") || is_kw("VALUE") ||
+                 is_kw("OPTIONS") || is_kw("NONPRINT")) {
+            at_bad(a, tk_s[tp], "a later milestone");
+            adv();
+            if (tk() == T_LP) tp = match_paren(tp);
+        }
+        else return;
+    }
+}
+
+/* One declaration (G CH27), its factored attributes applied: a list
+ * `(A, B) attrs` declares each with the attributes after the list on
+ * top of its own. */
+static void merge_attr(Attr *into, Attr *from) {
+    int i;
+    into->has |= from->has;
+    if (from->has & AT_PREC) { into->p = from->p; into->q = from->q; }
+    if (from->lenx || from->lenstar) { into->lenx = from->lenx; into->lenstar = from->lenstar; }
+    if (from->sc) into->sc = from->sc;
+    if (from->init) into->init = from->init;
+    if (from->ret) into->ret = from->ret;
+    if (from->ndim && !into->ndim) {
+        into->ndim = from->ndim;
+        for (i = 0; i < from->ndim; i++) {
+            into->lo[i] = from->lo[i]; into->hi[i] = from->hi[i]; into->dimstar[i] = from->dimstar[i];
+        }
+    }
+    if (from->bad && !into->bad) { into->bad = from->bad; into->badwhen = from->badwhen; }
+}
+
+static Decl *p_declaration(Decl **tail) {
+    int level;
+    Decl *first;
+    Decl *d;
+    level = 0;
+    if (tk() == T_NUM) {
+        level = atoi(tk_s[tp]);
+        adv();
+    }
+    if (accept(T_LP)) {
+        Decl *in;
+        Decl *q;
+        Decl *intail;
+        Attr outer;
+        in = NULL;
+        intail = NULL;
+        for (;;) {
+            Decl *one;
+            one = p_declaration(&intail);
+            if (!in) in = one;
+            if (!one) break;
+            if (accept(T_COMMA)) continue;
+            expect(T_RP, ")");
+            break;
+        }
+        memset(&outer, 0, sizeof(outer));
+        p_attrs(&outer);
+        for (q = in; q; q = q->next) {
+            merge_attr(&q->a, &outer);
+            if (level && !q->level) q->level = level;
+        }
+        if (in) {
+            if (*tail) (*tail)->next = in;
+            *tail = intail;
+        }
+        return in;
+    }
+    if (tk() != T_ID) { p_error("expected a name to declare"); return NULL; }
+    d = calloc(1, sizeof(Decl));
+    if (!d) { fdputs("pli: out of memory\n", 2); exit(1); }
+    d->name = tk_s[tp];
+    d->line = tline();
+    d->level = level;
+    adv();
+    if (tk() == T_LP) p_dims(&d->a);
+    p_attrs(&d->a);
+    first = d;
+    if (*tail) (*tail)->next = d;
+    *tail = d;
+    return first;
+}
+
+static Ast *p_declare(int line) {
+    Ast *s;
+    Decl *tail;
+    s = new_ast(S_DECL, line);
+    tail = NULL;
+    for (;;) {
+        Decl *d;
+        d = p_declaration(&tail);
+        if (!s->decls) s->decls = d;
+        if (!d) { skip_stmt(); return s; }
+        if (accept(T_COMMA)) continue;
+        break;
+    }
+    if (!accept(T_SEMI)) {
+        p_error("expected , or ; in DECLARE (an attribute not known?)");
+        skip_stmt();
+    }
+    return s;
+}
+
+/* --- Statements ----------------------------------------------------- */
+
+static Ast *p_stmt(void);
+
+/* statements up to the END that closes the group or block `owner`;
+ * END's label, if any, must name it (G App. D.1.1: one END closes
+ * one group) */
+static Ast *p_body(Ast *owner) {
+    Ast *first;
+    Ast *last;
+    Ast *s;
+    first = NULL;
+    last = NULL;
+    for (;;) {
+        if (tk() == T_EOF) {
+            pl_error_at(owner->line, "no END for this group or block");
+            return first;
+        }
+        if (is_kw("END") && (tk_at(tp + 1) == T_SEMI || (tk_at(tp + 1) == T_ID && tk_at(tp + 2) == T_SEMI))) {
+            adv();
+            if (tk() == T_ID) {
+                if (owner->nlbl == 0 || strcmp(owner->lbl[0], tk_s[tp]) != 0) {
+                    char m[160];
+                    sprintf(m, "END %s does not close the group or block of line %d", tk_s[tp], owner->line);
+                    p_error(m);
+                }
+                adv();
+            }
+            expect(T_SEMI, ";");
+            return first;
+        }
+        s = p_stmt();
+        if (!s) continue;
+        if (last) last->next = s; else first = s;
+        last = s;
+    }
+}
+
+static Ast *p_do(int line) {
+    Ast *s;
+    s = new_ast(S_DO, line);
+    if (accept(T_SEMI)) { s->op = DO_SIMPLE; return s; }
+    if (is_kw("LOOP") && tk_at(tp + 1) == T_SEMI) {
+        adv(); adv();
+        s->op = DO_LOOP;
+        return s;
+    }
+    if (is_kw("FOREVER") && tk_at(tp + 1) == T_SEMI) {
+        p_error("DO FOREVER is not Subset G: G spells it DO LOOP");
+        adv(); adv();
+        s->op = DO_LOOP;
+        return s;
+    }
+    if ((is_kw("WHILE") || is_kw("UNTIL")) && tk_at(tp + 1) == T_LP) {
+        s->op = DO_WHILE;
+    } else {
+        s->op = DO_SPEC;
+        if (tk() != T_ID) { p_error("expected a control variable"); skip_stmt(); return s; }
+        s->cv = p_ref();
+        if (!expect(T_EQ, "= in DO")) { skip_stmt(); return s; }
+        s->x = p_expr();
+        if (is_kw("TO")) { adv(); s->y = p_expr(); if (is_kw("BY")) { adv(); s->z = p_expr(); } }
+        else if (is_kw("BY")) { adv(); s->z = p_expr(); if (is_kw("TO")) { adv(); s->y = p_expr(); } }
+        else if (is_kw("REPEAT")) { adv(); s->rep = p_expr(); }
+    }
+    for (;;) {
+        if (is_kw("WHILE") && !s->wh) {
+            adv();
+            if (expect(T_LP, "( after WHILE")) { s->wh = p_expr(); expect(T_RP, ")"); }
+        } else if (is_kw("UNTIL") && !s->un) {
+            adv();
+            if (expect(T_LP, "( after UNTIL")) { s->un = p_expr(); expect(T_RP, ")"); }
+        } else break;
+    }
+    if (tk() == T_COMMA) {
+        p_error("a DO with several specifications is not Subset G (G App. D.2.1)");
+        skip_stmt();
+        return s;
+    }
+    if (!expect(T_SEMI, "; at the end of DO")) skip_stmt();
+    return s;
+}
+
+/* PUT [FILE(f)] [PAGE] [SKIP[(n)]] [LINE(n)] [LIST(items)] in any order */
+static Ast *p_put(int line) {
+    Ast *s;
+    s = new_ast(S_PUT, line);
+    for (;;) {
+        if (accept(T_SEMI)) return s;
+        if (is_kw("FILE") && tk_at(tp + 1) == T_LP) {
+            adv(); adv();
+            if (tk() == T_ID) s->x = p_ref(); else p_error("expected a file name");
+            expect(T_RP, ")");
+        } else if (is_kw("PAGE")) {
+            adv();
+            s->flags |= 1;
+        } else if (is_kw("SKIP")) {
+            adv();
+            s->flags |= 2;
+            if (accept(T_LP)) { s->y = p_expr(); expect(T_RP, ")"); }
+        } else if (is_kw("LINE") && tk_at(tp + 1) == T_LP) {
+            adv(); adv();
+            s->z = p_expr();
+            expect(T_RP, ")");
+        } else if (is_kw("LIST") && tk_at(tp + 1) == T_LP) {
+            adv(); adv();
+            s->args = p_list_after_lp();
+            s->hasargs = 1;
+        } else if (is_kw("EDIT")) {
+            p_error("PUT EDIT is not yet taken (P5)");
+            skip_stmt();
+            return s;
+        } else if (is_kw("DATA")) {
+            p_error("PUT DATA is not Subset G (G App. D.4.3)");
+            skip_stmt();
+            return s;
+        } else if (is_kw("STRING")) {
+            p_error("PUT STRING is not yet taken (P5)");
+            skip_stmt();
+            return s;
+        } else {
+            p_error("expected FILE, PAGE, SKIP, LINE or LIST in PUT");
+            skip_stmt();
+            return s;
+        }
+    }
+}
+
+/* PROCEDURE [(params)] [OPTIONS(...)] [RECURSIVE] [RETURNS(...)]; */
+static Ast *p_proc(int line, char **lbl, int nlbl) {
+    Ast *s;
+    Ast *last;
+    s = new_ast(S_PROC, line);
+    s->lbl = lbl;
+    s->nlbl = nlbl;
+    last = NULL;
+    if (accept(T_LP)) {
+        for (;;) {
+            Ast *pa;
+            if (tk() != T_ID) { p_error("expected a parameter name"); break; }
+            pa = new_ast(E_REF, tline());
+            pa->s = tk_s[tp];
+            adv();
+            if (last) last->next = pa; else s->args = pa;
+            last = pa;
+            if (accept(T_COMMA)) continue;
+            break;
+        }
+        expect(T_RP, ")");
+    }
+    for (;;) {
+        if (is_kw("OPTIONS") && tk_at(tp + 1) == T_LP) {
+            adv(); adv();
+            while (tk() != T_RP && tk() != T_EOF && tk() != T_SEMI) {
+                if (is_kw("MAIN")) s->flags |= F_MAIN;
+                else if (tk() == T_ID) {
+                    char m[160];
+                    sprintf(m, "OPTIONS(%s) is not known; ignored", tk_s[tp]);
+                    pl_msg_at(tline(), "warning: ", m);
+                }
+                adv();
+                accept(T_COMMA);
+            }
+            expect(T_RP, ")");
+        } else if (is_kw("RECURSIVE")) {
+            adv(); s->flags |= F_RECURSIVE;
+        } else if (is_kw("NONRECURSIVE")) {
+            adv();
+        } else if (is_kw("RETURNS")) {
+            adv();
+            s->ret = p_returns();
+        } else if (is_kw2("EXTERNAL", "EXT")) {
+            p_error("EXTERNAL on PROCEDURE is not yet taken (P3)");
+            adv();
+            if (tk() == T_LP) tp = match_paren(tp);
+        } else break;
+    }
+    if (!expect(T_SEMI, "; after PROCEDURE")) skip_stmt();
+    s->body = p_body(s);
+    return s;
+}
+
+/* An IF's THEN or ELSE unit: one statement, compound ones whole. */
+static Ast *p_unit(void) {
+    Ast *s;
+    s = p_stmt();
+    if (!s) s = new_ast(S_NULL, tline());
+    return s;
+}
+
+static Ast *p_if(int line) {
+    Ast *s;
+    s = new_ast(S_IF, line);
+    s->x = p_expr();
+    if (!is_kw("THEN")) { p_error("expected THEN"); skip_stmt(); return s; }
+    adv();
+    s->y = p_unit();
+    if (is_kw("ELSE")) {
+        adv();
+        s->els = p_unit();
+    }
+    return s;
+}
+
+static Ast *p_select(Ast *s) {
+    /* SELECT [(e)]; WHEN(...) unit ... [OTHERWISE unit] END; */
+    Ast *last;
+    if (accept(T_LP)) { s->x = p_expr(); expect(T_RP, ")"); }
+    if (!expect(T_SEMI, "; after SELECT")) skip_stmt();
+    last = NULL;
+    for (;;) {
+        if (is_kw("WHEN")) {
+            Ast *w;
+            w = new_ast(S_WHEN, tline());
+            adv();
+            if (is_kw("ANY")) { w->op = 1; adv(); }
+            else if (is_kw("ALL")) { w->op = 2; adv(); }
+            if (expect(T_LP, "( after WHEN")) w->args = p_list_after_lp();
+            w->y = p_unit();
+            if (last) last->next = w; else s->body = w;
+            last = w;
+        } else if (is_kw("OTHERWISE") || is_kw("OTHER")) {
+            if (is_kw("OTHER")) p_error("OTHER is not Subset G's spelling: OTHERWISE");
+            adv();
+            s->els = p_unit();
+            s->hasargs = 1;
+        } else break;
+    }
+    if (is_kw("END")) {
+        adv();
+        if (tk() == T_ID) {
+            if (s->nlbl == 0 || strcmp(s->lbl[0], tk_s[tp]) != 0) p_error("END's label does not name this SELECT");
+            adv();
+        }
+        expect(T_SEMI, ";");
+    } else {
+        p_error("expected WHEN, OTHERWISE or END in SELECT");
+        skip_stmt();
+    }
+    return s;
+}
+
+/* Is the statement at the cursor an assignment?  Its first token is an
+ * identifier; skip a parenthesized list and qualifiers and look for `=`. */
+static int is_assignment(void) {
+    int i;
+    i = tp + 1;
+    if (tk_at(i) == T_LP) i = match_paren(i);
+    while (tk_at(i) == T_DOT || tk_at(i) == T_ARROW) {
+        i = i + 1;
+        if (tk_at(i) == T_ID) i = i + 1;
+        if (tk_at(i) == T_LP) i = match_paren(i);
+    }
+    if (tk_at(i) == T_COMMA) return 1;   /* A, B = ...: refused as an assignment */
+    if (tk_at(i) != T_EQ) return 0;
+    /* IF (A) = B THEN ...: an IF all the same */
+    if (is_kw("IF")) {
+        int j;
+        int depth;
+        depth = 0;
+        for (j = tp + 1; tk_at(j) != T_SEMI && tk_at(j) != T_EOF; j++) {
+            if (tk_at(j) == T_LP) depth = depth + 1;
+            else if (tk_at(j) == T_RP) depth = depth - 1;
+            else if (depth == 0 && kw_at(j, "THEN")) return 0;
+        }
+    }
+    return 1;
+}
+
+static Ast *p_stmt(void) {
+    Ast *s;
+    char **lbl;
+    int nlbl;
+    int line;
+
+    /* labels (G CH23): one per statement in G, App. D.1.1 */
+    lbl = NULL;
+    nlbl = 0;
+    line = tline();
+    while (tk() == T_ID && tk_at(tp + 1) == T_COLON) {
+        lbl = realloc(lbl, (size_t)(nlbl + 1) * sizeof(char *));
+        lbl[nlbl] = tk_s[tp];
+        nlbl = nlbl + 1;
+        adv(); adv();
+    }
+    if (nlbl > 1) pl_error_at(line, "a statement has one label in Subset G (G App. D.1.1)");
+    if (tk() == T_LP) {
+        int j;
+        j = match_paren(tp);
+        if (tk_at(j) == T_COLON) {
+            p_error("condition prefixes are not yet taken (P4)");
+            tp = j + 1;
+            return p_stmt();
+        }
+    }
+    line = tline();
+    if (tk() == T_SEMI) {
+        adv();
+        s = new_ast(S_NULL, line);
+    } else if (tk() == T_PCT) {
+        p_error("%INCLUDE is not yet taken (P6); %REPLACE is not Subset G");
+        skip_stmt();
+        return NULL;
+    } else if (tk() != T_ID) {
+        p_error("expected a statement");
+        skip_stmt();
+        return NULL;
+    } else if (is_assignment()) {
+        s = new_ast(S_ASSIGN, line);
+        s->x = p_ref();
+        if (tk() == T_COMMA) {
+            p_error("an assignment has one target in Subset G (G App. D.3.1)");
+            skip_stmt();
+            return s;
+        }
+        expect(T_EQ, "=");
+        s->y = p_expr();
+        if (accept(T_COMMA) && is_kw("BY")) {
+            p_error("BY NAME is not Subset G (G App. D.3.3)");
+            skip_stmt();
+            return s;
+        }
+        if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw2("PROCEDURE", "PROC")) {
+        adv();
+        s = p_proc(line, lbl, nlbl);
+    } else if (is_kw("BEGIN")) {
+        adv();
+        if (is_kw("OPTIONS")) { adv(); if (tk() == T_LP) tp = match_paren(tp); }
+        if (!expect(T_SEMI, "; after BEGIN")) skip_stmt();
+        s = new_ast(S_BEGIN, line);
+        s->lbl = lbl; s->nlbl = nlbl;
+        s->body = p_body(s);
+        return s;
+    } else if (is_kw("DO")) {
+        adv();
+        s = p_do(line);
+        s->lbl = lbl; s->nlbl = nlbl;
+        s->body = p_body(s);
+        return s;
+    } else if (is_kw("SELECT")) {
+        adv();
+        s = new_ast(S_SELECT, line);
+        s->lbl = lbl; s->nlbl = nlbl;
+        return p_select(s);
+    } else if (is_kw("IF")) {
+        adv();
+        s = p_if(line);
+    } else if (is_kw2("DECLARE", "DCL")) {
+        adv();
+        if (nlbl) pl_error_at(line, "a DECLARE has no label (G App. D.1.1)");
+        s = p_declare(line);
+    } else if (is_kw("CALL")) {
+        adv();
+        s = new_ast(S_CALL, line);
+        if (tk() == T_ID) s->x = p_ref(); else p_error("expected a procedure name");
+        if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("RETURN")) {
+        adv();
+        s = new_ast(S_RETURN, line);
+        if (accept(T_LP)) { s->x = p_expr(); expect(T_RP, ")"); }
+        if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("GOTO") || (is_kw("GO") && kw_at(tp + 1, "TO"))) {
+        if (is_kw("GO")) adv();
+        adv();
+        s = new_ast(S_GOTO, line);
+        if (tk() == T_ID) s->x = p_ref(); else p_error("expected a label");
+        if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("PUT")) {
+        adv();
+        s = p_put(line);
+    } else if (is_kw("STOP")) {
+        adv();
+        s = new_ast(S_STOP, line);
+        if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("LEAVE")) {
+        adv();
+        s = new_ast(S_LEAVE, line);
+        if (tk() == T_ID) { s->s = tk_s[tp]; adv(); }
+        if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("ITERATE")) {
+        p_error("ITERATE is not Subset G (G 2.4.5, CH6)");
+        skip_stmt();
+        return NULL;
+    } else if (is_kw("END")) {
+        p_error("END with no group or block to close");
+        skip_stmt();
+        return NULL;
+    } else if (is_kw("ELSE")) {
+        p_error("ELSE without IF");
+        skip_stmt();
+        return NULL;
+    } else {
+        char m[200];
+        static char *later[] = {
+            "ON", "P4", "SIGNAL", "P4", "REVERT", "P4", "GET", "P5", "OPEN", "P5", "CLOSE", "P5",
+            "FORMAT", "P5", "READ", "P6", "WRITE", "P6", "REWRITE", "P6", "DELETE", "P6",
+            "ALLOCATE", "P3", "ALLOC", "P3", "FREE", "P3", "DEFINE", "P3", "PACKAGE", "P3",
+            "LOCATE", NULL, "ENTRY", NULL, "DEFAULT", NULL, "DISPLAY", NULL, 0 };
+        int i;
+        for (i = 0; later[i]; i = i + 2)
+            if (is_kw(later[i])) break;
+        if (later[i] && later[i + 1])
+            sprintf(m, "%s is not yet taken (%s)", tk_s[tp], later[i + 1]);
+        else if (later[i])
+            sprintf(m, "%s is not Subset G (G App. D)", tk_s[tp]);
+        else
+            sprintf(m, "%s is not a statement", tk_s[tp]);
+        p_error(m);
+        skip_stmt();
+        return NULL;
+    }
+    s->lbl = lbl;
+    s->nlbl = nlbl;
+    return s;
+}
+
+/* The translation unit (G 2.4.1): one PROCEDURE. */
+static Ast *pl_parse(void) {
+    Ast *s;
+    tp = 0;
+    if (tk() == T_EOF) { pl_error_at(1, "empty source"); return NULL; }
+    s = p_stmt();
+    if (s && s->k != S_PROC) {
+        pl_error_at(s->line, "a program is one PROCEDURE (or PACKAGE, P3)");
+        return NULL;
+    }
+    if (s && s->nlbl != 1) {
+        pl_error_at(s->line, "a PROCEDURE needs its name as its label");
+        return NULL;
+    }
+    if (tk() != T_EOF) pl_error_at(tline(), "text after the program's END");
+    return s;
+}

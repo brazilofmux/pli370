@@ -1,0 +1,154 @@
+# pli370: the plan
+
+## Where it starts, and why now
+
+The SLOW-32 tree's pli is at its milestone P1 (the programs in
+`tests/p1`) and goes on to P2, PL/I's data: FIXED DECIMAL with a scale,
+FLOAT, BIT strings and the conversions.  Its plan (`docs/plans/pli.md`
+there) had pli370 begin either after P7 or at P3 -- storage and
+procedures -- and the decision is P3: begin now, so that the storage
+model is designed with S/370 in view, and the run time does not
+harden around one machine.  The two trees go back and forth:
+
+- **Front-end changes are made in pli first**, gated there, and pulled
+  here by hand (PROVENANCE.md), as pasc370 does with p7.  A front-end
+  defect found here is reported to that side and fixed there; until
+  the pull, `docs/FRONTEND-NOTES.md` here says what was found and
+  what was done meanwhile.
+- **What S/370 needs from the design comes back the other way**:
+  decisions that both sides must make the same -- the storage model
+  of P3, the conditions of P4, decimal in P2 -- are written down here
+  first when this side meets them first.
+
+## The machine and the bar
+
+MVS 3.8j on TK5, with its own IFOX00 and IEWL, as fort370, cobc370 and
+pasc370 have it; mvsops (`~/mvsops/bin`: tk5-up, tk5-run, tk5-down,
+tk5-status, tk5-extract).  The bar is IBM PL/I (F) (IEMAA, SYS1.PL1LIB)
+on the same system: `tools/plfrun prog.pli` compiles, links and runs
+a program with it and prints its SYSPRINT.  Every program in `tests/p1`
+already has PL/I (F)'s output beside it (`.plif`), and `ORACLE-NOTES`
+says where G and PL/I (F) part (MOD's sign; function results typed by
+the name's defaults in (F)).  Seven of the twelve that (F) can take
+are byte-identical to pli's SLOW-32 output, so the first target is
+plain: the same bytes on MVS.
+
+## The parts
+
+- **Front end:** `src/`, the copy.  `pli.c` is one translation unit
+  that includes the HIR headers; here it includes fort370's S/370
+  versions instead (fort370's `backend/`: `hir_burg_s370.h`,
+  `hir_codegen_s370.h`, `hir_regalloc_s370.h`, `s370_hfp.h`,
+  `s370_rtnames.h` and the shared `hir*.h`), copied with their commit
+  recorded in PROVENANCE.md, with fort370's contract headers
+  (`src/f77_shim.h`, `src/f77_contract.h` there) in place of SLOW-32's.
+  How pli.c picks its back end is the first decision; fort370 marks
+  its S/370 differences with `F77_TARGET_S370`.
+- **Back end:** fort370's, which already allocates for four FPRs,
+  addresses through base and displacement, emits BXLE, and calls C
+  through cc370's convention.  Its `docs/BACKEND.md` is required
+  reading -- above all its Storage section.
+- **Run time:** `ref/slow32/libpli.c` is the SLOW-32 one (SYSPRINT by
+  G's PRINT-file model, the conversion of fixed values to characters,
+  the string operations).  On MVS it is built with cc370 for libc370,
+  as fort370's `runtime/s370` is; fort370 generates its MVS run time
+  from the SLOW-32 file by asserted textual replacements (`port.py`) so
+  the copy stays a copy -- the same is right here.  cc370 mangles C
+  names to eight characters: every run-time entry needs an asm label
+  (fort370's `s370_rtnames.h` table).
+
+## What PL/I adds to fort370's back end
+
+**Storage is dynamic.**  fort370 gives each unit one static area
+(save area, constants, scalars, temporaries, arrays) because Fortran 77
+has no recursion.  PL/I has recursion and AUTOMATIC storage in every
+block, so each procedure activation needs its own frame: R13 at a
+frame carved from a stack, the save-area chain through it.  BACKEND.md
+saw this coming: "A stack model (R13 -> a frame carved from a
+GETMAINed stack, for languages with recursion) changes only the
+prologue, the epilogue and where the far arrays go; the body code is
+the same D(X,13) either way.  It is not built, but the emitter keeps
+that door open by never assuming the area's address is a constant."
+Building it is the first real work.  Things it must cover, each with
+a test in `tests/p1` already:
+
+- recursion (`fact.pli`);
+- AUTOMATIC INITIAL evaluated on each entry (`init.pli`,
+  `gotos.pli`'s BEGIN);
+- STATIC as a static area or CSECT, INITIAL in the image (`init.pli`);
+- the run-time-sized temporaries pli makes with the HIR's GETSP and
+  SETSP (a CHARACTER(*) operand of `||`, `calls.pli`): on S/370 they
+  move the stack top kept in the frame;
+- the hidden length word pli passes after each CHARACTER(*) argument
+  (`calls.pli`);
+- the C stack pointer cc370 keeps in word 76 of the save area: the
+  stack PL/I frames come from may be the same one.
+
+**Up-level references** -- an internal procedure using its parent's
+AUTOMATIC variables -- are P3 on both sides and refused by pli today.
+The choice (a static link in the frame, or a display) is made once,
+for both machines; when this side gets there first, write it here.
+
+**Names.**  pli links an internal procedure as `HOST.NAME`, which
+IFOX00 does not take: internal procedures need local labels of eight
+characters or fewer.  External names are already held to eight
+characters by pli.
+
+**Packed decimal (P2).**  FIXED DECIMAL in packed decimal, the
+arithmetic in line: AP, SP, MP, DP, ZAP, CP, and ED/EDMK for the
+conversion to characters, as cobc370 emits them.  The SLOW-32 side
+does it in software through cobol/'s run time; the precision rules
+(G 9.2.3, 9.4.2) are the front end's and the same on both.
+
+**Conditions (P4).**  On SLOW-32 the compiler emits the tests; here
+FIXEDOVERFLOW, ZERODIVIDE, OVERFLOW and UNDERFLOW come from program
+interruptions through SPIE, as PL/I (F) takes them (fort370 has an
+`f77spie` already).
+
+**Characters and FLOAT are the machine's.**  EBCDIC collates digits
+after letters; comparisons, COLLATE and TRANSLATE go through the
+target's codes, never ASCII arithmetic.  FLOAT is hexadecimal; fort370's
+`s370_hfp.h` converts text to HFP.
+
+## Milestones
+
+**S0 -- hello on MVS.**  The host build of the front end on fort370's
+back end; `hello.pli` to IFOX00 assembler, assembled, linked with a
+first run time (SYSPRINT through libc370 stdio), run on TK5, printing
+`hello.plif`'s bytes.  A test runner in the shape of fort370's and
+pasc370's (assemble, link, run on TK5, compare).
+
+**S1 -- the storage model.**  Frames on a stack, the save-area chain,
+recursion, AUTOMATIC and STATIC, BEGIN blocks, the run-time-sized
+temporaries.  Every program in `tests/p1` runs on MVS and prints what
+it prints on SLOW-32 (`.expected`), and so what PL/I (F) prints where
+they agree.
+
+**S2 -- up-level references and non-local GO TO**, designed with pli's
+P3.
+
+**S3 -- the compiler on MVS.**  PLI370, a load module built by cc370
+from the same C, compiles on MVS 3.8j and writes what the host writes
+(fort370's `docs/FITTING.md` has what that took there: pli holds a
+whole procedure's tree in memory, which is the thing to watch).
+
+**Then** pli's own milestones as they land: decimal, conditions,
+stream and record I/O, each held to PL/I (F) on the same machine, and
+the timings of GO steps against it, as fort370 has them against
+FORTRAN H.
+
+## Rules from the SLOW-32 side
+
+- Subset G (X3.74-1987) is the authority; PL/I (F) and Iron Spring are
+  oracles, and a difference from them is a question, not a verdict.
+  The standard is held in `~/refs/pli/std` under a single-user
+  license: it is never copied into this repository, and it is cited
+  by section ("G 9.4.2.5"), not quoted.
+- No PC-isms and no MVS-isms in the language: the language is ported,
+  and ENVIRONMENT options are per target and documented
+  (`ref/slow32/impl.md` is G 1.5.2's list as SLOW-32 answers it; this
+  side adds its own answers where they differ).
+- PL/I (F) reads columns 2-72 and wants upper case outside strings;
+  `tools/plfrun` shifts each line one column right and refuses lines
+  past 71.  The card reader turns `|` into 0x6A, not PL/I's OR; plfrun
+  sends Latin-1 0xD7, which arrives as 0x4F (`tools/README.md`).

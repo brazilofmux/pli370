@@ -1,0 +1,4 @@
+ /* EXPECT: is not declared (G App. D.5.2) */
+ R: PROCEDURE OPTIONS(MAIN);
+    X = 1;
+ END R;

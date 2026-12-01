@@ -1,0 +1,9 @@
+out/
+bench/out/
+*.local.md
+__pycache__/
+# what the oracle runners leave beside a source
+*.lst
+*.plflst
+*.plf
+*.iron.err

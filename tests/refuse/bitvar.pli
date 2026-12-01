@@ -1,0 +1,4 @@
+ /* EXPECT: BIT VARYING is not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL B BIT(8) VARYING;
+ END R;

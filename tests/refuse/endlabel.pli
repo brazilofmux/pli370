@@ -1,0 +1,6 @@
+ /* EXPECT: does not close the group or block */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY;
+ L: DO I = 1 TO 2;
+    END M;
+ END R;

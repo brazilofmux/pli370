@@ -1,0 +1,4 @@
+ /* EXPECT: needs OPTIONS(MAIN) */
+ R: PROCEDURE;
+
+ END R;

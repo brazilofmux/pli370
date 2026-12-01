@@ -1,0 +1,6 @@
+ /* EXPECT: a test is BIT(1) in Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY;
+    I = 1;
+    IF I THEN I = 2;
+ END R;

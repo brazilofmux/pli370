@@ -1,0 +1,4 @@
+ /* EXPECT: %REPLACE is not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    %REPLACE N BY 5;
+ END R;

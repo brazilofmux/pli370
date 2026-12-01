@@ -1,0 +1,27 @@
+#!/bin/bash
+# isrun prog.pli [args...] -- compile, link and run one program with
+# Iron Spring PL/I in a network-less amd64 container.  The compiler is
+# an untrusted closed binary: it sees only its own tree (read-only) and
+# a scratch copy of the source.  The listing lands beside the source
+# as prog.lst; the program's output goes to stdout.  The program gets
+# IS_TIMEOUT seconds (default 60), then is killed inside the container:
+# a timeout outside kills only the podman client and leaves it running
+# (Iron Spring 1.4.1 loops forever on `DO I = 7;`).
+set -eu
+src=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); shift
+name=$(basename "$src" .pli)
+IS=${IS:-$HOME/refs/pli/ironspring/pli-1.4.1}
+w=$(mktemp -d); trap 'rm -r "$w"' EXIT
+cp "$src" "$w/$name.pli"
+set +e
+podman run --rm -i --network=none --platform linux/amd64 \
+  -e T="${IS_TIMEOUT:-60}" -v "$IS":/pli:ro -v "$w":/w -w /w pli-ironspring:local sh -c '
+  /pli/plic -C -i/pli/lib/include "$0.pli" -o "$0.o" >/dev/null 2>&1
+  rc=$?; [ -f "$0.o" ] || { echo "isrun: compile failed (rc $rc)" >&2;
+    exit 2; }
+  ld -z muldefs -Bstatic -melf_i386 --oformat=elf32-i386 -e main \
+    -o "$0" "$0.o" -L/pli/lib -lprf >/dev/null || exit 3
+  exec timeout "$T" ./"$0" "$@"' "$name" "$@"
+rc=$?
+cp "$w/$name.lst" "${src%.pli}.lst" 2>/dev/null || true
+exit $rc

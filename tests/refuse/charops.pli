@@ -1,0 +1,5 @@
+ /* EXPECT: takes character strings in Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL C CHARACTER(4);
+    C = 'AB' || 5;
+ END R;

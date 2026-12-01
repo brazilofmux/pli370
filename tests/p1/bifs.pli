@@ -1,0 +1,8 @@
+ BIFS: PROCEDURE OPTIONS(MAIN);
+    DECLARE (X, Y) FIXED BINARY(31);
+    X = 17;
+    Y = 5;
+    PUT SKIP LIST(MOD(X, Y), MOD(-X, Y), MOD(X, -Y), MOD(-X, -Y));
+    PUT SKIP LIST(ABS(-X), ABS(X), SIGN(-X), SIGN(0), SIGN(X));
+    PUT SKIP LIST(MAX(X, Y), MIN(X, Y), MAX(-X, Y));
+ END BIFS;

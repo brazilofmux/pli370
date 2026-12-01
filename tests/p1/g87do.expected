@@ -1,0 +1,8 @@
+
+LOOP                                 5
+UNTIL                                3
+TO UNTIL                             4
+LEAVE OUTER                          2                       3                       8
+WHILE UNTIL                          4
+             1                       2                       4                       8                      16
+            32                      64

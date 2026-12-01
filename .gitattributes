@@ -1,0 +1,3 @@
+# sources are LF everywhere: the compiler reads them, and the committed
+# assembler is compared byte for byte
+* text=auto eol=lf

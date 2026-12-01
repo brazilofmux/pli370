@@ -1,0 +1,4 @@
+ /* EXPECT: one label in Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+ A: B: ;
+ END R;

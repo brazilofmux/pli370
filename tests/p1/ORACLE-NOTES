@@ -1,0 +1,9 @@
+# Where an oracle prints other values than pli, and why.  One line per
+# NAME.ORACLE (.plif: IBM PL/I (F) on TK5; .iron: Iron Spring 1.4.1),
+# its reason after it.  Subset G (X3.74-1987) is the authority; the
+# section that decides is named.
+bifs.plif MOD(17,-5) is 2 there; G 9.5.4.49 defines u - w*floor(u/w), which is -3: the result takes the divisor's sign
+bifs.iron MOD as PL/I (F) has it (above); and MAX(-X, Y) ends the program with SIGSEGV (Iron Spring 1.4.1), so the last line is missing
+calls.plif PL/I (F) types TWICE(...) at the call by the name's default attributes (IEM0567I: T -> FLOAT), not the procedure's RETURNS, so Y is garbage; G gives the call the RETURNS type (G 2.4.13, App. D.5.2)
+fact.plif as calls.plif: F(I) is typed FLOAT DECIMAL at the call (IEM0567I) and prints garbage
+doloop.iron DO I = 7; executes once (G 6.4.4.4, Case 3.3: no TO, BY or REPEAT); Iron Spring 1.4.1 loops forever (recorded under IS_TIMEOUT)

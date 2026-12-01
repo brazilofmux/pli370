@@ -1,0 +1,83 @@
+#!/bin/bash
+# plfrun prog.pli [input] -- compile, link and run one program with
+# IBM PL/I (F) on TK5 (Hercules must be up: mvsops tk5-up).  The
+# program's SYSPRINT goes to stdout; the compiler's diagnostics (IEM
+# messages) and the step return codes go to prog.plf beside the
+# source, the whole job listing to prog.plflst.  Source lines must fit
+# PL/I (F)'s margins, columns 2-72; input, if given, is GO.SYSIN.
+#
+# The card reader (ascii mode) translates with Hercules' own table, in
+# which `|` arrives as 0x6A, the broken bar -- not PL/I's OR, 0x4F, so
+# every | and || was an invalid character.  No ASCII byte arrives as
+# 0x4F; Latin-1 0xD7 does (measured: UNSPEC of each byte, 2026-12-01),
+# so the deck carries that for |.  ^ arrives as 0x5F, PL/I's NOT.
+set -eu
+export LC_ALL=C
+src=$1; inp=${2:-}
+base=${src%.pli}
+MVS=${MVS:-$HOME/mvsops/bin}
+if awk 'length > 71 { bad = 1 } END { exit !bad }' "$src"; then
+  echo "plfrun: $src has lines past column 72" >&2; exit 2
+fi
+deck=$(mktemp); trap 'rm -f "$deck"' EXIT
+mark() {
+  cat <<J
+//$1 EXEC PGM=IEBGENER
+//SYSPRINT DD DUMMY
+//SYSIN    DD DUMMY
+//SYSUT2   DD SYSOUT=Z
+//SYSUT1   DD *
+====PLFRUN $2====
+/*
+J
+}
+{
+cat <<J
+//PLFRUN   JOB (1),'PLFRUN',CLASS=A,MSGCLASS=Z,MSGLEVEL=(1,1),
+//             REGION=4096K
+//PL1L   EXEC  PGM=IEMAA,PARM='LOAD,NODECK'
+//SYSPRINT DD  SYSOUT=Z
+//SYSLIN   DD  DSNAME=&&LOADSET,DISP=(MOD,PASS),UNIT=SYSSQ,
+//             SPACE=(80,(250,100))
+//SYSUT3   DD  DSNAME=&&SYSUT3,UNIT=SYSDA,SPACE=(80,(250,250)),
+//             DCB=BLKSIZE=80
+//SYSUT1   DD  DSNAME=&&SYSUT1,UNIT=SYSDA,SPACE=(1024,(60,60),,CONTIG),
+//             DCB=BLKSIZE=1024
+//SYSIN    DD  *
+J
+sed 's/^/ /' "$src" | tr '|' '\327'
+cat <<J
+/*
+//LKED   EXEC  PGM=IEWL,PARM='XREF,LIST',COND=(9,LT,PL1L)
+//SYSLIB   DD  DSNAME=SYS1.PL1LIB,DISP=SHR
+//SYSLMOD  DD  DSNAME=&&GOSET(GO),DISP=(MOD,PASS),
+//             UNIT=SYSDA,SPACE=(1024,(50,20,1),RLSE)
+//SYSUT1   DD  DSNAME=&&SYSUT1,UNIT=SYSDA,SPACE=(1024,(200,20))
+//SYSPRINT DD  SYSOUT=Z
+//SYSLIN   DD  DSNAME=&&LOADSET,DISP=(OLD,DELETE)
+J
+mark MARK1 BEGIN
+cat <<J
+//GO     EXEC  PGM=*.LKED.SYSLMOD,COND=((9,LT,LKED),(9,LT,PL1L))
+//SYSPRINT DD  SYSOUT=Z
+J
+if [ -n "$inp" ]; then echo "//SYSIN    DD  *"; cat "$inp"; echo "/*"; fi
+mark MARK2 END | sed "1s/\$/,COND=EVEN/"
+} > "$deck"
+PRT=${PRT:-$HOME/tk5/prt/prt00f.txt}
+start=$(wc -c < "$PRT")
+"$MVS/tk5-run" "$deck" >/dev/null
+# tk5-run slices the printer two seconds after the job ends; a long
+# listing is still printing then.  Wait for this job's END marker.
+i=0
+until tail -c +$((start+1)) "$PRT" | grep -q '====PLFRUN END===='; do
+  i=$((i+1)); [ $i -gt 120 ] && { echo "plfrun: no END marker" >&2;
+    exit 3; }
+  sleep 1
+done
+tail -c +$((start+1)) "$PRT" | sed -e 's/\r$//' | tr '\f\r' '\n\n' \
+  > "$base.plflst"
+{ grep -E "RC= |ABEND|IEM[0-9]{4}" "$base.plflst" || true; } > "$base.plf"
+awk '/^====PLFRUN BEGIN====/ { on = 1; next }
+     /^====PLFRUN END====/ { on = 0 }
+     on' "$base.plflst" | sed -e 's/ *$//'

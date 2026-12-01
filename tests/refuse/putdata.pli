@@ -1,0 +1,5 @@
+ /* EXPECT: PUT DATA is not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY(31);
+    PUT DATA(I);
+ END R;

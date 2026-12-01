@@ -1,0 +1,6 @@
+ /* EXPECT: is not Subset G (G 9.4.2.5) */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL (A, B) FIXED BINARY(31);
+    A = 7; B = 2;
+    A = A / B;
+ END R;

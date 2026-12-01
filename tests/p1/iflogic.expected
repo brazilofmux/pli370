@@ -1,0 +1,8 @@
+
+LT
+NOT GT
+'1'B                    '0'B                    '0'B                    '1'B
+BOTH
+             6          '1'B                    '0'B
+NONNEG
+            -6                       6                       5                      -4

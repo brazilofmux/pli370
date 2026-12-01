@@ -1,0 +1,4 @@
+ /* EXPECT: a DECLARE has no label */
+ R: PROCEDURE OPTIONS(MAIN);
+ L: DCL X FIXED BINARY;
+ END R;

@@ -1,0 +1,21 @@
+ /* SELECT: 1987, NOT IN PL/I (F) */
+ SELECT: PROCEDURE OPTIONS(MAIN);
+    DECLARE I FIXED BINARY(31);
+    DO I = 1 TO 6;
+       SELECT(I);
+          WHEN(1) PUT SKIP LIST(I, 'ONE');
+          WHEN(2, 3) PUT SKIP LIST(I, 'TWO OR THREE');
+          WHEN(4) DO;
+             PUT SKIP LIST(I, 'FOUR');
+          END;
+          OTHERWISE PUT SKIP LIST(I, 'MANY');
+       END;
+    END;
+    DO I = 1 TO 3;
+       SELECT;
+          WHEN(I < 2) PUT SKIP LIST('SMALL');
+          WHEN(I = 2) PUT SKIP LIST('MIDDLE');
+          OTHERWISE PUT SKIP LIST('LARGE');
+       END;
+    END;
+ END SELECT;

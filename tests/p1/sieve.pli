@@ -1,0 +1,21 @@
+ SIEVE: PROCEDURE OPTIONS(MAIN);
+    DECLARE FLAGS(2:200) BIT(1);
+    DECLARE (I, J, N) FIXED BINARY(31);
+    DO I = 2 TO 200;
+       FLAGS(I) = '1'B;
+    END;
+    DO I = 2 TO 14;
+       IF FLAGS(I) THEN
+          DO J = I * I TO 200 BY I;
+             FLAGS(J) = '0'B;
+          END;
+    END;
+    N = 0;
+    DO I = 2 TO 200;
+       IF FLAGS(I) THEN DO;
+          N = N + 1;
+          PUT LIST(I);
+       END;
+    END;
+    PUT SKIP LIST('PRIMES', N);
+ END SIEVE;

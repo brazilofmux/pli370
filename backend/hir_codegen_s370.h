@@ -2508,6 +2508,26 @@ static void s370_call(int i) {
 static int s370_io_name(char *nm) {
     return strncmp(nm, "f77_wr_", 7) == 0 || strcmp(nm, "exit") == 0;
 }
+/* pli370: SQRT of a long FLOAT, pli_math(MF_SQRT, x, y, line), as
+ * pli_sqrt(x, line): runtime/plisqrt.asm, fort370's DSQRT in assembler,
+ * where pli_math is a C call through a switch to a C core (bench/flt
+ * spent 0.95 of its 0.99 s there) */
+static void s370_math_direct(void) {
+    int i;
+    int c;
+    int root;
+    for (i = 0; i < h_ninst; i++) {
+        if (h_kind[i] != HI_CALL || !h_name[i] || strcmp(h_name[i], "pli_math") != 0 || h_val[i] != 4) continue;
+        if (h_cbase[i] < 0 || h_carg[h_cbase[i]] < 0) continue;
+        if (!bg_const_imm_inst(h_carg[h_cbase[i]], &c, &root) || c != 0) continue;   /* MF_SQRT */
+        if (!ty_is_double(h_ty[i])) continue;
+        h_carg[h_cbase[i]] = h_carg[h_cbase[i] + 1];
+        h_carg[h_cbase[i] + 1] = h_carg[h_cbase[i] + 3];
+        h_val[i] = 2;
+        h_name[i] = "pli_sqrt";
+    }
+}
+
 static void s370_cl_roots(void) {
     int i;
     int j;
@@ -4298,6 +4318,7 @@ static void s370_gen_unit_body(Node *fn) {
     s370_pc = 0;
     s370_mark_strings();
     s370_layout();
+    if (!getenv("PLI_NO_MATHIN")) s370_math_direct();     /* pli370 */
     s370_cl_roots();
     s370_mark_loop_consts();
     { int z; z = 0; while (z < h_ninst + 16 && z < HIR_MAX_INST) { ra_pair_of[z] = -1; ra_pair_lo[z] = 0; z = z + 1; } }

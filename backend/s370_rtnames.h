@@ -178,6 +178,7 @@ static char *s370_rt_map[] = {
     "pli_onsource",      "PLIONSRC",
     "pli_onsource_set",  "PLIONSST",
     "pli_end_main",      "PLIENDM",
+    "pli_sqrt",          "PLISQRT",     /* runtime/plisqrt.asm */
     /* stream I/O (pli's P5) */
     "pli_file_ref",      "PLIFREF",
     "pli_open",          "PLIOPEN",

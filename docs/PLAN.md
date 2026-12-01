@@ -233,8 +233,9 @@ assignments were in line), strings 1.6 times slower (seven before
 `s370_str_inline`: a move, a VARYING move and a concatenation by MVCL,
 a comparison by CLCL, each padding with blanks as the run time does,
 and the call kept for the overlap MVCL refuses; `tests/s370/strin.pli`),
-and FLOAT with SQRT six times slower, SQRT being a call of the C run
-time.  FLOAT's conversions are
+and FLOAT with SQRT twice as slow (six before SQRT was a direct call
+of fort370's DSQRT in assembler, `runtime/plisqrt.asm`, in place of
+the C run time's switch to its C core; `tests/s370/sqrtn.pli`).  FLOAT's conversions are
 exact on HFP: out through fort370's `f77dtoa.c`, in through
 `s370_hfp.h` (`runtime/port.py`); 204 values printed at six precisions
 on the guest match their exact decimal expansions rounded half up, and

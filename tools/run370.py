@@ -32,7 +32,7 @@ RUNNER = os.environ.get('RUNNER') or (
     'tk5-run' if subprocess.run(['sh', '-c', 'command -v tk5-run'], capture_output=True).returncode == 0
     else os.path.expanduser('~/mvsops/bin/tk5-run'))
 PLI = os.environ.get('PLI370', os.path.join(ROOT, 'out', 'pli'))
-RT = ['plirt.o', 'f77dtoa.o', 'f77math.o', 'f77xsum.o', 'plishim.o', 'plispie.o']
+RT = ['plirt.o', 'f77dtoa.o', 'f77math.o', 'f77xsum.o', 'plishim.o', 'plispie.o', 'plisqrt.o']
 JOBNAME = 'PLI370'
 JOBCARD = (f"//{JOBNAME:<8} JOB (TEST),'PLI370',CLASS=A,MSGCLASS=Z,REGION=8192K,\n"
            "//         USER=HERC01,PASSWORD=@HERC01PW@\n")

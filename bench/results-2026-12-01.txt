@@ -8,3 +8,14 @@ fib          0.36       2.18       2.17  same: 676500
 flt          0.93       0.17       0.16  pli370: 1.261594637310721E+03 (F): 1.261594637310720E+03 (F)OPT=2: 1.261594637310720E+03
 sieve        1.14       1.32       1.22  same: 1899
 strs         0.95       0.14       0.14  same: 9600000
+
+# Later the same day, after decimal assignment, strings and SQRT went in line
+# (another session's jobs shared TK5 this run: PL/I (F)'s own times are a
+# few per cent above the first block's, so compare within a block).
+
+program    pli370    PL/I(F)  (F) OPT=2  answers
+decsum       0.24       0.15       0.15  same: 3000.00 450045000.30
+fib          0.40       2.31       2.30  same: 676500
+flt          0.31       0.18       0.17  pli370: 1.261594637310721E+03 (F): 1.261594637310720E+03 (F)OPT=2: 1.261594637310720E+03
+sieve        1.39       1.32       1.24  same: 1899
+strs         0.22       0.14       0.14  same: 9600000

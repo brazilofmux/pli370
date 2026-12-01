@@ -46,10 +46,14 @@ Changed here, each change marked `pli370:` in the file:
 - `backend/s370_rtnames.h`: the PL/I run time's entry points, called
   by C's convention; `main` is C's `MAIN`, not fort370's `F77MAIN`.
 - `backend/hir_codegen_s370.h`: data another module defines (the run
-  time's `pli_sysprint`) is declared `EXTRN`.
+  time's `pli_sysprint`) is declared `EXTRN`; the storage model of S1
+  (the PL/I stack, RECURSIVE procedures' frames on it, `HI_GETSP` and
+  `HI_SETSP`); string constants in the system's code page.
+- `backend/hir.h`: `HI_GETSP` and `HI_SETSP`, as SLOW-32's HIR has
+  them.
 
-The other ten are byte-identical to fort370's at `96cb407`; their
-SHA-256 at the copy (and of the two above before their changes):
+The other nine are byte-identical to fort370's at `96cb407`; their
+SHA-256 at the copy (and of the three above before their changes):
 
 ```
 0ebda56e79db1f766a646c2fb88658d27ce0091a739ea1963cc6615de1c94ad4  backend/f77_arena.h

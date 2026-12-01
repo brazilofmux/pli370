@@ -28,15 +28,35 @@ tables.  `HI_GETSP` and `HI_SETSP` are numbered 74 and 75 here, since
 fort370 gave 73 to `HI_FABS`: the number is the back end's, and the
 front end only names them.
 
-## STATIC INITIAL images are in the host's byte order (2026-12-01, S0)
+## STATIC INITIAL images: byte order and characters (2026-12-01)
 
 `tests/p1/init.pli` on MVS prints 16777216 for a FIXED BINARY STATIC
-INITIAL(1): the image pli lays into `ps_ginit_pool` is the host's
-(little-endian) order.  fort370 met the same in its front end and made
-the image explicitly big-endian under `F77_TARGET_S370` (its
-BACKEND.md, "Values").  pli needs the same: the image's byte order is
-the target's, by a switch the S/370 build sets.  Not worked around
-here; it is S1's (STATIC), and the fix belongs in pli.
+INITIAL(1), and `[` `Ø½½½` `]` for a CHARACTER(5) STATIC INITIAL('XY'):
+the image pli lays into `ps_ginit_pool` is the host's, little-endian
+and ASCII.
+
+- **Byte order** pli has fixed since the copy: its P2b (`cbe4a3bb`)
+  writes images big-endian under `PLI_TARGET_S370` (`image_int`), and
+  asks this side for `pli_s370_float_image` for FLOAT.  A pull brings
+  it.
+- **Characters** are still the host's bytes there: its comment says
+  "packed decimal and characters are the same bytes on both", which is
+  so for packed decimal and not for characters.  An S/370 image wants
+  the system's codes -- Hercules' default code page, 1047's but for the
+  vertical bar at X'6A', as pasc370 and pli370's string constants
+  (`s370_ebc_odd` in `backend/hir_codegen_s370.h`) have them -- for
+  every character of a CHARACTER image, through a hook the S/370 build
+  supplies as it does for floats (on MVS, where the compiler's own
+  characters are EBCDIC, none).
+
+## LENGTH and INDEX: PL/I (F) prints them narrower (2026-12-01)
+
+`chars.pli` and `calls.pli` on MVS print LENGTH's and INDEX's results
+as SLOW-32 does, wider than PL/I (F) (`chars.plif`: `        5`, pli:
+`             5`): PL/I (F) gives them a smaller precision.  The
+two runners pass them as G's answer, but ORACLE-NOTES does not say
+why they part; which precision G gives the results is for that side
+to settle and write down.
 
 ## The generated scanner names a host path (2026-12-01)
 

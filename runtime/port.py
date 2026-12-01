@@ -24,6 +24,8 @@ What differs:
   for the first line, the file starting at the top of a page), ' '
   after a linemark, '+' after a carriage return.  An empty line a
   pagemark ends is not written: the printer goes past it.
+- The C stack is 512K, not libc370's 256K: the PL/I stack is its
+  first 256K (S1).
 - No 64-bit arithmetic: fort370 found cc370's long long unreliable on
   the guest (its BACKEND.md), and its division wants millicode libc370
   does not have.  A FIXED value is 32 bits here, as on SLOW-32.
@@ -123,6 +125,15 @@ rep('static int fix_chars(char *buf, long long v, int p, int q) {',
 rep('    unsigned long long u;\n', '    unsigned long u;\n')
 rep('    u = neg ? (unsigned long long)(-(v + 1)) + 1 : (unsigned long long)v;',
     '    u = neg ? (unsigned long)(-(v + 1)) + 1 : (unsigned long)v;')
+
+# the C stack libc370's startup allocates (its weak external @@STKLEN;
+# the default is 256K): the PL/I stack is its first S370_PLI_STACK
+# bytes (256K, backend/hir_codegen_s370.h), C's own the rest
+s += """
+/* The C stack: the PL/I stack's 256K at its start, then the run
+ * time's own frames. */
+int __stklen = 524288;
+"""
 
 if 'long long' in s:
     sys.exit('port.py: long long left in the run time')

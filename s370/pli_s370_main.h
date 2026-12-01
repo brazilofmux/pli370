@@ -52,6 +52,19 @@ static int pli_s370_init(void) {
     return 0;
 }
 
+/* A unit's storage is on the PL/I stack, a frame an activation, when
+ * the procedure is RECURSIVE (G 6.3.1: only such a procedure may be
+ * active twice at once); otherwise it is a static area, as fort370's
+ * units have, and its AUTOMATIC storage is allocated -- and its
+ * INITIAL evaluated -- at each entry all the same, by the code the
+ * front end makes.  The C entry, `main', is static. */
+static int s370_front_dynamic(Node *fn) {
+    Ast *p;
+    if (fn->unit < 0 || fn->unit >= pu_n) return 0;
+    p = pu_ast[fn->unit];
+    return p && (p->flags & F_RECURSIVE) != 0;
+}
+
 /* The program to IFOX00 assembler at path; 0, or 1 if the output could
  * not be opened.  Errors in the program are counted in pl_nerr. */
 static int pli_s370_emit(Node *prog, char *path) {

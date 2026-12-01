@@ -1,5 +1,5 @@
 #!/bin/bash
-# run370.sh [NAME ...] -- tests/p1/NAME.pli through pli370 and run on MVS
+# run370.sh [NAME ...] -- tests/{p1,s370}/NAME.pli through pli370 and run on MVS
 # (tools/run370.py, through tk5-run; TK5 up), each held to what IBM PL/I
 # (F) printed for it, NAME.plif, byte for byte ("= F").  Where G and
 # PL/I (F) part (ORACLE-NOTES), what SLOW-32 printed, NAME.expected,
@@ -18,7 +18,7 @@ OUT="$P/out/tests"
 mkdir -p "$OUT"
 pass=0; fail=0; skip=0; asg=0
 run=()
-for src in "$T"/p1/*.pli; do
+for src in "$T"/p1/*.pli "$T"/s370/*.pli; do
     n="$(basename "${src%.pli}")"
     if [ $# -gt 0 ]; then
         hit=0; for a in "$@"; do [ "$a" = "$n" ] && hit=1; done
@@ -56,7 +56,8 @@ for src in "${run[@]}"; do
     fi
     { echo; cat "$d/$n.expected"; echo; } > "$OUT/$n.g" 2>/dev/null
     if [ -f "$d/$n.expected" ] && cmp -s "$OUT/$n.g" "$OUT/$N.out"; then
-        echo "pass $n = G (PL/I (F) parts: ORACLE-NOTES)"
+        if [ -f "$d/$n.plif" ]; then echo "pass $n = G (PL/I (F) parts: ORACLE-NOTES)"
+        else echo "pass $n = G"; fi
         pass=$((pass + 1)); asg=$((asg + 1)); continue
     fi
     echo "FAIL $n"

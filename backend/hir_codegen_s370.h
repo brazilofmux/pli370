@@ -358,7 +358,19 @@ static char *s370_gname(char *name) {
 #define S370_HDR_PHIT   104   /* phi-copy staging: 8 doublewords, the last for cycle breaking */
 #define S370_HDR_NPHIT  8
 #define S370_HDR_CVTT   168   /* float-to-integer staging doubleword */
-#define S370_HDR_SIZE   176
+/* pli370: the PL/I stack (docs/PLAN.md, S1), growing down: its top,
+ * below which a callee's frame and the run-time-sized temporaries are
+ * taken (HI_GETSP, HI_SETSP), and its floor.  Every unit's header has
+ * them; a static unit passes its caller's on, a dynamic one sets the
+ * top to its own frame. */
+#define S370_HDR_DTOP   176
+#define S370_HDR_DFLR   180
+#define S370_HDR_SIZE   184
+/* pli370: the PL/I stack's size, carved from the C stack at the
+ * program's start (the C entry, `main') */
+#ifndef S370_PLI_STACK
+#define S370_PLI_STACK 262144
+#endif
 
 static int s370_area_lbl;     /* Snnnnn, the area */
 static int s370_near_limit;   /* bytes the data bases reach */
@@ -367,6 +379,14 @@ static int s370_ncb;          /* code bases past R12: 0, or 1 (s370_cb_reg) */
 static int s370_cb_reg(void) { return 12 - s370_nbases; }
 static int s370_area_size;    /* running size during layout */
 static int s370_unit_is_main;
+/* pli370: the unit's storage is a frame on the PL/I stack, one an
+ * activation, copied at entry from the static area as a template
+ * (RECURSIVE: docs/PLAN.md, S1) */
+static int s370_dyn;
+static int s370_unit_is_cmain;   /* pli370: the C entry, which sets the PL/I stack up */
+static int s370_klbl;            /* pli370: the end of what a dynamic frame copies */
+static int s370_zlbl;            /* pli370: the end of the frame */
+static int s370_cmain_lps;       /* pli370: the C entry's DC A(S370_PLI_STACK) */
 static int s370_cur_unit;
 
 /* ALLOCA objects */
@@ -813,7 +833,10 @@ static void s370_load_into(int d, int v) {
     }
     if (k == HI_ALLOCA && hi_inst_remat(v)) {
         if (s370_aoff[v] >= 0) { f_reset(); f_s(s370_r(d)); f_c(','); f_s(s370_lab('T', s370_alab[v])); asm_ins("LA", s370_line, 4); }
-        else { f_reset(); f_s(s370_r(d)); f_c(','); f_s(s370_pool_at(s370_alab[v], 0)); asm_ins("L", s370_line, 4); }
+        else {
+            f_reset(); f_s(s370_r(d)); f_c(','); f_s(s370_pool_at(s370_alab[v], 0)); asm_ins("L", s370_line, 4);
+            if (s370_dyn) { f_reset(); f_s(s370_r(d)); f_s(",13"); asm_ins("AR", s370_line, 2); }   /* pli370: an offset in the frame */
+        }
         return;
     }
     if (k == HI_ADDI && ra_spill_off[v] == 0) {
@@ -838,6 +861,7 @@ static void s370_load_into(int d, int v) {
                 asm_ins("LA", s370_line, 4);
             } else {
                 f_reset(); f_s(s370_r(d)); f_c(','); f_s(s370_pool_at(s370_alab[rt], bg_foff[v])); asm_ins("L", s370_line, 4);
+                if (s370_dyn) { f_reset(); f_s(s370_r(d)); f_s(",13"); asm_ins("AR", s370_line, 2); }   /* pli370 */
             }
             return;
         }
@@ -1664,7 +1688,7 @@ static int s370_arg_root(int v, int *root, int *disp) {
     if (v < 0) return 0;
     k = h_kind[v];
     *root = v;
-    if (k == HI_ALLOCA && s370_alab[v] >= 0) return 1;
+    if (k == HI_ALLOCA && s370_alab[v] >= 0) return !s370_dyn;   /* pli370: in a frame, known at run time */
     if (k == HI_GADDR || k == HI_SADDR) return 1;
     return k == HI_FADDR && *disp == 0;
 }
@@ -2033,6 +2057,7 @@ static void s370_call(int i) {
                 strcpy(ad, "A(");
                 strcat(ad, s370_lab('W', s370_cl_tl[j]));
                 strcat(ad, ")");
+                if (s370_dyn) strcpy(ad, "A(0)");      /* pli370: stored at the call */
             } else if (v >= 0 && bg_const_imm_inst(v, &c, &root) && hi_inst_remat(root) &&
                        (j < n - 1 || (c >= 0 && c <= 0x7FFFFF))) {
                 f_reset(); f_s("F'"); f_n(c); f_c('\'');     /* a value: a CHARACTER length */
@@ -2057,7 +2082,14 @@ static void s370_call(int i) {
         while (j < n) {
             int v;
             v = h_carg[base + j];
-            if (s370_cl_tl[j] >= 0) s370_store_tmp(s370_cl_tl[j], v);
+            if (s370_cl_tl[j] >= 0) {
+                s370_store_tmp(s370_cl_tl[j], v);
+                if (s370_dyn) {     /* pli370: the temporary is the frame's */
+                    f_reset(); f_s("0,"); f_s(s370_lab('W', s370_cl_tl[j])); asm_ins("LA", s370_line, 4);
+                    f_reset(); f_s("0,"); f_s(s370_lab('P', pl)); f_c('+'); f_n(4 * j);
+                    asm_ins("ST", s370_line, 4);
+                }
+            }
             else if (s370_cl_tl[j] == -2) {
                 s370_load_into(0, v);
                 f_reset(); f_s("0,"); f_s(s370_lab('P', pl)); f_c('+'); f_n(4 * j);
@@ -2065,7 +2097,7 @@ static void s370_call(int i) {
             }
             j = j + 1;
         }
-        if (s370_cl_tl[n - 1] == -2) {
+        if (s370_cl_tl[n - 1] == -2 || (s370_dyn && s370_cl_tl[n - 1] >= 0)) {
             f_reset(); f_s(s370_lab('P', pl)); f_c('+'); f_n(4 * (n - 1)); f_s(",X'80'");
             asm_ins("OI", s370_line, 4);
         }
@@ -2526,6 +2558,18 @@ static void s370_inst(int i) {
         s370_ffinish(i, d);
         return;
     }
+    if (k == HI_GETSP) {     /* pli370: the PL/I stack's top */
+        d = s370_idst(i);
+        f_reset(); f_s(s370_r(d)); f_c(','); f_s(s370_hdr(S370_HDR_DTOP)); asm_ins("L", s370_line, 4);
+        s370_ifinish(i, d);
+        return;
+    }
+    if (k == HI_SETSP) {
+        int r;
+        r = s370_gpr(h_src1[i], 15);
+        f_reset(); f_s(s370_r(r)); f_c(','); f_s(s370_hdr(S370_HDR_DTOP)); asm_ins("ST", s370_line, 4);
+        return;
+    }
     if (k == HI_FNEG || k == HI_FABS) {
         int dbl;
         dbl = ty_is_double(h_ty[i]);
@@ -2772,6 +2816,25 @@ static void s370_layout_blocks(void) {
 /* The static area                                                   */
 /* ---------------------------------------------------------------- */
 
+/* pli370: the code of host character c on the system, where as370's
+ * (code page 037's) is another: the system's is Hercules' default code
+ * page, which its card reader and printers translate by -- 1047's, but
+ * for the vertical bar, X'6A' -- as pasc370 has it (gen.pas, initebc).
+ * -1 where the two agree.  On MVS the compiler's characters are the
+ * system's already. */
+static int s370_ebc_odd(int c) {
+#ifdef __MVS__
+    (void)c;
+    return -1;
+#else
+    if (c == '[') return 0xAD;
+    if (c == ']') return 0xBD;
+    if (c == '^') return 0x5F;
+    if (c == '|') return 0x6A;
+    return -1;
+#endif
+}
+
 static void s370_emit_dc_string(char *label, unsigned char *s, int len) {
     /* CLn'...' with quotes and ampersands doubled, 40 characters per
      * statement so the line stays short: 40 as written, a doubled
@@ -2780,19 +2843,33 @@ static void s370_emit_dc_string(char *label, unsigned char *s, int len) {
      * SHALLIT, 2026-10-17) */
     int i;
     int n;
+    int inc;
     char *lab;
     lab = label;
     i = 0;
     if (len == 0) { asm_stmt(label, "DC", "C' '"); return; }
     while (i < len) {
         n = 0;
+        inc = 0;
         f_reset();
-        f_s("C'");
         while (i < len) {
             int c;
+            int x;
             c = s[i];
             if ((c == '\'' || c == '&') && n + 2 > 40) break;
             if (n + 1 > 40) break;
+            x = s370_ebc_odd(c);
+            if (x >= 0) {
+                /* pli370: X'..' for a character as370 would give
+                 * another code than the system's */
+                if (inc) { f_c('\''); inc = 0; }
+                if (n > 0) f_c(',');
+                f_s("X'"); f_c("0123456789ABCDEF"[x >> 4]); f_c("0123456789ABCDEF"[x & 15]); f_c('\'');
+                i = i + 1;
+                n = n + 4;
+                continue;
+            }
+            if (!inc) { if (n > 0) f_c(','); f_s("C'"); inc = 1; }
             if (c == '\'' || c == '&') { f_c(c); f_c(c); n = n + 1; }
 #ifdef __MVS__
             else if (!isprint(c)) f_c('?');          /* EBCDIC: printable is not 32..126 */
@@ -2803,7 +2880,7 @@ static void s370_emit_dc_string(char *label, unsigned char *s, int len) {
             i = i + 1;
             n = n + 1;
         }
-        f_c('\'');
+        if (inc) f_c('\'');
         asm_stmt(lab, "DC", s370_line);
         lab = "";
     }
@@ -2826,6 +2903,7 @@ static void s370_emit_area(void) {
     asm_stmt("", "DS", "D");                         /* 96: FTMP */
     asm_stmt("", "DS", "8D");                        /* 104: PHIT x 8 */
     asm_stmt("", "DS", "D");                         /* 168: CVTT */
+    asm_stmt("", "DS", "2F");                        /* 176: DTOP, DFLR (pli370) */
     off = S370_HDR_SIZE;
     /* near objects, in layout order */
     i = 0;
@@ -2923,6 +3001,7 @@ static void s370_emit_area(void) {
             f_reset(); f_s("A("); f_s(s370_lab('T', (int)s370_pk_v1[i]));
             if ((int)s370_pk_v2[i] > 0) { f_c('+'); f_n((int)s370_pk_v2[i]); }
             else if ((int)s370_pk_v2[i] < 0) { f_n((int)s370_pk_v2[i]); }
+            if (s370_dyn) { f_c('-'); f_s(s370_lab('S', s370_area_lbl)); }   /* pli370: from the frame's start */
             f_c(')'); asm_stmt(lab, "DC", s370_line);
         }
         else if (k == S370_PK_AL) { f_reset(); f_s("A("); f_s(s370_lab('P', (int)s370_pk_v1[i])); f_c(')'); asm_stmt(lab, "DC", s370_line); }
@@ -2951,6 +3030,8 @@ static void s370_emit_area(void) {
         }
         i = i + 1;
     }
+    /* pli370: what a dynamic frame copies ends here */
+    if (s370_dyn) asm_stmt(s370_lab('K', s370_klbl), "DS", "0D");
     /* far objects */
     i = 0;
     while (i < s370_nobj) {
@@ -2974,6 +3055,7 @@ static void s370_emit_area(void) {
         }
         i = i + 1;
     }
+    if (s370_dyn) asm_stmt(s370_lab('K', s370_zlbl), "DS", "0D");   /* pli370: the frame's end */
 }
 
 /* ---------------------------------------------------------------- */
@@ -3744,6 +3826,8 @@ static void s370_gen_unit_body(Node *fn) {
 
     s370_cur_unit = fn->unit;
     s370_unit_is_main = (f77_ukind[fn->unit] == F77_UNIT_PROGRAM);
+    s370_dyn = s370_front_dynamic(fn);                       /* pli370 */
+    s370_unit_is_cmain = strcmp(fn->name, "main") == 0;     /* pli370 */
     {
         int nerr;
         nerr = f77_nerr;
@@ -3994,13 +4078,50 @@ static void s370_emit_code(Node *fn, char *csect) {
     {
         int lgo;
         int lac;
+        int lsz;
+        int lcp;
+        int lov;
+        int lps;
         lgo = cg_label();
         lac = cg_label();
+        lsz = lcp = lov = lps = -1;
+        if (s370_dyn) { lsz = cg_label(); lcp = cg_label(); lov = cg_label(); s370_klbl = cg_label(); s370_zlbl = cg_label(); }
+        if (s370_unit_is_cmain) lps = cg_label();
+        s370_cmain_lps = lps;
         f_reset(); f_s(s370_lab('L', lgo)); asm_ins("B", s370_line, 4);
         f_reset(); f_s("A("); f_s(s370_lab('S', s370_area_lbl)); f_c(')');
         s370_pc = (s370_pc + 3) & ~3;   /* the assembler aligns the A-constant */
         asm_stmt(s370_lab('L', lac), "DC", s370_line); s370_pc = s370_pc + 4;
-        if (s370_unit_is_main && !s370_crt_on()) {
+        if (s370_dyn) {
+            /* pli370: the frame's size and what is copied into it, and
+             * where an exhausted PL/I stack ends the program (U4000) */
+            f_reset(); f_s("A("); f_s(s370_lab('K', s370_zlbl)); f_c('-'); f_s(s370_lab('S', s370_area_lbl)); f_c(')');
+            asm_stmt(s370_lab('L', lsz), "DC", s370_line); s370_pc = s370_pc + 4;
+            f_reset(); f_s("A("); f_s(s370_lab('K', s370_klbl)); f_c('-'); f_s(s370_lab('S', s370_area_lbl)); f_c(')');
+            asm_stmt(s370_lab('L', lcp), "DC", s370_line); s370_pc = s370_pc + 4;
+            asm_stmt(s370_lab('L', lov), "LA", "1,4000"); s370_pc = s370_pc + 4;
+            asm_ins("SVC", "13", 2);
+        }
+        if (s370_unit_is_cmain) {
+            f_reset(); f_s("A("); f_n(S370_PLI_STACK); f_c(')');
+            s370_pc = (s370_pc + 3) & ~3;
+            asm_stmt(s370_lab('L', lps), "DC", s370_line); s370_pc = s370_pc + 4;
+        }
+        if (s370_dyn) {
+            /* pli370: a frame below the caller's top, the template
+             * copied into it; R1, the parameter list, kept in R2 */
+            asm_stmt(s370_lab('L', lgo), "LR", "2,1"); s370_pc = s370_pc + 2;
+            asm_ins("L", "3,176(,13)", 4);
+            f_reset(); f_s("3,"); f_s(s370_lab('L', lsz)); asm_ins("S", s370_line, 4);
+            asm_ins("C", "3,180(,13)", 4);
+            f_reset(); f_s("4,"); f_s(s370_lab('L', lov)); asm_ins("BC", s370_line, 4);
+            asm_ins("LR", "0,3", 2);
+            f_reset(); f_s("1,"); f_s(s370_lab('L', lcp)); asm_ins("L", s370_line, 4);
+            f_reset(); f_s("14,"); f_s(s370_lab('L', lac)); asm_ins("L", s370_line, 4);
+            asm_ins("LR", "15,1", 2);
+            asm_ins("MVCL", "0,14", 2);
+            asm_ins("LR", "15,3", 2);
+        } else if (s370_unit_is_main && !s370_crt_on()) {
             int lib;
             lib = cg_label();
             asm_stmt(s370_lab('L', lib), "DC", "V(IBCOM#)"); s370_pc = s370_pc + 4;
@@ -4017,7 +4138,20 @@ static void s370_emit_code(Node *fn, char *csect) {
     asm_ins("ST", "13,4(,15)", 4);
     asm_ins("ST", "15,8(,13)", 4);
     if (s370_crt_on()) asm_ins("MVC", "76(4,15),76(13)", 6);   /* the C runtime's stack pointer travels */
+    if (s370_unit_is_cmain) {
+        /* pli370: the PL/I stack, the next S370_PLI_STACK bytes of the
+         * C stack; C's own goes on above it */
+        asm_ins("L", "0,76(,15)", 4);
+        asm_ins("ST", "0,180(,15)", 4);
+        f_reset(); f_s("0,"); f_s(s370_lab('L', s370_cmain_lps)); asm_ins("A", s370_line, 4);
+        asm_ins("ST", "0,176(,15)", 4);
+        asm_ins("ST", "0,76(,15)", 4);
+    } else if (s370_dyn) {
+        asm_ins("MVC", "180(4,15),180(13)", 6);    /* pli370: the floor travels, */
+        asm_ins("ST", "15,176(,15)", 4);           /* and the top is this frame */
+    } else asm_ins("MVC", "176(8,15),176(13)", 6); /* pli370: the PL/I stack's top and floor travel */
     asm_ins("LR", "13,15", 2);
+    if (s370_dyn) asm_ins("LR", "1,2", 2);
     f_reset(); f_s(s370_lab('S', s370_area_lbl)); f_s(",13");
     asm_stmt("", "USING", s370_line);
     if (s370_nbases >= 2) {

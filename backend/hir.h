@@ -116,6 +116,14 @@
 #define HI_MULH     71
 #define HI_MULHU    72
 #define HI_FABS     73  /* fort370: |x| of a native float (S/370 LPDR/LPER); src1 only */
+/* pli370: the stack pointer, read and set, as SLOW-32's hir.h has them
+ * (there 73 and 74): pli's run-time-sized temporaries take storage below
+ * it and give it back.  GETSP is not pure -- never CSE'd or hoisted --
+ * and SETSP, having no value, is kept by DCE as every value-less kind
+ * is.  On S/370 the pointer is the PL/I stack's top in the save area's
+ * header (hir_codegen_s370.h, S370_HDR_DTOP). */
+#define HI_GETSP    74
+#define HI_SETSP    75
 /* a binary operation over two value operands (the ADD..SGEU range and
  * the two above); the passes that classified by the range ask this */
 static int hi_is_binop(int k) { return (k >= HI_ADD && k <= HI_SGEU) || k == HI_MULH || k == HI_MULHU; }
@@ -383,6 +391,7 @@ static int hi_has_value(int kind) {
     if (kind == HI_X64_RDTSC) return 0;
     if (kind == HI_X64_DBT_TRAMPOLINE) return 0;
     if (kind == HI_JMPTAB) return 0;
+    if (kind == HI_SETSP) return 0;     /* pli370 */
     return 1;
 }
 

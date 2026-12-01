@@ -135,13 +135,56 @@ the host's byte order (`docs/FRONTEND-NOTES.md`), and as370 encodes
 other characters (`chars.pli`), while the brackets PL/I (F) read from
 the card reader print as brackets: the system's own code page (which
 codes Hercules' table gives them is still to be measured) is the
-target's, so string constants should be written in it.
+target's, so string constants should be written in it.  (Measured since: the card reader gives
+X'AD' and X'BD', as pasc370 found; S1 writes those.)
 
 **S1 -- the storage model.**  Frames on a stack, the save-area chain,
 recursion, AUTOMATIC and STATIC, BEGIN blocks, the run-time-sized
 temporaries.  Every program in `tests/p1` runs on MVS and prints what
 it prints on SLOW-32 (`.expected`), and so what PL/I (F) prints where
 they agree.
+
+The storage model as built (2026-12-01):
+
+- **The PL/I stack** grows down.  The C entry, `main`, carves it from
+  the start of libc370's C stack (`S370_PLI_STACK`, 256K; the run time
+  asks for a 512K C stack, `__stklen`), and C's own frames go on above
+  it.  Every unit's header carries the stack's top and floor
+  (`S370_HDR_DTOP`, `S370_HDR_DFLR`, words 176 and 180 after fort370's
+  header), passed from caller to callee as cc370's stack pointer in
+  word 76 is.
+- **A RECURSIVE procedure's storage is a frame on it**, one an
+  activation, taken below the caller's top and filled at entry from
+  the unit's static area as a template (one MVCL of everything up to
+  the far objects: save area, near objects, lists, pool, strings).  The
+  body is fort370's, `D(X,13)`, unchanged.  What the template cannot
+  hold for a frame is an address inside it: a parameter-list word for
+  a frame slot is stored at the call, not assembled (`s370_arg_root`),
+  and a far object is reached through an offset added to R13.  A frame
+  below the floor ends the program with ABEND U4000.
+- **Any other procedure keeps a static area**, as fort370's units do:
+  G allows one activation at a time of a procedure without RECURSIVE
+  (G 6.3.1), its AUTOMATIC storage is allocated and initialized at each
+  entry by the front end's code all the same, and it costs no copy.  It
+  passes the stack's top on unchanged.
+- **HI_GETSP and HI_SETSP** (the run-time-sized temporaries) are a load
+  and a store of the top in the current header, in a static unit as in
+  a dynamic one: the temporaries are below the top, a callee's frame
+  below them, and the space is given back by the SETSP the front end
+  makes at the end of the statement or block.  Nothing checks a
+  temporary against the floor yet.
+- **BEGIN blocks** are the front end's, in their procedure's storage.
+
+`tests/s370/recur.pli` holds the parts to G's answer (SLOW-32's, run
+by its DBT): AUTOMATIC and INITIAL in each activation of a recursive
+procedure, a far array in a recursive frame, CHARACTER(*) temporaries
+passed down a recursion, a BEGIN block.  Of the 15 programs, 14 run
+on MVS to their oracle's answer (`tests/run370.sh`); `init` waits on
+the front end (`docs/FRONTEND-NOTES.md`): pli made STATIC images
+big-endian under `PLI_TARGET_S370` in its P2b, after the copy, and
+their characters are still the host's.  String constants are written
+in the system's code page (X'AD', X'BD', X'5F', X'6A' for `[ ] ^ |`,
+as pasc370 has them), so `chars` prints its brackets.
 
 **S2 -- up-level references and non-local GO TO**, designed with pli's
 P3.

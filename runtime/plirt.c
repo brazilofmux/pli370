@@ -342,3 +342,7 @@ static void raise_error(const char *what, int line) {
 
 void pli_select_error(int line) { raise_error("no WHEN of the SELECT applies and it has no OTHERWISE", line); }
 void pli_no_return(int line) { raise_error("the END of a function procedure was reached", line); }
+
+/* The C stack: the PL/I stack's 256K at its start, then the run
+ * time's own frames. */
+int __stklen = 524288;

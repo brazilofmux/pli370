@@ -211,9 +211,10 @@ def main():
         term = [l for l in (term or []) if l]
         open(os.path.join(out, name + '.SYSTERM'), 'w').write(''.join(l + '\n' for l in term))
         cc = re.search(rf'IEF142I {JOBNAME}\s+GO{k}\s+-\s+STEP WAS EXECUTED - COND CODE (\d+)', raw)
-        ab = re.search(rf'{JOBNAME}\s+GO{k}\s+-\s+ABEND (\S+)', raw) or \
-             re.search(rf'IEF450I {JOBNAME} GO{k} - ABEND (\S+)', raw)
-        rc = 'cond ' + cc.group(1) if cc else ('ABEND ' + ab.group(1) if ab else '?')
+        ab = re.search(rf'IEF450I {JOBNAME} GO{k} - ABEND (S\S+)(?: (U\d+))?', raw)
+        # a user abend is S000 Unnnn: the U code is the one that says
+        rc = 'cond ' + cc.group(1) if cc else \
+             ('ABEND ' + (ab.group(2) if ab.group(2) and ab.group(1) == 'S000' else ab.group(1)) if ab else '?')
         open(os.path.join(out, name + '.rc'), 'w').write(rc + '\n')
         print(name, rc)
         if rc != 'cond 0000': fails += 1

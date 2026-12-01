@@ -10,17 +10,12 @@
 #ifndef PLI_S370_HIR_H
 #define PLI_S370_HIR_H
 
-/* --- the HIR's later kinds ------------------------------------------- */
+/* HI_GETSP and HI_SETSP, which SLOW-32's HIR has and fort370's did
+ * not, are backend/hir.h's now (S1). */
 
-/* The stack pointer, read and set: the run-time-sized temporaries
- * (pli_lower.h, dyn_begin/dyn_alloc).  SLOW-32 numbers them 73 and 74;
- * fort370 gave 73 to HI_FABS, so here they follow it.  fort370's back
- * end knows neither: dyn_end makes an unused one a NOP, and a unit
- * that keeps one stops in the code generator ("unhandled instruction
- * kind") until the storage model of S1 gives the frame a stack top to
- * move. */
-#define HI_GETSP    74
-#define HI_SETSP    75
+/* Is this unit's storage on the stack, a frame an activation, rather
+ * than a static area?  The front end's answer (pli_s370_main.h). */
+static int s370_front_dynamic(Node *fn);
 
 /* --- the growable tables, at their fixed sizes ------------------------- */
 

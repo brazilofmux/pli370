@@ -35,14 +35,17 @@ is assembled by as370, linked by cc370 with the first run time
 (`runtime/plirt.c`, generated from the SLOW-32 one by
 `runtime/port.py`: SYSPRINT as PL/I (F)'s printer file, RECFM=VBA with
 ASA control), and runs on TK5 printing `hello.plif`'s bytes -- the
-printer file's own bytes are PL/I (F)'s too.  Of the 14 programs in
-`tests/p1`, 10 run on MVS to the oracle's answer (`tests/run370.sh`):
-6 byte for byte PL/I (F)'s, 4 G's where PL/I (F) parts from G
-(ORACLE-NOTES).  The other four are S1's: recursion (`fact`, static
-frames), run-time-sized temporaries (`calls`), STATIC INITIAL's byte
-order (`init`, `docs/FRONTEND-NOTES.md`), and `[` `]`, which as370
-encodes as CP037 has them and TK5's printer does not (`chars`,
-`init`).
+printer file's own bytes are PL/I (F)'s too.
+
+**S1, the storage model, is built** (`docs/PLAN.md`): a PL/I stack
+growing down, carved from the C stack at the start; a RECURSIVE
+procedure's frame on it, an activation each; the run-time-sized
+temporaries below its top; string constants in the system's code
+page.  Of the 15 programs in `tests/p1` and `tests/s370`, 14 run on
+MVS to their oracle's answer (`tests/run370.sh`): 6 byte for byte
+PL/I (F)'s, 8 G's (SLOW-32's) where PL/I (F) parts from G or cannot
+take the program.  `init` waits on the front end: its STATIC images
+are the host's bytes (`docs/FRONTEND-NOTES.md`).
 
     make                  # out/pli: PL/I in, IFOX00 assembler out
     make runtime          # out/rt/plirt.o, by cc370

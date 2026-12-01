@@ -161,7 +161,18 @@ static Val to_flt(Val x, PTy t) {
         h_ty[lo] = TY_FLOAT;
         return v_flt(lo, -1, t);
     }
-    if (x.t.k == TK_FIXDEC && x.isk) return flt_const((double)x.kv / (double)pow10ll(x.t.q), t);
+    if (x.t.k == TK_FIXDEC && x.isk) {
+#ifdef PLI_FCONST_TEXT
+        /* its digits and scale as text, -123456789E-12: the target
+         * converts it exactly, not a host double's rounding of it
+         * (pli370: the compiler on MVS has HFP doubles) */
+        char b[48];
+        snprintf(b, sizeof(b), "%lldE%d", x.kv, -x.t.q);
+        return flt_const_text(pl_save(b, (int)strlen(b)), t);
+#else
+        return flt_const((double)x.kv / (double)pow10ll(x.t.q), t);
+#endif
+    }
     if (x.t.k == TK_FIXBIN) {
         if (h_kind[x.v] == HI_ICONST) return flt_const((double)h_val[x.v], t);
         if (!flt_long(t)) return v_flt(hi_emit(HI_FCVT_ItoF, TY_FLOAT, x.v, -1, 0, NULL), -1, t);

@@ -309,8 +309,9 @@ P3.
 
 **S3, begun 2026-12-01.**  PLI370 (`make mvs`): the same C built by
 cc370 at -Os (at -O1 its assembler passes as370's 131,071 statements),
-linked without fort370's millicode (its `@@NEGDI2` negates wrongly;
-libc370's is right).  What it took of pli: the scanner's classes
+linked without fort370's millicode (its word order chosen by a macro
+cc370 does not define, so its `@@NEGDI2` swapped halves on the guest;
+libc370's own routines are right).  What it took of pli: the scanner's classes
 through `PLI_LEX_KEY`, upper-casing by `toupper`, `%INCLUDE`'s files
 through one function -- all three in pli at `0a4e2761`.  Of this side:
 on MVS the source is SYSIN and the assembler SYSPUNCH (`select.py`),
@@ -319,9 +320,10 @@ an identifier's `%INCLUDE` a member of the PDS at DD SYSLIB, an internal
 procedure's name hashed over its ASCII characters, and string constants
 written in the host's form.  `tools/mvscc.py` compiles programs with
 PLI370 on TK5 and holds what it writes to `out/pli-guest` (the host
-compiler with the guest's table sizes): 60 of the 61 test sources give
-the same assembler byte for byte; the last waits on pli
-(`docs/FRONTEND-NOTES.md`).  Still to do: the run time as a library
+compiler with the guest's table sizes): all 61 test sources give the
+same assembler byte for byte, once pli made a decimal constant
+converted to FLOAT its digits as text (`e77c9038`), where a double had
+been folded in the host's arithmetic -- IEEE on the host, HFP on MVS.  Still to do: the run time as a library
 on MVS and a CLG procedure, so that a program is compiled, assembled
 (IFOX00), linked (IEWL) and run with no host in the loop, as fort370's
 F77CLG and pasc370's PASCLG do.

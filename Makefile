@@ -66,8 +66,10 @@ test:
 # The compiler on MVS: the same C by cc370, at -Os -- at -O1 its
 # assembler passes as370's 131,071 statements, and the symbols defined
 # past them are lost.  No millicode: libc370 has the 64-bit routines,
-# and fort370's copy of cobc370's @@NEGDI2 negates wrongly (a carry into
-# the high word; tried on the guest).
+# and fort370's copy of cobc370's chose its word order by MVS370 or
+# __BYTE_ORDER__, neither of which cc370 defines, so on the guest its
+# @@NEGDI2 and @@MULDI3 swapped the halves (found here, -1 negated to
+# 2**32; the cause found by fort370, its 53bc08a).
 mvs: out/mvs/PLI370.xmit out/pli-guest
 
 out/mvs/PLI370.xmit: $(SRC)

@@ -205,10 +205,18 @@ the run time's FIXED DECIMAL conversions keep their 64-bit arithmetic
 (a 32-bit `fix_chars` had cut a DECIMAL(15)); `memmove`, which pli
 calls for a structure's assignment, by C's convention; and internal
 procedures named `#` and a hash of HOST.NAME, since eight characters
-of HOST.NAME are not unique (and IFOX00 takes no dot).  Still to do:
-in-line AP/SP/MP/DP/ZAP/CP for `pli_dec`, as cobc370 emits them (the
-run time's decimal is correct, and slow); FLOAT's printing exact on
-HFP (libc370's printf is not; fort370's `f77dtoa.c` is the model).
+of HOST.NAME are not unique (and IFOX00 takes no dot).  Then FIXED
+DECIMAL's four operations in line (`s370_dec_inline`): a `pli_dec`
+call whose operation and descriptors are constants becomes ZAP, SRP
+and AP, SP, MP or DP on a 16-byte work field in the header
+(`S370_HDR_DWRK`), and ZAP to the result's precision, with the run
+time's semantics: scales aligned, quotient truncated, a zero positive,
+a result past its precision truncated (decimal overflow is masked on
+the guest; checked against the run time and SLOW-32).  What the work
+field cannot hold stays a call; `PLI_NO_DECIN=1` makes every one a
+call.  Still to do: the other decimal operations (comparison by CP,
+the conversions by CVD and CVB) in line; FLOAT's printing exact on HFP
+(libc370's printf is not; fort370's `f77dtoa.c` is the model).
 
 **S2 -- up-level references and non-local GO TO**, designed with pli's
 P3.

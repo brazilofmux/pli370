@@ -398,7 +398,9 @@ static char *s370_gname(char *name) {
  * top to its own frame. */
 #define S370_HDR_DTOP   176
 #define S370_HDR_DFLR   180
-#define S370_HDR_SIZE   184
+/* pli370: two 16-byte packed decimal work fields (s370_dec_inline) */
+#define S370_HDR_DWRK   184
+#define S370_HDR_SIZE   216
 /* pli370: the PL/I stack's size, carved from the C stack at the
  * program's start (the C entry, `main') */
 #ifndef S370_PLI_STACK
@@ -2048,6 +2050,107 @@ static void s370_ccall(int i) {
     else if (ra_spill_off[i] != 0) { f_reset(); f_s("15,"); f_s(s370_slot(i)); asm_ins("ST", s370_line, 4); }
 }
 
+/* pli370: FIXED DECIMAL arithmetic in line.  pli makes it a call,
+ * pli_dec(op, r, rd, a, ad, b, bd, line), each descriptor p | q<<8 of a
+ * packed field p/2+1 bytes long (the run time, ref/slow32/libpli.c).
+ * Where op and the descriptors are constants and the operation is one
+ * of the four, the call becomes AP, SP, MP or DP on a 16-byte work
+ * field in the header, as PL/I (F) and cobc370 do it: the operands'
+ * addresses in R14 and R15 and the result's in R1, which the call
+ * would have clobbered anyway.  The run time's semantics: scales
+ * aligned by SRP, the product's and the quotient's truncated, the
+ * result put to its precision by ZAP, which also makes a zero
+ * positive.  What the work field cannot hold goes to the run time. */
+#define S370_DOP_ADD 0
+#define S370_DOP_SUB 1
+#define S370_DOP_MUL 2
+#define S370_DOP_DIV 3
+static int s370_dec_const(int v, int *c) {
+    int root;
+    return v >= 0 && bg_const_imm_inst(v, c, &root) && hi_inst_remat(root);
+}
+static void s370_dec_addr(int reg, int c) {
+    int v;
+    int disp;
+    v = h_carg[c];
+    s370_load_into(reg, v);
+    disp = s370_cl_root[c] ? s370_cl_disp[c] : 0;
+    if (disp > 0 && disp < 4096) { f_reset(); f_s(s370_r(reg)); f_c(','); f_n(disp); f_s("(,"); f_s(s370_r(reg)); f_c(')'); asm_ins("LA", s370_line, 4); }
+    else if (disp != 0) { f_reset(); f_s(s370_r(reg)); f_c(','); f_s(s370_pool_f(disp)); asm_ins("A", s370_line, 4); }
+}
+/* "OP field(len),..." with the work field at w (0 or 16) */
+static void s370_dec_w(int w, int len) {
+    f_s(s370_hdr(S370_HDR_DWRK + w + 16 - len)); f_c('('); f_n(len); f_c(')');
+}
+static int s370_dec_inline(int i) {
+    int base;
+    int op, rd, ad, bd;
+    int pr, qr, pa, qa, pb, qb, lr, la, lb;
+    int sa, sb, e;
+    base = h_cbase[i];
+    if (h_val[i] != 8) return 0;
+    if (!s370_dec_const(h_carg[base], &op) || !s370_dec_const(h_carg[base + 2], &rd) ||
+        !s370_dec_const(h_carg[base + 4], &ad) || !s370_dec_const(h_carg[base + 6], &bd)) return 0;
+    if (op < S370_DOP_ADD || op > S370_DOP_DIV) return 0;
+    pr = rd & 255; qr = (rd >> 8) & 255;
+    pa = ad & 255; qa = (ad >> 8) & 255;
+    pb = bd & 255; qb = (bd >> 8) & 255;
+    if (pr < 1 || pr > 31 || pa < 1 || pa > 15 || pb < 1 || pb > 15) return 0;
+    lr = pr / 2 + 1; la = pa / 2 + 1; lb = pb / 2 + 1;
+    sa = sb = e = 0;
+    if (op == S370_DOP_ADD || op == S370_DOP_SUB) {
+        sa = qr - qa; sb = qr - qb;
+        if (sa < 0 || sb < 0 || pa + sa > 30 || pb + sb > 30) return 0;
+    } else if (op == S370_DOP_MUL) {
+        if (qr != qa + qb) return 0;
+    } else {
+        e = qr + qb - qa;
+        if (e >= 0) {
+            /* the dividend A * 10^e in the 31 digits; the quotient, which
+             * DP puts in the work field's first 16 - lb bytes, must fit */
+            if (pa + e > 31 - 2 * lb) return 0;
+        } else {
+            if (pb - e > 15) return 0;
+            lb = (pb - e) / 2 + 1;
+            if (pa > 31 - 2 * lb) return 0;
+        }
+    }
+    s370_dec_addr(14, base + 3);
+    if (op == S370_DOP_SUB || op == S370_DOP_ADD || op == S370_DOP_MUL || op == S370_DOP_DIV) s370_dec_addr(15, base + 5);
+    s370_dec_addr(1, base + 1);
+    /* the first operand, aligned, in the first work field */
+    f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(la); f_s(",14)"); asm_ins("ZAP", s370_line, 6);
+    if (sa > 0 || e > 0) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(sa > 0 ? sa : e); f_s(",0"); asm_ins("SRP", s370_line, 6); }
+    if (op == S370_DOP_ADD || op == S370_DOP_SUB) {
+        char *ins;
+        ins = op == S370_DOP_ADD ? "AP" : "SP";
+        if (sb == 0) { f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins(ins, s370_line, 6); }
+        else {
+            f_reset(); s370_dec_w(16, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("ZAP", s370_line, 6);
+            f_reset(); s370_dec_w(16, 16); f_c(','); f_n(sb); f_s(",0"); asm_ins("SRP", s370_line, 6);
+            f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_w(16, 16); asm_ins(ins, s370_line, 6);
+        }
+        f_reset(); f_s("0("); f_n(lr); f_s(",1),"); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
+    } else if (op == S370_DOP_MUL) {
+        f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("MP", s370_line, 6);
+        f_reset(); f_s("0("); f_n(lr); f_s(",1),"); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
+    } else {
+        if (e < 0) {
+            /* the divisor B * 10^-e, its last lb bytes */
+            f_reset(); s370_dec_w(16, 16); f_s(",0("); f_n(pb / 2 + 1); f_s(",15)"); asm_ins("ZAP", s370_line, 6);
+            f_reset(); s370_dec_w(16, 16); f_c(','); f_n(-e); f_s(",0"); asm_ins("SRP", s370_line, 6);
+            f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_w(16, lb); asm_ins("DP", s370_line, 6);
+        } else {
+            f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("DP", s370_line, 6);
+        }
+        /* the quotient: the first 16 - lb bytes */
+        f_reset(); f_s("0("); f_n(lr); f_s(",1),"); f_s(s370_hdr(S370_HDR_DWRK)); f_c('('); f_n(16 - lb); f_c(')');
+        asm_ins("ZAP", s370_line, 6);
+    }
+    s370_scache_clear();
+    return 1;
+}
+
 static void s370_call(int i) {
     int n;
     int base;
@@ -2062,6 +2165,7 @@ static void s370_call(int i) {
     callp = (h_kind[i] == HI_CALLP);
     n = h_val[i];
     base = h_cbase[i];
+    if (!callp && h_name[i] && strcmp(h_name[i], "pli_dec") == 0 && !getenv("PLI_NO_DECIN") && s370_dec_inline(i)) return;   /* pli370 */
     if (!callp && h_name[i] && s370_crt_on() && s370_rt_is_c(h_name[i])) { s370_ccall(i); return; }
     if (!callp && h_name[i] && !s370_crt_on() && s370_io_runtime(i)) { s370_call_result(i); return; }
     /* s370_extname's buffer is static, and an argument that is itself a
@@ -2939,6 +3043,7 @@ static void s370_emit_area(void) {
     asm_stmt("", "DS", "8D");                        /* 104: PHIT x 8 */
     asm_stmt("", "DS", "D");                         /* 168: CVTT */
     asm_stmt("", "DS", "2F");                        /* 176: DTOP, DFLR (pli370) */
+    asm_stmt("", "DS", "4D");                        /* 184: DWRK, two packed work fields (pli370) */
     off = S370_HDR_SIZE;
     /* near objects, in layout order */
     i = 0;

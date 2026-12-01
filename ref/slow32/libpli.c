@@ -1300,10 +1300,14 @@ double pli_math(int fn, double x, double y, int line) {
         return atan2(x, y) * 180 / pli_pi;
     case MF_POW:
         if (x < 0) pli_raise(C_ERROR, 1553, line, NULL, "a negative value to a power not an integer (G 9.4.2.15)");
-        if (x == 0 && y <= 0) pli_raise(C_ERROR, 1553, line, NULL, "zero to a power not positive (G 9.4.2.15)");
+        /* G 9.4.2.15 Case 2.2: a zero base is ERROR to a negative power,
+         * else 0 -- 0**0 included, where C's pow gives 1 */
+        if (x == 0 && y < 0) pli_raise(C_ERROR, 1553, line, NULL, "zero to a negative power (G 9.4.2.15)");
+        if (x == 0) return 0;
         return pow(x, y);
     case MF_POWI:
-        if (x == 0 && y <= 0) pli_raise(C_ERROR, 1553, line, NULL, "zero to a power not positive (G 9.4.2.15)");
+        if (x == 0 && y < 0) pli_raise(C_ERROR, 1553, line, NULL, "zero to a negative power (G 9.4.2.15)");
+        if (x == 0) return 0;
         return pow(x, y);
     case MF_ABS:   return x < 0 ? -x : x;
     case MF_CEIL:  return ceil(x);

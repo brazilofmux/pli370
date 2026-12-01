@@ -1,0 +1,6 @@
+ POWER0: PROCEDURE OPTIONS(MAIN);
+    DECLARE (A, B) FLOAT DECIMAL(10);
+    DECLARE (I, J) FIXED BINARY(31);
+    A = 0; B = 0; I = 0; J = 0;
+    PUT LIST(A ** B, I ** J, 0 ** 0, A ** 2, I ** 3, 2 ** J);
+ END POWER0;

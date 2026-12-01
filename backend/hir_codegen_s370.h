@@ -2079,7 +2079,8 @@ static void s370_dec_addr(int reg, int c) {
     v = h_carg[c];
     s370_load_into(reg, v);
     disp = s370_cl_root[c] ? s370_cl_disp[c] : 0;
-    if (disp > 0 && disp < 4096) { f_reset(); f_s(s370_r(reg)); f_c(','); f_n(disp); f_s("(,"); f_s(s370_r(reg)); f_c(')'); asm_ins("LA", s370_line, 4); }
+    /* R0 is no base: LA 0,d(,0) would be d alone */
+    if (disp > 0 && disp < 4096 && reg != 0) { f_reset(); f_s(s370_r(reg)); f_c(','); f_n(disp); f_s("(,"); f_s(s370_r(reg)); f_c(')'); asm_ins("LA", s370_line, 4); }
     else if (disp != 0) { f_reset(); f_s(s370_r(reg)); f_c(','); f_s(s370_pool_f(disp)); asm_ins("A", s370_line, 4); }
 }
 /* "OP field(len),..." with the work field at w (0 or 16) */
@@ -2265,6 +2266,109 @@ static int s370_dec_inline2(int i, char *nm) {
     return 0;
 }
 
+/* pli370: the character string operations in line, by MVCL and
+ * CLCL, which move and compare with a pad byte exactly as the run
+ * time's C does (ref/slow32/libpli.c):
+ *   pli_cmove(dst, dlen, src, slen): MVCL, padded with blanks
+ *   pli_vmove(dst, max, src, slen): the length (at most max) in the
+ *     halfword, the characters after it
+ *   pli_cat(buf, a, al, b, bl): two MVCLs; al + bl
+ *   pli_ccmp(a, al, b, bl): CLCL, the shorter padded with blanks, its
+ *     code made -1, 0 or 1 as for CP
+ * MVCL does nothing where the target begins inside the source (a
+ * destructive overlap: condition code 3), which a PL/I assignment such
+ * as S = SUBSTR(S, 2) can be; then the call follows, which moves as
+ * memmove does. */
+static void s370_cc_to_int(void);
+static int s370_str_inline(int i, char *nm) {
+    int base;
+    int n;
+    int ldone;
+    base = h_cbase[i];
+    n = h_val[i];
+    if (strcmp(nm, "pli_cmove") == 0 && n == 4) {
+        s370_dec_addr(0, base);
+        s370_dec_addr(1, base + 1);
+        s370_dec_addr(14, base + 2);
+        s370_dec_addr(15, base + 3);
+        f_reset(); f_s("15,"); f_s(s370_pool_f(0x40000000)); asm_ins("O", s370_line, 4);
+        asm_ins("MVCL", "0,14", 2);
+    } else if (strcmp(nm, "pli_vmove") == 0 && n == 4) {
+        int lok;
+        s370_dec_addr(1, base);
+        s370_dec_addr(0, base + 1);
+        s370_dec_addr(14, base + 2);
+        s370_dec_addr(15, base + 3);
+        lok = cg_label();
+        asm_ins("CR", "15,0", 2);
+        s370_branch(12, lok);
+        asm_ins("LR", "15,0", 2);
+        asm_stmt(s370_lab('L', lok), "DS", "0H");
+        asm_ins("STH", "15,0(,1)", 4);
+        asm_ins("LA", "0,2(,1)", 4);
+        asm_ins("LR", "1,15", 2);
+        asm_ins("MVCL", "0,14", 2);
+    } else if (strcmp(nm, "pli_cat") == 0 && n == 5) {
+        int lbad;
+        lbad = cg_label();
+        s370_dec_addr(0, base);
+        s370_dec_addr(1, base + 2);
+        s370_dec_addr(14, base + 1);
+        asm_ins("LR", "15,1", 2);
+        asm_ins("MVCL", "0,14", 2);
+        s370_branch(1, lbad);
+        s370_dec_addr(1, base + 4);
+        s370_dec_addr(14, base + 3);
+        asm_ins("LR", "15,1", 2);
+        asm_ins("MVCL", "0,14", 2);
+        s370_branch(1, lbad);
+        s370_dec_addr(15, base + 2);
+        s370_dec_addr(14, base + 4);
+        asm_ins("AR", "15,14", 2);
+        ldone = cg_label();
+        s370_scache_clear();
+        s370_dec_result(i);
+        s370_branch(15, ldone);
+        asm_stmt(s370_lab('L', lbad), "DS", "0H");
+        s370_ccall(i);
+        asm_stmt(s370_lab('L', ldone), "DS", "0H");
+        s370_scache_clear();
+        return 1;
+    } else if (strcmp(nm, "pli_ccmp") == 0 && n == 4) {
+        s370_dec_addr(0, base);
+        s370_dec_addr(1, base + 1);
+        s370_dec_addr(14, base + 2);
+        s370_dec_addr(15, base + 3);
+        f_reset(); f_s("15,"); f_s(s370_pool_f(0x40000000)); asm_ins("O", s370_line, 4);
+        asm_ins("CLCL", "0,14", 2);
+        s370_cc_to_int();
+        s370_scache_clear();
+        s370_dec_result(i);
+        return 1;
+    } else return 0;
+    /* the moves: the call if MVCL would not */
+    ldone = cg_label();
+    s370_branch(14, ldone);
+    s370_ccall(i);
+    asm_stmt(s370_lab('L', ldone), "DS", "0H");
+    s370_scache_clear();
+    return 1;
+}
+
+/* the condition code of a comparison as -1, 0 or 1 in R15, without a
+ * branch: BALR 15,0 leaves it in R15's bits 2-3, and (cc >> 1) -
+ * (cc & 1) maps 0, 1 and 2 to 0, -1 and 1 */
+static void s370_cc_to_int(void) {
+    asm_ins("BALR", "15,0", 2);
+    asm_ins("SRL", "15,28", 4);
+    f_reset(); f_s("15,"); f_s(s370_pool_f(3)); asm_ins("N", s370_line, 4);
+    asm_ins("LR", "14,15", 2);
+    asm_ins("SRL", "14,1", 4);
+    f_reset(); f_s("15,"); f_s(s370_pool_f(1)); asm_ins("N", s370_line, 4);
+    asm_ins("SR", "14,15", 2);
+    asm_ins("LR", "15,14", 2);
+}
+
 static void s370_call(int i) {
     int n;
     int base;
@@ -2281,6 +2385,7 @@ static void s370_call(int i) {
     base = h_cbase[i];
     if (!callp && h_name[i] && strcmp(h_name[i], "pli_dec") == 0 && !getenv("PLI_NO_DECIN") && s370_dec_inline(i)) return;   /* pli370 */
     if (!callp && h_name[i] && strncmp(h_name[i], "pli_", 4) == 0 && !getenv("PLI_NO_DECIN") && s370_dec_inline2(i, h_name[i])) return;
+    if (!callp && h_name[i] && strncmp(h_name[i], "pli_", 4) == 0 && !getenv("PLI_NO_STRIN") && s370_str_inline(i, h_name[i])) return;   /* pli370 */
     if (!callp && h_name[i] && s370_crt_on() && s370_rt_is_c(h_name[i])) { s370_ccall(i); return; }
     if (!callp && h_name[i] && !s370_crt_on() && s370_io_runtime(i)) { s370_call_result(i); return; }
     /* s370_extname's buffer is static, and an argument that is itself a

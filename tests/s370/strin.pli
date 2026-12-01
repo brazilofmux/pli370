@@ -1,0 +1,42 @@
+ STRIN: PROCEDURE OPTIONS(MAIN);
+    DECLARE S CHARACTER(10);
+    DECLARE T CHARACTER(4);
+    DECLARE V CHARACTER(6) VARYING;
+    DECLARE W CHARACTER(20) VARYING;
+    DECLARE 1 U UNION,
+              2 A CHARACTER(10),
+              2 PQ,
+                3 P CHARACTER(2),
+                3 Q CHARACTER(8);
+    DECLARE I FIXED BINARY(31);
+    /* moves: truncated, padded */
+    S = 'ABC';
+    T = 'LONGER THAN FOUR';
+    PUT SKIP LIST('[' || S || ']', '[' || T || ']');
+    /* VARYING: at, under and past the maximum */
+    V = 'SIXSIX';
+    PUT SKIP LIST('[' || V || ']', LENGTH(V));
+    V = 'SEVENTH';
+    PUT SKIP LIST('[' || V || ']', LENGTH(V));
+    V = '';
+    PUT SKIP LIST('[' || V || ']', LENGTH(V));
+    /* concatenation, empty strings among them */
+    W = V || 'AB' || V || 'CD';
+    PUT SKIP LIST('[' || W || ']', LENGTH(W));
+    W = W || W || W;
+    PUT SKIP LIST('[' || W || ']', LENGTH(W));
+    /* comparison: padding on either side, and order */
+    PUT SKIP LIST('AB' = 'AB  ', 'AB  ' = 'AB', 'AB' < 'ABC', 'B' > 'AZZ', '' = '   ');
+    PUT SKIP LIST('A' < 'B', 'AB' > 'A', S = 'ABC', S < 'ABD');
+    /* overlap: the target before the source, and inside it */
+    S = 'ABCDEFGHIJ';
+    S = SUBSTR(S, 3);
+    PUT SKIP LIST('[' || S || ']');
+    A = 'ABCDEFGHIJ';
+    Q = A;
+    PUT SKIP LIST('[' || A || ']');
+    DO I = 1 TO 3;
+       W = SUBSTR('XYZ', I) || SUBSTR('XYZ', 1, I);
+       PUT LIST(W);
+    END;
+ END STRIN;

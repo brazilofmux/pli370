@@ -57,6 +57,7 @@ typedef struct {
 static int to_int(Val x);
 static Val ex(Ast *e);
 static int area_addr(Ast *r, Blk *env);
+static Val file_const(Sym *s);
 static int ddesc(PTy t);
 static int dec_addr(Val *x);
 static int ty_float(PTy t);
@@ -805,6 +806,10 @@ static Val load_at(int addr, PTy t, Sym *s) {
     case TK_PTR:
         r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
         break;
+    case TK_FILE:
+        /* a file value: the run time's file */
+        r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
+        break;
     case TK_OFFSET:
         /* the offset, and its declared area's address beside it */
         r.v = hi_emit(HI_LOAD, TY_INT, addr, -1, 0, NULL);
@@ -941,6 +946,10 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         if (x.t.k != t.k) { w_error(t.k == TK_LABEL ? "a LABEL variable is assigned a label" : "an ENTRY variable is assigned an entry"); return; }
         hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
         hi_emit(HI_STORE, TY_INT, addi(addr, 4), x.vhi, 0, NULL);
+        return;
+    case TK_FILE:
+        if (x.t.k != TK_FILE) { w_error("a FILE variable is assigned a file"); return; }
+        hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
         return;
     case TK_OFFSET:
         if (x.t.k != TK_OFFSET) { w_error("an OFFSET is assigned an offset (G App. D.7.2 item 9)"); return; }
@@ -1458,6 +1467,7 @@ static Val ex_ref(Ast *e) {
         r.vhi = iconst(s->lidx);
         return r;
     }
+    if (s && s->kind == SK_FILE) return file_const(s);
     if (s && s->kind == SK_VAR && s->iscond) {
         sprintf(m, "%s is a CONDITION: it names a condition, it has no value", s->name);
         w_error(m);

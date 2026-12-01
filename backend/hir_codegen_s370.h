@@ -367,7 +367,7 @@ static char *s370_gname(char *name) {
     i = 0;
     while (i < ps_nglobals) {
         if (strcmp(ps_gname[i], name) == 0) {
-            if (ps_gextern[i]) return s370_gname_ext(name);     /* pli370 */
+            if (ps_gextern[i]) return s370_extname(name);      /* pli370: a COM section (gen_data) */
             if (!ps_glocal[i]) return s370_extname(name);      /* pli370: EXTERNAL, defined here */
             if (s370_glbl[i] == 0) s370_glbl[i] = cg_label();
             strcpy(s370_gbuf, s370_lab('G', s370_glbl[i]));
@@ -4638,7 +4638,21 @@ static void gen_data(void) {
     char *nm;
     i = 0;
     while (i < ps_nglobals) {
-        if (ps_gextern[i]) { i = i + 1; continue; }
+        if (ps_gextern[i]) {
+            /* pli370: EXTERNAL, its INITIAL (if any) another
+             * compilation's: a COM section, which the linkage editor
+             * makes one of across compilations, and the CSECT of the
+             * compilation that has the INITIAL, if one does */
+            int n;
+            n = ps_gsize[i] > 0 ? ps_gsize[i] : 4;
+            asm_stmt(s370_extname(ps_gname[i]), "COM", "");
+            asm_stmt("", "DS", "0D");
+            if (n > 65535) { f_reset(); f_n((n + 7) / 8); f_c('D'); }
+            else { f_reset(); f_s("XL"); f_n(n); }
+            asm_stmt("", "DS", s370_line);
+            i = i + 1;
+            continue;
+        }
         nm = s370_gname(ps_gname[i]);
         if (ps_glocal[i] || strncmp(ps_gname[i], "f77c_", 5) == 0) {     /* pli370: an EXTERNAL one always */
             if (nm[0] == 'G' && s370_glbl[i] == 0) { i = i + 1; continue; }   /* never referenced */

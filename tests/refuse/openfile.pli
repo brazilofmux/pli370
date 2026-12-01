@@ -1,0 +1,4 @@
+ /* EXPECT: OPEN needs FILE(f) */
+ OF: PROCEDURE OPTIONS(MAIN);
+    OPEN TITLE('X');
+ END OF;

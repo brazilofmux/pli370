@@ -16,15 +16,16 @@ What differs:
   entry, and pli_sysprint, carries an asm label from the table the
   compiler emits from (backend/s370_rtnames.h, its pli_ entries); an
   entry the SLOW-32 file defines that the table lacks stops the port.
-- SYSPRINT is a printer data set, RECFM=VBA as PL/I (F) has it: a
-  record's first byte is its ASA carriage control.  The SLOW-32 file
-  writes the standard's stream -- a linemark "\\n", a pagemark "\\f", a
-  carriage return "\\r" -- and pli_out turns that into records: a line
-  is written when a linemark or carriage return ends it, or at the
-  end; its control is what came before it -- '1' after a pagemark (and
-  for the first line, the file starting at the top of a page), ' '
-  after a linemark, '+' after a carriage return.  An empty line a
-  pagemark ends is not written: the printer goes past it.
+- Stream files are records.  The SLOW-32 file writes the standard's
+  stream -- a linemark "\\n", a pagemark "\\f", a carriage return
+  "\\r" -- through put_char, which here keeps each file's line and
+  writes it as a record when a mark ends it or the file closes.  A
+  PRINT file (SYSPRINT RECFM=VBA, as PL/I (F) has it) begins each
+  record with its ASA carriage control: '1' after a pagemark (and for
+  the first line), ' ' after a linemark, '+' after a carriage return.
+- A TITLE is a DD name: open_dataset opens DD:NAME, NAME the title in
+  upper case up to its first character a DD name cannot hold, cut to
+  eight (G 8.6.1.3 Step 9 leaves it to the implementation).
 - The C stack is 512K, not libc370's 256K: the PL/I stack is its
   first 256K (S1).
 - DATE and TIME from time(): libc370 has no gettimeofday, so the
@@ -56,7 +57,7 @@ def rep(a, b, n=1):
 ext = dict(re.findall(r'"(pli_[a-z0-9_]+)",\s*"([A-Z0-9@#$]{1,8})"', open(names_h).read()))
 
 # every function the SLOW-32 file defines for others to call
-defs = re.findall(r'^((?:void|int|double|char)\s+\**)(pli_[a-z0-9_]+)(\([^)]*\))\s*\{', s, re.M)
+defs = re.findall(r'^((?:void|int|double|char|struct pli_file)\s+\**)(pli_[a-z0-9_]+)(\([^)]*\))\s*\{', s, re.M)
 missing = [nm for _, nm, _ in defs if nm not in ext]
 if missing:
     sys.exit('port.py: no external name in ' + names_h + ' for ' + ', '.join(missing))
@@ -74,44 +75,94 @@ rep('''#include <string.h>
 
 rep('''struct pli_file pli_sysprint = {''', '''/* the external names (backend/s370_rtnames.h) */
 extern struct pli_file pli_sysprint __asm__("''' + ext['pli_sysprint'] + '''");
+extern struct pli_file pli_sysin __asm__("''' + ext['pli_sysin'] + '''");
 ''' + decls + '''
 struct pli_file pli_sysprint = {''')
 
-# the stream, as printer records with ASA control (SYSPRINT, RECFM=VBA)
-rep('''static FILE *out_of(struct pli_file *f) { (void)f; return stdout; }
-''', '''static FILE *out_of(struct pli_file *f) { (void)f; return stdout; }
-
-/* The line being made, and the carriage control it will be written
- * with: the file starts at the top of a page. */
-#define PLI_LINEMAX 256
-static char pli_ln[PLI_LINEMAX];
-static int pli_lnn;
-static int pli_cc = '1';
-
-static void pli_record(struct pli_file *f) {
+# Stream files as records.  Every byte and mark of a stream file goes
+# out through put_char (pli's one way out); here its last line becomes
+# the record layer: a line is kept in the file (fields added at the
+# struct's end) and written as a record when a linemark or a carriage
+# return ends it, or when the file closes.  A PRINT file's records
+# carry ASA carriage control in their first byte (SYSPRINT RECFM=VBA,
+# as PL/I (F) has it): '1' after a pagemark (and for the first line,
+# the file starting at the top of a page), ' ' after a linemark, '+'
+# after a carriage return; an empty line a pagemark ends is not
+# written, the printer going past it.  Another stream file's lines are
+# its records; an empty one is written as one blank, since libc370
+# writes no empty record.
+rep("""    char cond[8];   /* &cond[k]: the I/O condition k of this file */
+    struct pli_file *next;
+};""", """    char cond[8];   /* &cond[k]: the I/O condition k of this file */
+    struct pli_file *next;
+    /* pli370: the record being made (runtime/port.py) */
+    char rec[256];
+    int recn;
+    int reccc;      /* its carriage control; 0 the file's first line */
+};""")
+rep("""static void put_char(struct pli_file *f, int c) {""", """static void pli_rec_write(struct pli_file *f) {
     FILE *o;
-    o = out_of(f);
-    putc(pli_cc, o);
-    if (pli_lnn > 0) fwrite(pli_ln, 1, (size_t)pli_lnn, o);
+    o = (FILE *)f->fp;
+    if (!o) { f->recn = 0; return; }
+    if (f->print) putc(f->reccc ? f->reccc : '1', o);
+    else if (f->recn == 0) putc(' ', o);
+    if (f->recn > 0) fwrite(f->rec, 1, (size_t)f->recn, o);
     putc('\\n', o);
-    pli_lnn = 0;
+    f->recn = 0;
 }
 
-static void pli_out(struct pli_file *f, int c) {
-    if (c == '\\n') { pli_record(f); pli_cc = ' '; return; }
-    if (c == '\\r') { pli_record(f); pli_cc = '+'; return; }
-    if (c == '\\f') { if (pli_lnn > 0) pli_record(f); pli_cc = '1'; return; }
-    if (pli_lnn < PLI_LINEMAX) pli_ln[pli_lnn++] = (char)c;
+/* a byte or a mark of the stream, to the record being made */
+static void pli_rec_put(struct pli_file *f, int c) {
+    if (c == '\\n') { pli_rec_write(f); f->reccc = ' '; return; }
+    if (c == '\\r') { pli_rec_write(f); f->reccc = '+'; return; }
+    if (c == '\\f') { if (f->recn > 0 || !f->print) pli_rec_write(f); f->reccc = '1'; return; }
+    if (f->recn < (int)sizeof(f->rec)) f->rec[f->recn++] = (char)c;
 }
-''')
-rep("    putc('\\n', out_of(f));\n", "    pli_out(f, '\\n');\n")
-rep("    putc('\\f', out_of(f));\n", "    pli_out(f, '\\f');\n")
-rep("        putc('\\r', out_of(f));\n", "        pli_out(f, '\\r');\n")
-rep("    putc(c, out_of(f));\n", "    pli_out(f, c);\n")
-rep('''    if (pli_sysprint.col > 0) put_linemark(&pli_sysprint);
-    fflush(stdout);''', '''    if (pli_sysprint.col > 0) put_linemark(&pli_sysprint);
-    if (pli_lnn > 0) pli_record(&pli_sysprint);
-    fflush(stdout);''')
+
+/* the line being made, written out (CLOSE, the program's end) */
+static void pli_rec_flush(struct pli_file *f) {
+    if (f->recn > 0) pli_rec_write(f);
+}
+
+static void put_char(struct pli_file *f, int c) {""")
+rep("""    putc(c, (FILE *)f->fp);
+}""", """    pli_rec_put(f, c);
+}""")
+# a PRINT file starts at the top of a page; SYSPRINT reopened goes on
+# in the same SYSOUT data set, its records' control as the CLOSE left it
+rep("""    f->pagetop = 0;
+    f->ihave = 0;""", """    f->pagetop = 0;
+    f->recn = 0;
+    if (f->fp != stdout) f->reccc = 0;
+    f->ihave = 0;""")
+rep("""    if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT) && f->col > 0) put_linemark(f);
+    if (f->fp && f->fp != stdout && f->fp != stdin) fclose((FILE *)f->fp);""", """    if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT) && f->col > 0) put_linemark(f);
+    if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT)) pli_rec_flush(f);
+    if (f->fp && f->fp != stdout && f->fp != stdin) fclose((FILE *)f->fp);""")
+
+# A title is a DD name on MVS (G 8.6.1.3 Step 9 leaves the mapping to
+# the implementation): upper case, up to its first character that cannot
+# be in one, cut to eight -- TITLE('FILES.DAT') is //FILES.
+rep("""static void *open_dataset(const char *title, int attrs) {
+    char env[64];
+    const char *path;
+    if (strlen(title) + 4 < sizeof(env)) {
+        strcpy(env, "DD_");
+        strcat(env, title);
+        path = getenv(env);
+        if (path && *path) title = path;
+    }""", """static void *open_dataset(const char *title, int attrs) {
+    char dd[16];
+    int n;
+    strcpy(dd, "DD:");
+    n = 3;
+    while (*title && n < 11 && (isalnum((unsigned char)*title) || *title == '@' || *title == '#' || *title == '$')) {
+        dd[n++] = (char)toupper((unsigned char)*title);
+        title++;
+    }
+    dd[n] = 0;
+    if (n == 3) return NULL;
+    title = dd;""")
 
 # FLOAT's conversions exact on hexadecimal floating point
 HFP_HELPERS = r'''#include <time.h>
@@ -229,13 +280,13 @@ extern void pli_call_unit(void *unit, void *link) __asm__("PLICALLU");''')
 # the conditions the hardware raises: runtime/plispie.asm's SPIE exit,
 # set at the program's start
 rep('''void pli_start(void) {
-}''', '''/* ZERODIVIDE, OVERFLOW and UNDERFLOW from program interrupts
+''', '''/* ZERODIVIDE, OVERFLOW and UNDERFLOW from program interrupts
  * (runtime/plispie.asm) */
 extern void pli_spie(void) __asm__("PLISPIE");
 
 void pli_start(void) {
     pli_spie();
-}''')
+''')
 
 # the math built-ins' OVERFLOW and UNDERFLOW (G 9.5.4.28 Step 3, and the
 # like): pli tests a result on SLOW-32 and leaves it to S/370's hardware
@@ -281,8 +332,8 @@ s += """
 int __stklen = 524288;
 """
 
-if 'out_of(f))' in s:
-    sys.exit('port.py: a write to the stream not through pli_out')
+if s.count('putc(c, ') or s.count('fputc(c, (FILE'):
+    sys.exit('port.py: a write to a stream file not through the record layer')
 if 'gettimeofday' in s or 'tv_usec' in s:
     sys.exit('port.py: gettimeofday left in the run time')
 open(dst, 'w').write(s)

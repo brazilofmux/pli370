@@ -95,6 +95,7 @@ static int ty_bytes(PTy t) {
     if (t.k == TK_FIXBIN) return t.p <= 15 ? 2 : 4;
     if (t.k == TK_FIXDEC) return dec_bytes(t);
     if (t.k == TK_PTR) return 4;
+    if (t.k == TK_FILE) return 4;
     if (t.k == TK_OFFSET) return 4;
     if (t.k == TK_AREA) return 8 + (t.len > 0 ? (t.len + 3) & ~3 : 0);
     if (t.k == TK_LABEL) return 8;
@@ -310,7 +311,13 @@ static void sym_type(Sym *s, Attr *a, int line) {
         else sprintf(m, "%s: %s", s->name, a->bad);
         pl_error_at(line, m);
     }
-    if (a->has & AT_FILE) { s->kind = SK_FILE; s->ty.k = TK_FILE; return; }
+    if (a->has & AT_FILE) {
+        /* a file constant (G 8.3), or with VARIABLE, or a parameter, a
+         * variable holding a file value: a pointer to the run time's */
+        s->ty.k = TK_FILE;
+        if (!(a->has & AT_VARIABLE) && s->pidx < 0 && a->sc != SC_PARAM) s->kind = SK_FILE;
+        return;
+    }
     if (a->has & AT_BUILTIN) { s->kind = SK_BUILTIN; return; }
     if (a->has & (AT_CHAR | AT_BIT)) {
         int n;
@@ -582,11 +589,21 @@ static void env_stmt(Blk *b, Ast *s) {
             sym_dims(v, &d->a, d->line);
             if (d->a.has & AT_EXTERNAL) {
                 if (v->kind == SK_FILE) {
-                    /* SYSPRINT and SYSIN are the run time's */
+                    /* below */
                 } else if (v->kind == SK_VAR) {
                     if (v->sc != SC_STATIC) pl_error_at(d->line, "an EXTERNAL variable is STATIC (G 4.x)");
                     if (strlen(v->name) > 8) pl_error_at(d->line, "an external name is at most 8 characters (pli370's linkage editor)");
                     v->isext = 1;
+                }
+            }
+            if (v->kind == SK_FILE) {
+                /* a file constant: a STATIC word the run time's file is
+                 * kept in; EXTERNAL unless INTERNAL (G 4.5.5), one for
+                 * every compilation, by its name */
+                v->sc = SC_STATIC;
+                if (!(d->a.has & AT_INTERNAL)) {
+                    v->isext = 1;
+                    if (strlen(v->name) > 8) pl_error_at(d->line, "an external name is at most 8 characters (pli370's linkage editor)");
                 }
             }
             if (b->node && b->node->k == S_PACKAGE && v->kind == SK_VAR && v->sc != SC_STATIC && v->sc != SC_BASED)

@@ -54,6 +54,33 @@
                         * of its own; flags ON_SNAP, ON_SYSTEM */
 #define S_SIGNAL  41   /* args: the condition name */
 #define S_REVERT  42   /* args: condition names */
+#define S_OPEN    43   /* args: single openings, each an S_OPEN: x FILE, y TITLE,
+                        * z LINESIZE, rep PAGESIZE, flags the attributes */
+#define S_CLOSE   44   /* args: single closings, each x its FILE */
+#define S_GET     45   /* x FILE, y SKIP's count (flags 2 SKIP), args the targets
+                        * (hasargs 1 LIST, 2 EDIT), cv STRING's expression */
+
+/* the file attributes (libpli's F_*) */
+#define FA_STREAM 1
+#define FA_RECORD 2
+#define FA_INPUT 4
+#define FA_OUTPUT 8
+#define FA_UPDATE 16
+#define FA_PRINT 32
+#define FA_SEQUENTIAL 64
+#define FA_DIRECT 128
+#define FA_KEYED 256
+#define FA_NONPRINT 512
+
+/* the I/O conditions: op of their condition name, C_IO + libpli's IO_* */
+#define C_IO 20
+#define IO_ENDFILE 0
+#define IO_ENDPAGE 1
+#define IO_UNDEFINEDFILE 2
+#define IO_TRANSMIT 3
+#define IO_KEY 4
+#define IO_RECORD 5
+#define IO_BEGINPAGE 6
 #define ON_SNAP    1
 #define ON_SYSTEM  2
 
@@ -177,6 +204,7 @@ struct Attr {
     Ast  *defref;        /* DEFINED(ref): the base reference */
     Ast  *value;         /* VALUE(e): a named constant's (DEFINE CONSTANT) */
     Ast  *offarea;       /* OFFSET(area): the area reference */
+    int   fattrs;        /* FILE: its attributes, FA_* */
     Ast  *refer;         /* REFER(member): the member (G CH36) */
     Ast  *referx;        /* ... the extent expression it is beside */
     int   referk;        /* ... which extent: 1 the length, 2+d dimension d's upper bound */
@@ -716,10 +744,21 @@ static void p_attrs(Attr *a) {
         }
         else if (is_kw("RETURNS")) { adv(); a->has |= AT_RETURNS; a->ret = p_returns(); }
         else if (is_kw("FILE")) { adv(); a->has |= AT_FILE; }
-        else if (is_kw("PRINT")) { adv(); a->has |= AT_PRINT; }
-        else if (is_kw("STREAM")) { adv(); a->has |= AT_STREAM; }
-        else if (is_kw("OUTPUT")) { adv(); a->has |= AT_OUTPUT; }
-        else if (is_kw("INPUT")) { adv(); a->has |= AT_INPUT; }
+        else if (is_kw("PRINT")) { adv(); a->has |= AT_PRINT; a->fattrs |= FA_PRINT; }
+        else if (is_kw("STREAM")) { adv(); a->has |= AT_STREAM; a->fattrs |= FA_STREAM; }
+        else if (is_kw("OUTPUT")) { adv(); a->has |= AT_OUTPUT; a->fattrs |= FA_OUTPUT; }
+        else if (is_kw("INPUT")) { adv(); a->has |= AT_INPUT; a->fattrs |= FA_INPUT; }
+        else if (is_kw("RECORD")) { adv(); a->fattrs |= FA_RECORD; }
+        else if (is_kw("UPDATE")) { adv(); a->fattrs |= FA_UPDATE; }
+        else if (is_kw("KEYED")) { adv(); a->fattrs |= FA_KEYED; }
+        else if (is_kw("DIRECT")) { adv(); a->fattrs |= FA_DIRECT; }
+        else if (is_kw2("SEQUENTIAL", "SEQL")) { adv(); a->fattrs |= FA_SEQUENTIAL; }
+        else if (is_kw("NONPRINT")) { adv(); a->fattrs |= FA_NONPRINT; }
+        else if (is_kw2("ENVIRONMENT", "ENV")) {
+            /* the implementation's (G 8.6.1.2 Step 2.5): none, taken and ignored */
+            adv();
+            if (tk() == T_LP) tp = match_paren(tp);
+        }
         else if (is_kw("LABEL")) { adv(); a->has |= AT_LABEL; }
         else if (is_kw2("POINTER", "PTR")) { adv(); a->has |= AT_POINTER; }
         else if (is_kw("ALIGNED")) { adv(); a->has |= AT_ALIGNED; }
@@ -771,10 +810,7 @@ static void p_attrs(Attr *a) {
             adv();
         }
         else if (is_kw("CONDITION") || is_kw("COND")) { adv(); a->has |= AT_CONDITION; }
-        else if (is_kw("FORMAT") || is_kw("ENVIRONMENT") || is_kw("ENV") ||
-                 is_kw("RECORD") || is_kw("KEYED") || is_kw("DIRECT") || is_kw("SEQUENTIAL") ||
-                 is_kw("SEQL") || is_kw("UPDATE") || is_kw("RESERVED") || is_kw("VALUE") ||
-                 is_kw("OPTIONS") || is_kw("NONPRINT")) {
+        else if (is_kw("FORMAT") || is_kw("RESERVED") || is_kw("VALUE") || is_kw("OPTIONS")) {
             at_bad(a, tk_s[tp], "a later milestone");
             adv();
             if (tk() == T_LP) tp = match_paren(tp);
@@ -1064,10 +1100,10 @@ static Ast *p_put(int line) {
             p_error("PUT DATA is not Subset G (G App. D.4.3)");
             skip_stmt();
             return s;
-        } else if (is_kw("STRING")) {
-            p_error("PUT STRING is not yet taken (P5)");
-            skip_stmt();
-            return s;
+        } else if (is_kw("STRING") && tk_at(tp + 1) == T_LP) {
+            adv(); adv();
+            s->cv = p_ref();
+            expect(T_RP, ")");
         } else {
             p_error("expected FILE, PAGE, SKIP, LINE or LIST in PUT");
             skip_stmt();
@@ -1247,10 +1283,18 @@ static Ast *p_condname(void) {
         else if (is_kw("CONDITION") || is_kw("COND")) k = C_NAMED;
         else if (is_kw("ENDFILE") || is_kw("ENDPAGE") || is_kw("KEY") || is_kw("RECORD") ||
                  is_kw("TRANSMIT") || is_kw("UNDEFINEDFILE") || is_kw("UNDF") || is_kw("BEGINPAGE")) {
-            p_error("the I/O conditions are not yet taken (P5)");
+            /* io-condition(file) (G CH85-CH86) */
+            int io;
+            io = is_kw("ENDFILE") ? IO_ENDFILE : is_kw("ENDPAGE") ? IO_ENDPAGE : is_kw("KEY") ? IO_KEY :
+                 is_kw("RECORD") ? IO_RECORD : is_kw("TRANSMIT") ? IO_TRANSMIT : is_kw("BEGINPAGE") ? IO_BEGINPAGE :
+                 IO_UNDEFINEDFILE;
             adv();
-            if (tk() == T_LP) tp = match_paren(tp);
-            return NULL;
+            c->op = C_IO + io;
+            c->s = "IO";
+            expect(T_LP, "( and the file of an I/O condition");
+            c->x = p_ref();
+            expect(T_RP, ")");
+            return c;
         } else {
             char m[160];
             sprintf(m, "%s is not a condition name (G CH84)", tk_s[tp]);
@@ -1501,6 +1545,71 @@ static Ast *p_stmt(void) {
         s = new_ast(S_REVERT, line);
         s->args = p_condlist();
         if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("OPEN") || is_kw("CLOSE")) {
+        int isopen;
+        Ast *last;
+        isopen = is_kw("OPEN");
+        adv();
+        s = new_ast(isopen ? S_OPEN : S_CLOSE, line);
+        last = NULL;
+        for (;;) {
+            /* a single opening (G CH97) or closing (CH103), its options in any order */
+            Ast *o;
+            o = new_ast(isopen ? S_OPEN : S_CLOSE, tline());
+            while (tk() == T_ID) {
+                if (is_kw("FILE") && tk_at(tp + 1) == T_LP) { adv(); adv(); o->x = p_ref(); expect(T_RP, ")"); }
+                else if (isopen && is_kw("TITLE") && tk_at(tp + 1) == T_LP) { adv(); adv(); o->y = p_expr(); expect(T_RP, ")"); }
+                else if (isopen && is_kw("LINESIZE") && tk_at(tp + 1) == T_LP) { adv(); adv(); o->z = p_expr(); expect(T_RP, ")"); }
+                else if (isopen && is_kw("PAGESIZE") && tk_at(tp + 1) == T_LP) { adv(); adv(); o->rep = p_expr(); expect(T_RP, ")"); }
+                else if (is_kw2("ENVIRONMENT", "ENV")) { adv(); if (tk() == T_LP) tp = match_paren(tp); }
+                else if (isopen && is_kw("STREAM")) { adv(); o->flags |= FA_STREAM; }
+                else if (isopen && is_kw("RECORD")) { adv(); o->flags |= FA_RECORD; }
+                else if (isopen && is_kw("INPUT")) { adv(); o->flags |= FA_INPUT; }
+                else if (isopen && is_kw("OUTPUT")) { adv(); o->flags |= FA_OUTPUT; }
+                else if (isopen && is_kw("UPDATE")) { adv(); o->flags |= FA_UPDATE; }
+                else if (isopen && is_kw2("SEQUENTIAL", "SEQL")) { adv(); o->flags |= FA_SEQUENTIAL; }
+                else if (isopen && is_kw("DIRECT")) { adv(); o->flags |= FA_DIRECT; }
+                else if (isopen && is_kw("PRINT")) { adv(); o->flags |= FA_PRINT; }
+                else if (isopen && is_kw("NONPRINT")) { adv(); o->flags |= FA_NONPRINT; }
+                else if (isopen && is_kw("KEYED")) { adv(); o->flags |= FA_KEYED; }
+                else { p_error(isopen ? "expected an option of OPEN" : "expected FILE in CLOSE"); break; }
+            }
+            if (!o->x) p_error(isopen ? "OPEN needs FILE(f) (G CH97)" : "CLOSE needs FILE(f) (G CH103)");
+            if (last) last->next = o; else s->args = o;
+            last = o;
+            if (!accept(T_COMMA)) break;
+        }
+        if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("GET")) {
+        adv();
+        s = new_ast(S_GET, line);
+        for (;;) {
+            if (accept(T_SEMI)) break;
+            if (is_kw("FILE") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->x = p_ref(); expect(T_RP, ")"); }
+            else if (is_kw("STRING") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->cv = p_expr(); expect(T_RP, ")"); }
+            else if (is_kw("SKIP")) {
+                adv();
+                s->flags |= 2;
+                if (accept(T_LP)) { s->y = p_expr(); expect(T_RP, ")"); }
+            } else if (is_kw("LIST") && tk_at(tp + 1) == T_LP) {
+                adv(); adv();
+                s->args = p_data_list();
+                s->hasargs = 1;
+            } else if (is_kw("EDIT")) {
+                p_error("GET EDIT is not yet taken (P5b)");
+                skip_stmt();
+                break;
+            } else if (is_kw("DATA")) {
+                p_error("GET DATA is not Subset G (G App. D.4.3)");
+                skip_stmt();
+                break;
+            } else {
+                p_error("expected FILE, STRING, SKIP or LIST in GET");
+                skip_stmt();
+                break;
+            }
+        }
+        if (s->cv && (s->x || (s->flags & 2))) pl_error_at(line, "GET STRING has no FILE or SKIP (G CH115-CH118)");
     } else if (is_kw("STOP")) {
         adv();
         s = new_ast(S_STOP, line);
@@ -1556,7 +1665,7 @@ static Ast *p_stmt(void) {
     } else {
         char m[200];
         static char *later[] = {
-            "GET", "P5", "OPEN", "P5", "CLOSE", "P5",
+             
             "FORMAT", "P5", "READ", "P6", "WRITE", "P6", "REWRITE", "P6", "DELETE", "P6",
             
             "LOCATE", NULL, "ENTRY", NULL, "DEFAULT", NULL, "DISPLAY", NULL, 0 };

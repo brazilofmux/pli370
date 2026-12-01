@@ -3,6 +3,9 @@
 
     python3 -I tools/run370.py [--out DIR] PROG.pli[:INPUT] ...
 
+A PROG.dd beside a program names DD names that get a scratch data set
+each (VB 255): a TITLE is a DD name on MVS.
+
 Each program is compiled by out/pli (the S/370 build), assembled by
 as370 and linked by cc370 with the run time (out/rt, `make runtime`)
 into a load module and its XMIT.  One job carries them all: for each,
@@ -196,12 +199,16 @@ def main():
             open(os.path.join(out, name + '.rc'), 'w').write(err + '\n')
             print(name, err.split('\n')[0])
             continue
-        jobs.append((k, name, inp))
+        # NAME.dd beside a test: DD names given a scratch data set each
+        # (a TITLE is a DD name on MVS: runtime/port.py)
+        ddf = os.path.splitext(src)[0] + '.dd'
+        dds = open(ddf).read().split() if os.path.exists(ddf) else []
+        jobs.append((k, name, inp, [d.upper() for d in dds]))
     if not jobs: return 1
     jcl = JOBCARD
-    for k, name, inp in jobs:
+    for k, name, inp, dds in jobs:
         jcl += install_jcl(k, name, out)
-    for k, name, inp in jobs:
+    for k, name, inp, dds in jobs:
         # SYSTERM's data set written empty first: a program that never
         # opens it leaves no end-of-file mark, and the step that prints
         # it then reads what was on the disk before
@@ -218,6 +225,10 @@ def main():
                 f"//SYSPRINT DD SYSOUT=Z,DCB=(RECFM=VBA,LRECL=125,BLKSIZE=129)\n"
                 f"//SYSTERM  DD DSN=&&TRM{k},DISP=(OLD,PASS)\n"
                 f"//SYSUDUMP DD {os.environ.get('DUMP', 'DUMMY')}\n")
+        for i, dn in enumerate(dds):
+            jcl += (f"//{dn:<8} DD DSN=&&T{k}X{i},DISP=(NEW,PASS),UNIT=SYSDA,\n"
+                    f"//            SPACE=(CYL,(1,1)),\n"
+                    f"//            DCB=(RECFM=VB,LRECL=255,BLKSIZE=3120)\n")
         if inp:
             jcl += "//SYSIN    DD *\n"
             for line in open(inp).read().split('\n'):
@@ -242,10 +253,17 @@ def main():
     # carriage returns are line ends; trailing blanks go
     text = re.sub(r'\r\n', '\n', raw).replace('\f', '\n').replace('\r', '\n')
     lines = [l.rstrip(' ') for l in text.split('\n')]
+    # and with a skip to a new page one line end whether JES2 wrote it
+    # with the line before it or after a carriage return (\r\f): the
+    # form tests/run370.sh holds to G's answer (tools/grender.py)
+    gtext = re.sub(r'\r\n', '\n', raw).replace('\r\f', '\f').replace('\f', '\n').replace('\r', '\n')
+    glines = [l.rstrip(' ') for l in gtext.split('\n')]
     fails = 0
-    for k, name, inp in jobs:
+    for k, name, inp, dds in jobs:
         body = between(lines, f'{MARK} BEGIN {name}====', f'{MARK} END {name}====')
         open(os.path.join(out, name + '.out'), 'w').write(''.join(l + '\n' for l in body or []))
+        gbody = between(glines, f'{MARK} BEGIN {name}====', f'{MARK} END {name}====')
+        open(os.path.join(out, name + '.gout'), 'w').write(''.join(l + '\n' for l in gbody or []))
         term = between(lines, f'{MARK} BEGIN {name}.SYSTERM====', f'{MARK} END {name}.SYSTERM====')
         term = [l for l in (term or []) if l]
         open(os.path.join(out, name + '.SYSTERM'), 'w').write(''.join(l + '\n' for l in term))

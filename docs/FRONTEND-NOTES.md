@@ -16,7 +16,7 @@ through `pli_s370_emit` (fort370's emitter writes a `FILE *`,
 SLOW-32's a descriptor).  Without the define it compiles to the same
 SLOW-32 assembler as pli's own, every program in `tests/p1` and
 `tests/p2` and `tests/p3` byte for byte (checked at the pull of
-`5ee7e166`).  Taking
+`f066a8a5`).  Taking
 the `#ifdef`s into pli would make `src/pli.c` a copy again.
 
 ## pli is written to SLOW-32's later contract (2026-12-01, S0)

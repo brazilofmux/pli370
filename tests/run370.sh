@@ -32,7 +32,8 @@ for src in "$T"/p[0-9]*/*.pli "$T"/s370/*.pli; do
     if [ ! -f "$d/$n.exp370" ] && [ ! -f "$d/$n.plif" ] && [ ! -f "$d/$n.expected" ]; then
         skip=$((skip + 1)); continue
     fi
-    run+=("$src")
+    # NAME.in: its SYSIN, as pli's run-tests.sh gives it
+    if [ -f "$d/$n.in" ]; then run+=("$src:$d/$n.in"); else run+=("$src"); fi
 done
 [ ${#run[@]} -gt 0 ] || { echo "run370.sh: nothing to run"; exit 1; }
 # a job of twenty at most: each program is twelve steps, a job 255
@@ -41,7 +42,8 @@ while [ $i -lt ${#run[@]} ]; do
     python3 -I "$P/tools/run370.py" --out "$OUT" "${run[@]:$i:20}" > "$OUT/batch$i.log" 2>&1
     i=$((i + 20))
 done
-for src in "${run[@]}"; do
+for arg in "${run[@]}"; do
+    src="${arg%%:*}"
     n="$(basename "${src%.pli}")"; d="$(dirname "$src")"
     N="$(echo "$n" | tr a-z A-Z | tr -cd 'A-Z0-9' | cut -c1-8)"
     rc="$(cat "$OUT/$N.rc" 2>/dev/null)"
@@ -71,18 +73,18 @@ for src in "${run[@]}"; do
     if [ -f "$d/$n.plif" ] && cmp -s "$d/$n.plif" "$OUT/$N.out"; then
         pass=$((pass + 1)); continue
     fi
-    # without the comments, and the empty line after each: SYSPRINT's
-    # line mark, which on SLOW-32 comes after the comment (stdout and
-    # stderr interleave there), where on MVS SYSTERM is a file apart
-    { echo; awk '/^pli: / { skip = 1; next } skip && $0 == "" { skip = 0; next } { skip = 0; print }' "$d/$n.expected"; echo; } 2>/dev/null | sed 's/ *$//' > "$OUT/$n.g"
-    if [ -f "$d/$n.expected" ] && cmp -s "$OUT/$n.g" "$OUT/$N.out"; then
+    # G's answer as MVS prints it: SLOW-32's stream as port.py's
+    # records, rendered as the printer file and plfrun render them
+    # (tools/grender.py, the comments taken out: they are SYSTERM's)
+    if [ -f "$d/$n.expected" ]; then python3 -I "$P/tools/grender.py" "$d/$n.expected" > "$OUT/$n.g"; fi
+    if [ -f "$d/$n.expected" ] && cmp -s "$OUT/$n.g" "$OUT/$N.gout"; then
         if [ -f "$d/$n.plif" ]; then echo "pass $n = G (PL/I (F) parts: ORACLE-NOTES)"
         else echo "pass $n = G"; fi
         pass=$((pass + 1)); asg=$((asg + 1)); continue
     fi
     echo "FAIL $n"
     if [ -f "$d/$n.plif" ]; then diff "$d/$n.plif" "$OUT/$N.out" | head -10
-    else diff "$OUT/$n.g" "$OUT/$N.out" | head -10; fi
+    else diff "$OUT/$n.g" "$OUT/$N.gout" | head -10; fi
     fail=$((fail + 1))
 done
 sum="$pass passed"; [ $asg -gt 0 ] && sum="$sum ($asg as G)"

@@ -283,8 +283,25 @@ the run time, fort370's cores taking them to the largest number or to
 zero without an interrupt.  A divide whose result is unused is no
 longer deleted (it may be the ZERODIVIDE), and every string constant
 has its NUL.  All of `tests/p4` but for the line numbers of two
-hardware conditions; the runner holds the run time's comments to
-SYSTERM.
+hardware conditions, which pli's HI_LINE (its P5a) then gave.
+
+**P5a on S/370** (pli `f066a8a5`): stream files.  pli's run time writes
+every byte of a stream file through one function, `put_char`, reads
+every line through `get_line`, and opens every data set in
+`open_dataset`, as asked; `runtime/port.py` makes the first a record
+layer per file (fields it adds at the struct's end): a PRINT file's
+records with ASA control as SYSPRINT's were, another stream file's a
+record a line.  A TITLE is a DD name (upper case, to its first
+character a DD name cannot hold, eight at most).  An EXTERNAL variable
+or file declared without INITIAL is a COM section in each compilation
+that declares it, which ld370 merges with the CSECT of the one that
+has the INITIAL, whichever comes first (tried: as370 takes COM after
+all, and ld370 merges it as IEWL does).  The runner gives a test its
+`NAME.in` as SYSIN and the DD names in `NAME.dd` scratch data sets, and
+holds G's answer as MVS prints it (`tools/grender.py`: SLOW-32's stream
+made records as `port.py` makes them, rendered as JES2 and the printer
+file and plfrun render them, a page skip one line end however JES2
+wrote it).
 
 **S2 -- up-level references and non-local GO TO**, designed with pli's
 P3.

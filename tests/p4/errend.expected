@@ -1,7 +1,7 @@
-BEFORE
+BEFORE 
 pli: ZERODIVIDE condition raised at line 8 (ONCODE 320)
 
-ERROR UNIT, ONCODE                 320
+ERROR UNIT, ONCODE                 320 
 pli: ERROR ON-unit returned normally (G 6.5.3 Step 4) at line 8 (ONCODE 320)
 
-FINISH RUNS, ONCODE                320
+FINISH RUNS, ONCODE                320 

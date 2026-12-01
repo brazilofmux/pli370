@@ -53,7 +53,10 @@ for dn in "${names[@]}"; do
         report "$dn" 1 "compile: $(head -1 "$W/$n.cerr")"
         continue
     fi
-    "$EMU" "$W/$n.s32x" > "$W/$n.out" 2>&1
+    # NAME.in, if there is one, is SYSIN; the program runs in the
+    # scratch directory, where the datasets it makes are left
+    inp=/dev/null; [ -f "$HERE/$d/$n.in" ] && inp="$HERE/$d/$n.in"
+    (cd "$W" && "$EMU" "$W/$n.s32x" < "$inp" > "$W/$n.out" 2>&1)
     if [ ! -f "$HERE/$d/$n.expected" ]; then
         report "$dn" 1 "no $n.expected"
         continue

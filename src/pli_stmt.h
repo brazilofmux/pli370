@@ -2,6 +2,7 @@
  * procedure calls, statements, and the backend's entry, hl_func. */
 
 static int ret_hidden(Ast *proc);
+static int file_val(Ast *f, int in);
 static int ret_star(PTy t);
 static void dyn_var(Sym *s);
 static void assign_params(int n);
@@ -447,16 +448,25 @@ static Val builtin(Ast *e, int *done) {
         memset(&r, 0, sizeof(r));
         if (n[2] == 'C') return v_arith(call0("pli_oncode"), ty_fixbin(INT_P));
         r.t = ty_char(-1, 0);
-        if (n[2] == 'S') {
+        if (n[2] == 'S' || n[2] == 'F') {
             int lp;
             lp = frame_alloc(4, 4);
-            r.v = call1("pli_onsource", lp);
+            r.v = call1(n[2] == 'S' ? "pli_onsource" : "pli_onfile", lp);
             r.len = hi_emit(HI_LOAD, TY_INT, lp, -1, 0, NULL);
         } else {
             r.v = iconst(0);
             r.len = iconst(0);
         }
         return r;
+    }
+    if (strcmp(n, "PAGENO") == 0 || strcmp(n, "LINENO") == 0 || strcmp(n, "FILEOPEN") == 0) {
+        /* a file's page, line, or whether it is open (G 9.5.4.57,
+         * .41, .30) */
+        int f;
+        if (!e->hasargs || nargs_of(e) != 1) { w_error("this built-in takes a file"); return v_bad(); }
+        f = file_val(e->args, 0);
+        if (n[0] == 'F') return v_bit(call1("pli_fileopen", f));
+        return v_arith(call2(n[0] == 'P' ? "pli_pageno" : "pli_lineno", f, iconst(e->line)), ty_fixbin(INT_P));
     }
     if (strcmp(n, "EMPTY") == 0) {
         /* an area with nothing allocated in it (G 9.5.4.26) */
@@ -1119,6 +1129,7 @@ static void proc_exit(void) {
 static int cond_val(Ast *c) {
     Sym *cs;
     char m[200];
+    if (c->op >= C_IO) return call2("pli_iocond", file_val(c->x, 0), iconst(c->op - C_IO));
     if (c->op != C_NAMED) return iconst(c->op);
     cs = c->x ? lookup(cur_env, c->x->s) : NULL;
     if (!cs || cs->kind != SK_VAR || !cs->iscond) {
@@ -1442,13 +1453,219 @@ static void w_select(Ast *s) {
     begin_blk(bend);
 }
 
-static int file_addr(Ast *f) {
+/* --- files (G 8.3) ---------------------------------------------------- */
+
+/* a NUL-terminated string constant, for the run time */
+static int cstr(char *s) {
+    return hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(s, (int)strlen(s) + 1), NULL);
+}
+
+/* a file constant's value: the run time's file, made on first use in
+ * the constant's STATIC word; SYSPRINT and SYSIN, EXTERNAL, are the run
+ * time's own */
+static Val file_const(Sym *s) {
+    Val r;
+    memset(&r, 0, sizeof(r));
+    r.t.k = TK_FILE;
+    if (s->isext && (strcmp(s->name, "SYSPRINT") == 0 || strcmp(s->name, "SYSIN") == 0)) {
+        r.v = hi_emit(HI_GADDR, TY_INT, -1, -1, 0, s->name[3] == 'P' ? "pli_sysprint" : "pli_sysin");
+        return r;
+    }
+    r.v = call3("pli_file_ref", sym_addr(s), cstr(s->name), iconst(s->at ? s->at->fattrs : 0));
+    return r;
+}
+
+/* FILE(f)'s file, or SYSPRINT or SYSIN for none (G 8.5); SYSPRINT and
+ * SYSIN undeclared are declared by the context (G 4.5.4 Case 2.2.1.1.2) */
+static int file_val(Ast *f, int in) {
     Sym *s;
-    if (!f) return hi_emit(HI_GADDR, TY_INT, -1, -1, 0, "pli_sysprint");
-    s = lookup(cur_env, f->s);
-    if (s && s->kind != SK_FILE) { w_error("FILE( ) names no file"); return iconst(0); }
-    if (strcmp(f->s, "SYSPRINT") != 0) { w_error("files other than SYSPRINT are not yet taken (P5)"); return iconst(0); }
-    return hi_emit(HI_GADDR, TY_INT, -1, -1, 0, "pli_sysprint");
+    Val x;
+    if (!f) return hi_emit(HI_GADDR, TY_INT, -1, -1, 0, in ? "pli_sysin" : "pli_sysprint");
+    s = f->k == E_REF && !f->hasargs && !f->z ? lookup(cur_env, f->s) : NULL;
+    if (!s && f->k == E_REF && !f->hasargs && !f->z && (strcmp(f->s, "SYSPRINT") == 0 || strcmp(f->s, "SYSIN") == 0))
+        return hi_emit(HI_GADDR, TY_INT, -1, -1, 0, f->s[3] == 'P' ? "pli_sysprint" : "pli_sysin");
+    x = ex(f);
+    if (x.t.k != TK_FILE) { w_error("FILE( ) names no file"); return iconst(0); }
+    return x.v;
+}
+
+static int file_addr(Ast *f) { return file_val(f, 0); }
+
+/* OPEN, CLOSE (G 8.6) */
+static void w_open(Ast *s) {
+    Ast *o;
+    for (o = s->args; o; o = o->next) {
+        int a[7];
+        wl_line = o->line;
+        if (!o->x) continue;
+        a[0] = file_val(o->x, 0);
+        if (s->k == S_CLOSE) { call2("pli_close", a[0], iconst(o->line)); continue; }
+        a[1] = iconst(o->flags);
+        a[2] = iconst(0);
+        a[3] = iconst(0);
+        if (o->y) {
+            Val t;
+            t = ex(o->y);
+            if (t.t.k != TK_CHAR) t = to_char_val(t);
+            a[2] = t.v;
+            a[3] = t.len;
+        }
+        a[4] = iconst(-1);
+        a[5] = iconst(-1);
+        if (o->z) { Val x; x = ex(o->z); if (need_arith(x, "LINESIZE")) a[4] = to_int(x); }
+        if (o->rep) { Val x; x = ex(o->rep); if (need_arith(x, "PAGESIZE")) a[5] = to_int(x); }
+        a[6] = iconst(o->line);
+        call_n("pli_open", 7, a);
+    }
+}
+
+/* GET LIST's targets (G 8.8.1.4): each item read, then assigned to its
+ * target as characters (or a bit string); a null item leaves it, and
+ * the end of the data ends the statement */
+static int get_end;        /* the block after the GET */
+static int get_sp, get_np; /* the item's text and length, from the run time */
+
+typedef struct { Sym *s; int f; } GetArr;
+static void get_struct(int f, Sym *s, int addr);
+static void get_items(int f, Ast *a);
+static void get_at(int f, int addr, PTy ty, Sym *ts);
+
+static void get_target(int f, Ast *t) {
+    int addr;
+    PTy ty;
+    Sym *ts;
+    wl_line = t->line;
+    if (!ref_addr(t, &addr, &ty, &ts)) { w_error("a GET target is a scalar variable here"); return; }
+    get_at(f, addr, ty, ts);
+}
+
+/* an element at addr of type t: as a target */
+static void get_at(int f, int addr, PTy ty, Sym *ts) {
+    int k;
+    int bnull;
+    int bnext;
+    int b3;
+    int bbit;
+    int bchar;
+    Val v;
+    k = call3("pli_get_item", f, get_sp, get_np);
+    bnull = hir_new_block();
+    bnext = hir_new_block();
+    b3 = hir_new_block();
+    hi_emit(HI_BRC, TY_VOID, hi_emit(HI_SLT, TY_INT, k, iconst(0), 0, NULL), get_end, bnull, NULL);
+    begin_blk(bnull);
+    hi_emit(HI_BRC, TY_VOID, hi_emit(HI_SEQ, TY_INT, k, iconst(0), 0, NULL), bnext, b3, NULL);
+    begin_blk(b3);
+    memset(&v, 0, sizeof(v));
+    v.v = hi_emit(HI_LOAD, TY_INT, get_sp, -1, 0, NULL);
+    v.len = hi_emit(HI_LOAD, TY_INT, get_np, -1, 0, NULL);
+    v.t = ty_char(-1, 0);
+    bbit = hir_new_block();
+    bchar = hir_new_block();
+    hi_emit(HI_BRC, TY_VOID, hi_emit(HI_SEQ, TY_INT, k, iconst(2), 0, NULL), bbit, bchar, NULL);
+    begin_blk(bbit);
+    store_at(addr, ty, to_bits(v), ts);
+    goto_blk(bnext);
+    begin_blk(bchar);
+    store_at(addr, ty, v, ts);
+    goto_blk(bnext);
+    begin_blk(bnext);
+}
+
+static void get_elem(int i, void *p) {
+    GetArr *c;
+    c = p;
+    if (c->s->ty.k == TK_STRUCT) get_struct(c->f, c->s, elem_at(c->s, i));
+    else get_at(c->f, elem_at(c->s, i), c->s->ty, c->s);
+}
+
+typedef struct { Sym *m; int base; int f; } GetStr;
+static void get_str_elem(int i, void *p) {
+    GetStr *c;
+    int sz;
+    c = p;
+    sz = c->m->ty.k == TK_STRUCT ? c->m->size : ty_bytes(c->m->ty);
+    get_struct(c->f, c->m, bin(HI_ADD, c->base, bin(HI_MUL, i, iconst(sz))));
+}
+
+static void get_struct(int f, Sym *s, int addr) {
+    Sym *m;
+    if (s->ty.k != TK_STRUCT) { get_at(f, addr, s->ty, s); return; }
+    for (m = s->members; m; m = m->sib) {
+        int a;
+        a = addi(addr, m->off);
+        if (m->ndim > 0) {
+            GetStr c;
+            c.m = m;
+            c.base = a;
+            c.f = f;
+            elem_loop(iconst(own_nelem(m)), get_str_elem, &c);
+        } else get_struct(f, m, a);
+    }
+}
+
+static void get_dolist_body(Ast *s, int f) {
+    get_items(f, s->args);
+}
+
+static void get_items(int f, Ast *a) {
+    for (; a; a = a->next) {
+        Sym *arr;
+        wl_line = a->line;
+        if (a->k == E_DOLIST) {
+            int bexit;
+            bexit = hir_new_block();
+            spec_loop(a, bexit, get_dolist_body, f);
+            goto_blk(bexit);
+            begin_blk(bexit);
+        } else if (a->k != E_REF) {
+            w_error("a GET target is a variable (G CH125)");
+        } else if ((arr = whole_struct(a)) != NULL) {
+            get_struct(f, arr, base_addr(arr));
+        } else if ((arr = whole_array(a)) != NULL) {
+            GetArr c;
+            c.s = arr;
+            c.f = f;
+            agg_begin(arr);
+            elem_loop(nelem_v(arr), get_elem, &c);
+            agg_end(arr);
+        } else get_target(f, a);
+    }
+}
+
+static void w_get(Ast *s) {
+    int f;
+    int save_end;
+    int save_sp;
+    int save_np;
+    save_end = get_end;
+    save_sp = get_sp;
+    save_np = get_np;
+    if (s->cv) {
+        Val x;
+        x = ex(s->cv);
+        if (x.t.k != TK_CHAR) x = to_char_val(x);
+        f = call3("pli_sfile_in", x.v, x.len, iconst(s->line));
+    } else {
+        f = file_val(s->x, 1);
+        call2("pli_get_begin", f, iconst(s->line));
+    }
+    if (s->flags & 2) {
+        int n;
+        n = iconst(1);
+        if (s->y) { Val x; x = ex(s->y); if (need_arith(x, "SKIP")) n = to_int(x); }
+        call2("pli_get_skip", f, n);
+    }
+    get_end = hir_new_block();
+    get_sp = frame_alloc(4, 4);
+    get_np = frame_alloc(4, 4);
+    get_items(f, s->args);
+    goto_blk(get_end);
+    begin_blk(get_end);
+    call0("pli_io_end");
+    get_end = save_end;
+    get_sp = save_sp;
+    get_np = save_np;
 }
 
 /* one scalar PUT LIST item (G 8.8.2.4 Steps 5-9) */
@@ -1543,7 +1760,24 @@ static void put_items(int f, Ast *a) {
 static void w_put(Ast *s) {
     int f;
     Ast *a;
-    f = file_addr(s->x);
+    int buf;
+    int addr;
+    PTy t;
+    Sym *ts;
+    buf = -1;
+    addr = -1;
+    if (s->cv) {
+        /* PUT STRING (G 8.8.2.3): into the target's maximum length,
+         * then assigned */
+        int lim;
+        if (!ref_addr(s->cv, &addr, &t, &ts) || t.k != TK_CHAR) { w_error("PUT STRING's target is a CHARACTER variable"); return; }
+        lim = t.len >= 0 ? iconst(t.len) : ts->lenv;
+        buf = t.len >= 0 ? char_temp(t.len) : dyn_alloc(lim);
+        f = call3("pli_sfile_out", buf, lim, iconst(s->line));
+    } else {
+        f = file_addr(s->x);
+        call2("pli_put_begin", f, iconst(s->line));
+    }
     if (s->flags & 1) call1("pli_put_page", f);
     if (s->z) {
         Val n;
@@ -1559,6 +1793,16 @@ static void w_put(Ast *s) {
     if (s->hasargs) call1("pli_put_list", f);
     (void)a;
     put_items(f, s->args);
+    if (s->hasargs) call1("pli_put_list_end", f);
+    if (s->cv) {
+        Val v;
+        memset(&v, 0, sizeof(v));
+        v.v = buf;
+        v.len = call1("pli_sfile_len", f);
+        v.t = ty_char(-1, 0);
+        store_at(addr, t, v, ts);
+    }
+    call0("pli_io_end");
 }
 
 static void w_return(Ast *s) {
@@ -1871,7 +2115,7 @@ static void w_stmt1(Ast *s);
 static void w_stmt(Ast *s) {
     DynSave save;
     switch (s->k) {
-    case S_ASSIGN: case S_CALL: case S_PUT: case S_RETURN:
+    case S_ASSIGN: case S_CALL: case S_PUT: case S_RETURN: case S_GET: case S_OPEN: case S_CLOSE:
         save = dyn_begin();
         w_stmt1(s);
         dyn_end(save);
@@ -1884,6 +2128,11 @@ static void w_stmt(Ast *s) {
 static void w_stmt1(Ast *s) {
     int i;
     wl_line = s->line;
+#ifdef PLI_HW_CONDITIONS
+    /* the statement's line in the frame, for a program interrupt's
+     * condition to report (pli370's back end: HI_LINE) */
+    if (cur_live && s->k != S_PROC && s->k != S_DECL) hi_emit(HI_LINE, TY_INT, -1, -1, s->line, NULL);
+#endif
     const_env = cur_env;
     if (s->k != S_PROC) {
         for (i = 0; i < s->nlbl; i++) {
@@ -1950,6 +2199,17 @@ static void w_stmt1(Ast *s) {
         PTy t;
         Sym *ts;
         Val x;
+        if (s->x->k == E_REF && strcmp(s->x->s, "PAGENO") == 0 && s->x->hasargs && s->x->args && !s->x->args->next &&
+            (!lookup(cur_env, "PAGENO") || lookup(cur_env, "PAGENO")->kind == SK_BUILTIN)) {
+            /* PAGENO(f) as a pseudo-variable (G 7.6.4.3) */
+            int f;
+            f = file_val(s->x->args, 0);
+            x = ex(s->y);
+            wl_line = s->line;
+            if (!need_arith(x, "PAGENO")) return;
+            call3("pli_set_pageno", f, to_int(x), iconst(s->line));
+            return;
+        }
         if (s->x->k == E_REF && strcmp(s->x->s, "ONSOURCE") == 0 && !s->x->args && !s->x->z && !s->x->cv &&
             ((s->x->hasargs && !lookup(cur_env, "ONSOURCE")) ||
              (lookup(cur_env, "ONSOURCE") && lookup(cur_env, "ONSOURCE")->kind == SK_BUILTIN))) {
@@ -2053,6 +2313,13 @@ static void w_stmt1(Ast *s) {
         return;
     case S_SIGNAL:
         w_signal(s);
+        return;
+    case S_OPEN:
+    case S_CLOSE:
+        w_open(s);
+        return;
+    case S_GET:
+        w_get(s);
         return;
     case S_PUT:
         w_put(s);

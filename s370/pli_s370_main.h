@@ -152,7 +152,11 @@ static int s370_front_dynamic(Node *fn) {
 /* The program to IFOX00 assembler at path; 0, or 1 if the output could
  * not be opened.  Errors in the program are counted in pl_nerr. */
 static int pli_s370_emit(Node *prog, char *path) {
-    cg_fp = fopen(path, "w");
+#ifdef _WIN32
+    cg_fp = fopen(path, "wb");  /* LF, as on every other host (tools/check-asm.py) */
+#else
+    cg_fp = fopen(path, "w");   /* on MVS, records */
+#endif
     if (!cg_fp) return 1;
     cg_outpath = path;
     gen_program(prog);

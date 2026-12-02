@@ -1,3 +1,5 @@
-# sources are LF everywhere: the compiler reads them, and the committed
-# assembler is compared byte for byte
-* text=auto eol=lf
+# Every file exactly as committed, on every platform: the test programs
+# must compile to the assembler tests/asm.sha256 names byte for byte, the
+# oracles' printer files are compared as bytes, and a checkout on Windows
+# would otherwise turn LF into CR LF.
+* -text

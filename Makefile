@@ -4,7 +4,10 @@
 #   make runtime      the run time's objects for linking on the host with
 #                     cc370 (mvslovers' cc370 and libc370)
 #   make test         the host checks: runtime/plirt.c is what port.py
-#                     makes of ref/slow32/libpli.c
+#                     makes of ref/slow32/libpli.c; tests/refuse refused
+#   make check-asm    every test program compiles to the assembler
+#                     tests/asm.sha256 names (CI, on each platform)
+#   make asm          rewrite tests/asm.sha256 after a deliberate change
 #   make s370-test    every program in tests/ run on MVS (TK5 up), held to
 #                     its oracle's answer (tests/run370.sh)
 #   make mvs          the MVS package, out/mvs: PLI370.xmit (the compiler
@@ -23,6 +26,7 @@
 
 CC      ?= cc
 CFLAGS  ?= -O1 -w
+LDFLAGS ?=
 
 # The clock is pinned (as370 and ld370 stamp the date and time into the
 # deck and the module), so two builds of the same source are the same
@@ -37,7 +41,7 @@ all: out/pli
 
 out/pli: $(SRC)
 	@mkdir -p out
-	$(CC) $(CFLAGS) -DPLI_TARGET_S370 -I s370 -I backend -o $@ src/pli.c -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -DPLI_TARGET_S370 -I s370 -I backend -o $@ src/pli.c -lm
 
 runtime/plirt.c: runtime/port.py ref/slow32/libpli.c
 	python3 -I runtime/port.py ref/slow32/libpli.c $@
@@ -88,6 +92,12 @@ out/rt/f77xsum.o: runtime/f77xsum.asm
 	@mkdir -p out/rt
 	$(MVSCLOCK) as370 -o $@ runtime/f77xsum.asm >/dev/null
 
+check-asm: out/pli
+	@python3 -I tools/check-asm.py
+
+asm: out/pli
+	@python3 -I tools/check-asm.py --update
+
 test: out/pli
 	@python3 -I runtime/port.py ref/slow32/libpli.c out/plirt.c.check && \
 	  cmp runtime/plirt.c out/plirt.c.check && echo "port: runtime/plirt.c is port.py's"
@@ -132,4 +142,4 @@ out/pli-guest: $(SRC)
 s370-test: out/pli runtime
 	@sh tests/run370.sh
 
-.PHONY: all runtime test s370-test mvs zip
+.PHONY: all runtime test check-asm asm s370-test mvs zip

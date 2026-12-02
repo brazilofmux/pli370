@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""check-asm.py -- every test program compiles to the assembler
+tests/asm.sha256 names, byte for byte.
+
+    python3 -I tools/check-asm.py [--update] [PLI]
+
+Each tests/p*/NAME.pli and tests/s370/NAME.pli is compiled by out/pli
+(or PLI) and the SHA256 of its assembler compared with the file's.
+CI runs it on every platform a release ships for, so a host compiler
+built there writes what the one that wrote the file does -- what
+PLI370 on MVS writes too (tools/mvscc.py).  --update rewrites the file
+after a deliberate change.  Exit status 0 when every one holds."""
+import glob, hashlib, os, subprocess, sys, tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SUMS = os.path.join(REPO, 'tests', 'asm.sha256')
+
+def main():
+    args = sys.argv[1:]
+    update = '--update' in args
+    args = [a for a in args if a != '--update']
+    pli = args[0] if args else os.path.join(REPO, 'out', 'pli')
+    srcs = sorted(glob.glob(os.path.join(REPO, 'tests', 'p[0-9]*', '*.pli')) +
+                  glob.glob(os.path.join(REPO, 'tests', 's370', '*.pli')))
+    got = {}
+    bad = 0
+    with tempfile.TemporaryDirectory() as w:
+        out = os.path.join(w, 'out.s')
+        for src in srcs:
+            name = os.path.relpath(src, REPO).replace(os.sep, '/')
+            if os.path.exists(out): os.remove(out)
+            r = subprocess.run([pli, src, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if r.returncode != 0 or not os.path.exists(out):
+                print(f'FAIL {name}: did not compile: {r.stdout.decode(errors="replace").strip()[:200]}')
+                bad += 1
+                continue
+            got[name] = hashlib.sha256(open(out, 'rb').read()).hexdigest()
+    if update:
+        with open(SUMS, 'w', newline='\n') as f:
+            for name in sorted(got): f.write(f'{got[name]}  {name}\n')
+        print(f'check-asm: {len(got)} written')
+        return 1 if bad else 0
+    want = {}
+    for line in open(SUMS, newline=''):
+        h, name = line.rstrip('\n').split('  ', 1)
+        want[name] = h
+    for name in sorted(set(want) | set(got)):
+        if name not in got:
+            if name in want and not any(name == os.path.relpath(s, REPO).replace(os.sep, '/') for s in srcs):
+                print(f'FAIL {name}: in tests/asm.sha256, no such program'); bad += 1
+        elif name not in want:
+            print(f'FAIL {name}: not in tests/asm.sha256'); bad += 1
+        elif got[name] != want[name]:
+            print(f'FAIL {name}: its assembler differs'); bad += 1
+    print(f'check-asm: {len(got)} compiled, {bad} failed')
+    return 1 if bad else 0
+
+if __name__ == '__main__':
+    sys.exit(main())

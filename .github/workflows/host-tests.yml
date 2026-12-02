@@ -5,6 +5,11 @@
 # programs on MVS 3.8j against PL/I (F), the package from its tape)
 # needs TK5 and cc370 and stays in tests/ and tools/.
 #
+# clang on every platform: the compiler's output still depends in places
+# on the order a call's arguments are evaluated in, which C leaves open;
+# clang takes them left to right everywhere, as cc370 does for PLI370 on
+# MVS, and gcc on x86_64 does not (docs/FRONTEND-NOTES.md).
+#
 # A tag v* also publishes a release: the host compilers that passed
 # those checks, each built on its own platform, with the tag's message
 # as the notes.  The MVS package (PLI370.xmit, PLIRT.xmit, PLIRT.upd,
@@ -37,13 +42,13 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          install: make diffutils zip mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-python
+          install: make diffutils zip mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-python
       - name: build
-        run: make out/pli CC=gcc LDFLAGS='${{ matrix.ldflags }}'
+        run: make out/pli CC=clang LDFLAGS='${{ matrix.ldflags }}'
       - name: every test program compiles to its recorded assembler
-        run: make check-asm CC=gcc
+        run: make check-asm CC=clang
       - name: host checks
-        run: make test CC=gcc
+        run: make test CC=clang
       - name: package
         if: startsWith(github.ref, 'refs/tags/v')
         run: |

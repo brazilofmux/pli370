@@ -41,3 +41,27 @@ tests `cv > TO` and one that tests `cv < TO`, each a BRC to the exit
 or the body, would be about four.  Asked of pli: the same semantics
 (G 6.4.4.3), the shape a branch rather than a value.  Done in pli at
 `55371a5b` (2026-12-02, its test `p7/dobysign`), pulled.
+
+## The output depends on C's order of argument evaluation (2026-12-02)
+
+C leaves open the order a call's arguments are evaluated in, and the
+lowering has calls whose arguments each emit HIR or intern a constant,
+so the assembler depends on the host's C compiler.  clang (on every
+target), gcc on aarch64 and cc370 (PLI370 on MVS) take them left to
+right and agree byte for byte; gcc on x86_64 (Linux, and MinGW on
+Windows) does not, and six of the 71 test programs compile to other
+assembler, as valid but not the same (pli370's CI, `make check-asm`,
+found it).  Known so far:
+
+- `pli_lower.h:1748`, `pli_stmt.h:349` and `pli_stmt.h:1379`:
+  `call4("pli_dec_cmp", dec_addr(&x), ddesc(x.t), dec_addr(&y), ...)`,
+  where each `dec_addr` of a constant interns it; the two constants'
+  labels swap (`tests/p1/bifs.pli`, `p2/decbifs.pli`, `p2/decimal.pli`);
+- in `tests/p3/retstr.pli`, `p4/conds.pli` and `p7/beyond.pli` the
+  instructions and registers differ, from a call not yet found (it may
+  be in the back end, which is this side's to fix).
+
+The fix is to take each such argument into a local first, in order.
+To find the rest: build with gcc on x86_64 and with clang, and compare
+the assembler of every test program.  Meanwhile pli370's CI and
+release builds use clang everywhere.

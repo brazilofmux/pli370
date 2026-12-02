@@ -28,3 +28,17 @@ fort370's back end and its `f77_contract.h` were copied from SLOW-32 at
 pli; `s370/pli_s370_hir.h` supplies the first ones against fort370's
 fixed tables, and `backend/hir.h` has the two kinds (74 and 75 here,
 since fort370 gave 73 to `HI_FABS`).
+
+## DO ... TO ... BY with a step of unknown sign (2026-12-02, S5)
+
+`do_test_to` (`pli_stmt.h`) tests a BY whose sign is not a constant
+as one value, `(up & cv > TO) | (~up & cv < TO)`: both comparisons
+made 0 or 1 and combined, every iteration.  On S/370 that is thirteen
+instructions a time round (`bench/sieve.pli`'s `DO K = I + PRIME TO
+8190 BY PRIME`, where they are most of the inner loop).  Branching on
+`up` first, which LICM already holds outside the loop, to a block that
+tests `cv > TO` and one that tests `cv < TO`, each a BRC to the exit
+or the body, would be about four.  Asked of pli: the same semantics
+(G 6.4.4.3), the shape a branch rather than a value.  Done in pli at
+`55371a5b` (2026-12-02, its test `p7/dobysign`); here with the next
+pull.

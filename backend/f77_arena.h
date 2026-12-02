@@ -164,6 +164,8 @@
     X(s370_obj_off, S370_MAX_OBJ) \
     X(s370_obj_lbl, S370_MAX_OBJ) \
     X(s370_alab, HIR_MAX_INST) \
+    X(s370_line_quiet, HIR_MAX_INST) \
+    X(s370_dec_done, HIR_MAX_INST) \
     X(s370_pk_kind, S370_MAX_POOL) \
     X(s370_pk_lbl, S370_MAX_POOL) \
     X(s370_pk_v1, S370_MAX_POOL) \

@@ -1921,13 +1921,7 @@ int pli_ccmp(const char *a, int al, const char *b, int bl) {
     return 0;
 }
 
-int pli_index(const char *s, int sl, const char *t, int tl) {
-    int i;
-    if (tl <= 0 || sl <= 0 || tl > sl) return 0;
-    for (i = 0; i + tl <= sl; i++)
-        if (memcmp(s + i, t, (size_t)tl) == 0) return i + 1;
-    return 0;
-}
+/* pli_index: runtime/plistr.asm */
 
 /* INDEX, VERIFY, SEARCH with a start (G 9.5.4.37, .83, .62; App. B.8
  * item 14): positions from 1; 0 for none */

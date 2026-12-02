@@ -19,3 +19,14 @@ fib          0.40       2.31       2.30  same: 676500
 flt          0.31       0.18       0.17  pli370: 1.261594637310721E+03 (F): 1.261594637310720E+03 (F)OPT=2: 1.261594637310720E+03
 sieve        1.39       1.32       1.24  same: 1899
 strs         0.22       0.14       0.14  same: 9600000
+
+# 2026-12-02, after S5 (docs/PLAN.md): decimal results in their targets and
+# X = X + Y one AP; INDEX in assembler (runtime/plistr.asm); SQRT a Newton
+# step and a square fewer; no statement number stored where nothing reads it.
+
+program    pli370    PL/I(F)  (F) OPT=2  answers
+decsum       0.18       0.15       0.14  same: 3000.00 450045000.30
+fib          0.37       2.19       2.17  same: 676500
+flt          0.25       0.17       0.16  pli370: 1.261594637310721E+03 (F): 1.261594637310720E+03 (F)OPT=2: 1.261594637310720E+03
+sieve        1.13       1.27       1.19  same: 1899
+strs         0.11       0.14       0.13  same: 9600000

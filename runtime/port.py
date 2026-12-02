@@ -35,6 +35,8 @@ What differs:
   runtime/plisam.asm, with PL/I (F)'s KEY ONCODEs; on a direct one
   (DSORG=DA), REGIONAL(1), through runtime/plibdam.asm; on any other
   data set, still the SLOW-32 file's byte stream.
+- INDEX is runtime/plistr.asm's PLIINDEX (S5): its C definition goes,
+  its declaration stays, so the run time's C calls it too.
 - The C stack is 512K, not libc370's 256K: the PL/I stack is its
   first 256K (S1).
 - DATE and TIME from time(): libc370 has no gettimeofday, so the
@@ -1129,4 +1131,16 @@ if s.count('putc(c, ') or s.count('fputc(c, (FILE'):
     sys.exit('port.py: a write to a stream file not through the record layer')
 if 'gettimeofday' in s or 'tv_usec' in s:
     sys.exit('port.py: gettimeofday left in the run time')
+# INDEX in assembler (runtime/plistr.asm, PLIINDEX): the C definition
+# goes; the declaration made above stays
+rep('''int pli_index(const char *s, int sl, const char *t, int tl) {
+    int i;
+    if (tl <= 0 || sl <= 0 || tl > sl) return 0;
+    for (i = 0; i + tl <= sl; i++)
+        if (memcmp(s + i, t, (size_t)tl) == 0) return i + 1;
+    return 0;
+}
+''', '''/* pli_index: runtime/plistr.asm */
+''')
+
 open(dst, 'w').write(s)

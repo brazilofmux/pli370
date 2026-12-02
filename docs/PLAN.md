@@ -479,6 +479,54 @@ compiler reads its files' lines whole.  `tools/mvscc.py --seq` and
 with X in column 1 under MARGINS(2,72), compile on MVS to what the
 host writes from the clean source.
 
+**S5 -- speed** (begun 2026-12-02): decimal, string and FLOAT, where
+`bench/` had pli370 1.6 to 2 times slower than PL/I (F).  Under
+Hercules a decimal instruction costs some ten simple ones whatever
+its length, so the measure is how many run, not how long the fields.
+`bench/results-2026-12-01.txt` has the figures; at the end, against
+(F) at its default: decimal 1.2 times slower (0.18 to 0.15 seconds,
+from 0.24), strings 1.3 times faster (from 1.6 slower), FLOAT with
+SQRT 1.5 times slower (from 2), the sieve faster (1.13 to 1.27).
+
+- *Decimal* (`s370_dec_inline`).  A result whose field is known apart
+  from its operands -- frame variables (`s370_cl_roots`' roots),
+  different ones or ranges that do not meet, or a constant -- is made
+  in its own field: ZAP and AP for an addition at one scale, and
+  overflow tested there; an assignment at one scale with room is one
+  ZAP, to a smaller scale ZAP and SRP (which leaves a zero positive,
+  checked).  A frame variable the data bases reach is named in the
+  instruction (`T00008(8)`), not loaded by LA.  And X = X + Y (Y + X,
+  X - Y), which pli makes a sum in a temporary and a move, is one AP
+  into X where the temporary is nothing else's (`s370_dec_acc`): X is
+  copied first, and on overflow, or where an even precision's spare
+  half-byte took a digit, put back for the two calls, so the result
+  is the two steps' bit for bit (checked at each edge, against
+  `PLI_NO_DECACC=1`).
+- *Strings*.  INDEX is `runtime/plistr.asm`'s PLIINDEX: TRT finds the
+  next place t's first byte is, 256 bytes at a time, and CLC compares
+  there; `runtime/port.py` drops the C, so the run time's own calls
+  take it too.  bench/strs spent 0.16 of its 0.22 seconds in the C.
+- *SQRT* (`runtime/plisqrt.asm`).  Still correctly rounded: two
+  Newton steps and the last, where it took three, since three from
+  within 0.9% leave 10^-18; one square for both of the whole-number
+  tests, (2R - 1)^2 - 4N being (2R + 1)^2 - 4N - 8R; and the frame
+  on the C stack only for a negative argument's call.  3,000 roots
+  match an exact computation, and do with the Newton root pushed three
+  units either way first.
+- *Statement numbers*.  A LINE stores the statement's number in the
+  header for a condition to report; it is read only by a call and by
+  the interrupts plispie takes (divides, floating point).  A statement
+  with neither before the next LINE stores nothing
+  (`s370_line_scan`): most of an integer loop's.
+- *Not here*: a DO with a BY of unknown sign tested its end as a
+  value, thirteen instructions a time round; pli now branches on the
+  sign (pli `55371a5b`, FRONTEND-NOTES.md), to come with the next pull.
+
+The compiler's own assembler outgrew as370 1.6.3's 131,072 statements
+here (it was at 130,442), which that as370 cut short without a word;
+pli370 is built with cc370 at e11b81c (1.6.4-dev), whose as370 takes a
+million (cc370#955).
+
 ## Rules from the SLOW-32 side
 
 - Subset G (X3.74-1987) is the authority; PL/I (F) and Iron Spring are

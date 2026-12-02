@@ -40,6 +40,16 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 - **The front end at pli `6c282594`**: a factored `DECLARE (A, B)
   FILE ...` keeps its attributes; a structure's padding is zeroed, so
   a record written from one is the same bytes each run.
+- **Faster decimal, strings and FLOAT.**  Against PL/I (F) now
+  (`bench/results-2026-12-01.txt`): decimal 1.2 times slower, strings
+  1.3 times faster, FLOAT with SQRT 1.5 times slower, an integer sieve
+  faster.  A decimal result goes straight to its target, X = X + Y is
+  one AP, INDEX is assembler, SQRT (still correctly rounded) does less,
+  and a statement that can raise nothing stores no statement number.
+
+Built with mvslovers' cc370 at e11b81c (1.6.4-dev) and its libc370:
+1.6.3's as370 keeps 131,072 statements, and the compiler's own
+assembler is now past that (cc370#955).
 
 ## 2026-12-02 (built, not released)
 

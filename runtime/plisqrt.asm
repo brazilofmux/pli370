@@ -3,10 +3,15 @@
 * (backend/hir_codegen_s370.h turns pli_math(MF_SQRT, x, y, line) into
 * it): fort370's DSQRT (runtime/s370/f77msq.asm at 96cb407), the
 * correctly rounded root in assembler, its comments below as they were.
-* What differs: the name; the frame on the C stack is 128 bytes, the
-* last 24 a parameter list; and a negative argument goes to the run
-* time's pli_math(MF_SQRT, x, 0, line), which raises ERROR as G has it
-* (ONCODE 1501) and gives what an ON-unit leaves it.
+* What differs: the name; a negative argument goes to the run time's
+* pli_math(MF_SQRT, x, 0, line), which raises ERROR as G has it
+* (ONCODE 1501) and gives what an ON-unit leaves it, from a frame on
+* the C stack of 128 bytes, the last 24 a parameter list, which only
+* that path takes.  And for speed (S5, bench/flt): two Newton steps
+* and the last, not three, since three from within 0.9% leave the
+* root within 10^-18; and the test downward from the same square as
+* the test upward, (2R - 1)^2 - 4N being (2R + 1)^2 - 4N - 8R.  The
+* whole-number test settles the root as before, so it is the same.
 *
 *
 * f77msq -- DSQRT in assembler (issue #3): f77math.c's square root,
@@ -26,19 +31,12 @@
 * the argument, the root in FPR0, R2-R13 kept.  Zero gives zero; a
 * negative argument goes to the C entry M@DSQRN, which gives FORTLIB's
 * message and takes the root of its magnitude.  Nothing else here
-* calls anything; the work areas are in the CSECT, as in f77xsum, and
-* R13 a frame on the C stack, as a C function's.
+* calls anything; the work areas are in the CSECT, as in f77xsum.
 *
 PLISQRT  CSECT
          STM   14,12,12(13)
          BALR  12,0
          USING *,12
-         L     15,76(,13)            a frame on the C stack, as C's:
-         ST    13,4(,15)             the program-interrupt exit takes
-         ST    15,8(,13)             an underflow there for the
-         LR    13,15                 runtime's, zero without a word
-         LA    15,128(,15)
-         ST    15,76(,13)
          LD    0,0(,1)
          LTDR  0,0
          BZ    SZERO
@@ -81,8 +79,8 @@ SEST     SLL   4,4                   the leading digit, by 16: a and b
          BZ    SNEWT
          MD    4,QUART               sqrt(f) = sqrt(g)/4 for e odd
 SNEWT    LD    2,FW
-         LA    5,3
-SNLOOP   LDR   6,2                   y = (y + f/y)/2, three times
+         LA    5,2
+SNLOOP   LDR   6,2                   y = (y + f/y)/2, twice
          DDR   6,4
          ADR   6,4
          HDR   4,6
@@ -110,23 +108,23 @@ SUNDER   CH    6,=H'64'
 SUP      LR    6,4                   up while (2R + 1)^2 < 4N
          LR    7,5
          BAL   14,SLOW
-         BNM   SDOWN
-         AL    5,=F'1'
+         BM    SUP1
+         LR    10,4                  down while (2R - 1)^2 > 4N:
+         LR    11,5                  that is (2R + 1)^2 - 4N - 8R,
+         SLDL  10,3                  never zero, so over zero if
+         SLR   9,11                  its high word is not minus
+         BC    3,SDOWN1
+         BCTR  8,0                   the low word's borrow
+SDOWN1   SR    8,10
+         BM    SDONE
+         SL    5,=F'1'
+         BC    3,SUP
+         BCTR  4,0
+         B     SUP
+SUP1     AL    5,=F'1'
          BC    12,SUP
          AL    4,=F'1'
          B     SUP
-SDOWN    LR    2,4                   down while (2R - 1)^2 is over it
-         LR    3,5
-         SL    3,=F'1'
-         BC    11,SDOWN1
-         BCTR  2,0
-SDOWN1   LR    6,2
-         LR    7,3
-         BAL   14,SLOW
-         BM    SDONE
-         LR    4,2
-         LR    5,3
-         B     SDOWN
 SDONE    S     15,=F'64'             the root's char, 64 + e/2
          SRA   15,1
          A     15,=F'64'
@@ -134,19 +132,25 @@ SDONE    S     15,=F'64'             the root's char, 64 + e/2
          OR    4,15
          STM   4,5,RW
          LD    0,RW
-SRET     L     13,4(,13)
-         L     14,12(,13)
+SRET     L     14,12(,13)
          LM    2,12,28(13)
          BR    14
 SZERO    SDR   0,0
          B     SRET
-SNEG     MVC   PL+4(8,13),0(1)       pli_math(MF_SQRT, x, 0, line):
+SNEG     L     15,76(,13)            a frame on the C stack, as C's,
+         ST    13,4(,15)             for the call
+         ST    15,8(,13)
+         LR    13,15
+         LA    15,128(,15)
+         ST    15,76(,13)
+         MVC   PL+4(8,13),0(1)       pli_math(MF_SQRT, x, 0, line):
          MVC   PL+20(4,13),8(1)      its list in this frame, so an
          XC    PL(4,13),PL(13)       ON-unit's SQRT cannot spoil it
          XC    PL+12(8,13),PL+12(13)
          LA    1,PL(,13)
          L     15,=V(PLIMATH)
          BALR  14,15
+         L     13,4(,13)
          B     SRET
 *
 * SLOW: whether (2R + 1)^2 < 4N, R in R6:R7 and the high word of 4N

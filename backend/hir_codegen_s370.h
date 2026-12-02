@@ -1719,6 +1719,8 @@ static int  s370_cl_top;
 #define S370_CL_ARGS  256
 static int  s370_cl_tl[S370_CL_ARGS];   /* per argument: its temporary, -1 an address constant, -2 stored */
 static char s370_cl_buf[4096];          /* the list being built */
+static char *s370_line_quiet;   /* pli370: a LINE not stored (s370_line_scan); f77_arena.h */
+static char *s370_dec_done;     /* pli370: a pli_dec MOVE s370_dec_acc did; f77_arena.h */
 static char s370_cl_root[HIR_MAX_CARG]; /* the argument is its root; s370_cl_disp the rest */
 static int  s370_cl_disp[HIR_MAX_CARG];
 
@@ -2098,6 +2100,44 @@ static void s370_dec_addr(int reg, int c) {
     if (disp > 0 && disp < 4096 && reg != 0) { f_reset(); f_s(s370_r(reg)); f_c(','); f_n(disp); f_s("(,"); f_s(s370_r(reg)); f_c(')'); asm_ins("LA", s370_line, 4); }
     else if (disp != 0) { f_reset(); f_s(s370_r(reg)); f_c(','); f_s(s370_pool_f(disp)); asm_ins("A", s370_line, 4); }
 }
+/* pli370: a decimal operand, by slot: 0 the result, 1 the first
+ * operand, 2 the second.  s370_dec_bind gives it its address: a frame
+ * variable the data bases reach is named in the instruction itself,
+ * "T00008+8(8)", saving the LA; any other has its address loaded into
+ * reg, "0(8,14)", as before.  s370_dec_f writes the field, s370_dec_a
+ * its address without a length (for TM). */
+static int s370_dslot_c[3];
+static int s370_dslot_r[3];
+static int s370_dec_near(int c, int len) {
+    int r, d;
+    if (!s370_cl_root[c] || s370_dyn) return 0;
+    r = h_carg[c];
+    if (r < 0 || h_kind[r] != HI_ALLOCA || s370_alab[r] < 0 || s370_aoff[r] < 0) return 0;
+    d = s370_cl_disp[c];
+    return d >= 0 && s370_aoff[r] + d + len <= s370_near_limit - 1024;
+}
+static void s370_dec_bind(int slot, int c, int reg, int len) {
+    s370_dslot_c[slot] = c;
+    if (s370_dec_near(c, len)) { s370_dslot_r[slot] = -1; return; }
+    s370_dslot_r[slot] = reg;
+    s370_dec_addr(reg, c);
+}
+static void s370_dec_a(int slot) {
+    int c;
+    c = s370_dslot_c[slot];
+    if (s370_dslot_r[slot] >= 0) { f_s("0("); f_n(s370_dslot_r[slot]); f_c(')'); return; }
+    f_s(s370_lab('T', s370_alab[h_carg[c]]));
+    if (s370_cl_disp[c] != 0) { f_c('+'); f_n(s370_cl_disp[c]); }
+}
+static void s370_dec_f(int slot, int len) {
+    int c;
+    c = s370_dslot_c[slot];
+    if (s370_dslot_r[slot] >= 0) { f_s("0("); f_n(len); f_c(','); f_n(s370_dslot_r[slot]); f_c(')'); return; }
+    f_s(s370_lab('T', s370_alab[h_carg[c]]));
+    if (s370_cl_disp[c] != 0) { f_c('+'); f_n(s370_cl_disp[c]); }
+    f_c('('); f_n(len); f_c(')');
+}
+
 /* "OP field(len),..." with the work field at w (0 or 16) */
 static void s370_dec_w(int w, int len) {
     f_s(s370_hdr(S370_HDR_DWRK + w + 16 - len)); f_c('('); f_n(len); f_c(')');
@@ -2112,10 +2152,19 @@ static void s370_dec_w(int w, int len) {
  * than pr: its first half-byte must be zero too.  The test is made in
  * the second work field, so that the result's own field, which may be
  * an operand's, is untouched when the call recomputes it. */
-static void s370_dec_put(int i, int off, int len, int lr, int pr) {
-    int lov, ldone;
+/* With direct, the result's field is known apart from the operands'
+ * (s370_dec_apart): the ZAP goes straight to it, and on overflow the
+ * call recomputes from operands still whole. */
+static void s370_dec_ovtail(int i, int lr, int pr, int lov);
+static void s370_dec_put(int i, int off, int len, int lr, int pr, int direct) {
+    int lov;
     lov = cg_label();
-    ldone = cg_label();
+    if (direct) {
+        f_reset(); s370_dec_f(0, lr); f_c(',');
+        f_s(s370_hdr(S370_HDR_DWRK + off)); f_c('('); f_n(len); f_c(')'); asm_ins("ZAP", s370_line, 6);
+        s370_dec_ovtail(i, lr, pr, lov);
+        return;
+    }
     f_reset(); f_s(s370_hdr(S370_HDR_DWRK + 32 - lr)); f_c('('); f_n(lr); f_s("),");
     f_s(s370_hdr(S370_HDR_DWRK + off)); f_c('('); f_n(len); f_c(')'); asm_ins("ZAP", s370_line, 6);
     s370_branch(1, lov);
@@ -2123,13 +2172,146 @@ static void s370_dec_put(int i, int off, int len, int lr, int pr) {
         f_reset(); f_s(s370_hdr(S370_HDR_DWRK + 32 - lr)); f_s(",X'F0'"); asm_ins("TM", s370_line, 4);
         s370_branch(7, lov);
     }
-    f_reset(); f_s("0("); f_n(lr); f_s(",1),"); f_s(s370_hdr(S370_HDR_DWRK + 32 - lr)); asm_ins("MVC", s370_line, 6);
-    s370_scache_clear();
-    s370_branch(15, ldone);
+    f_reset(); s370_dec_f(0, lr); f_c(','); f_s(s370_hdr(S370_HDR_DWRK + 32 - lr)); asm_ins("MVC", s370_line, 6);
+    s370_dec_ovtail(i, -1, pr, lov);
+}
+/* the overflow test of a result already in 0(lr,R1) (lr >= 0: its
+ * condition code is the last instruction's), the store's branch past
+ * the call, and the call */
+static void s370_dec_ovtail(int i, int lr, int pr, int lov) {
+    int ldone;
+    ldone = cg_label();
+    if (lr >= 0) {
+        /* past the call unless the code is 3, or a digit is in an even
+         * precision's spare half-byte */
+        s370_scache_clear();
+        if (pr % 2 == 0) {
+            s370_branch(1, lov);
+            f_reset(); s370_dec_a(0); f_s(",X'F0'"); asm_ins("TM", s370_line, 4);
+            s370_branch(8, ldone);
+        } else s370_branch(14, ldone);
+    } else {
+        s370_scache_clear();
+        s370_branch(15, ldone);
+    }
     asm_stmt(s370_lab('L', lov), "DS", "0H");
     s370_ccall(i);
     asm_stmt(s370_lab('L', ldone), "DS", "0H");
     s370_scache_clear();
+}
+
+/* pli370: whether a result's field (ca, la bytes) and an operand's (cb,
+ * lb) are known not to overlap: the result a frame variable
+ * (s370_cl_roots made it its root), the operand a constant or another
+ * frame variable, or the same one at displacements whose ranges do not
+ * meet.  A DEFINED or BASED variable's address is no such root,
+ * or the root of what it overlays. */
+static int s370_dec_apart(int ca, int la, int cb, int lb) {
+    int ra, rb, da, db;
+    if (!s370_cl_root[ca] || !s370_cl_root[cb]) return 0;
+    ra = h_carg[ca]; rb = h_carg[cb];
+    if (ra < 0 || rb < 0 || h_kind[ra] != HI_ALLOCA) return 0;
+    if (h_kind[rb] == HI_SADDR) return 1;          /* a constant: never stored into */
+    if (h_kind[rb] != HI_ALLOCA) return 0;
+    if (ra != rb) return 1;
+    da = s370_cl_disp[ca]; db = s370_cl_disp[cb];
+    return da + la <= db || db + lb <= da;
+}
+/* and whether they are the same field */
+static int s370_dec_same(int ca, int la, int cb, int lb) {
+    if (!s370_cl_root[ca] || !s370_cl_root[cb] || la != lb) return 0;
+    return h_carg[ca] >= 0 && h_carg[ca] == h_carg[cb] && h_kind[h_carg[ca]] == HI_ALLOCA &&
+           s370_cl_disp[ca] == s370_cl_disp[cb];
+}
+
+/* pli370: X = X + Y (or Y + X, or X - Y), where pli computes the sum
+ * into a temporary and moves that to X: one AP (SP) into X itself,
+ * when the temporary is nothing else's, Y and the temporary have X's
+ * scale, the temporary at least X's precision, and Y is apart from X.
+ * Where AP leaves no overflow, the sum fits X's field, and the two
+ * steps would have stored just those digits: unless the field holds
+ * a digit more than the temporary's precision (an even precision's
+ * spare half-byte), which a TM tests.  X is copied (MVC, to the second
+ * work field) first, so that otherwise it is put back and the two
+ * calls go as they would have: the operation's, which may raise
+ * FIXEDOVERFLOW, and the move's.  i the operation, j the move. */
+static int s370_alloca_refs(int ra) {
+    int n, k, x, j;
+    n = 0;
+    for (x = 0; x < h_ninst; x++) {
+        k = h_kind[x];
+        if (k == HI_NOP) continue;
+        if (h_src1[x] == ra) n = n + 1;
+        if (h_src2[x] == ra) n = n + 1;
+        if ((k == HI_CALL || k == HI_CALLP) && h_cbase[x] >= 0)
+            for (j = 0; j < h_val[x]; j++) if (h_carg[h_cbase[x] + j] == ra) n = n + 1;
+        if (k == HI_PHI && h_pbase[x] >= 0)
+            for (j = 0; j < h_pcnt[x]; j++) if (h_pval[h_pbase[x] + j] == ra) n = n + 1;
+    }
+    return n;
+}
+static int s370_dec_acc(int i) {
+    int b, j, k, bi, bj;
+    int op, rd, ad, bd, mop, mrd, mad;
+    int lx, lb, cx, cy, tmp, sc;
+    b = h_blk[i];
+    if (b < 0 || i < bb_start[b] || i >= bb_end[b]) return 0;
+    /* the move next: between them nothing that touches storage */
+    for (j = i + 1; j < bb_end[b]; j++) {
+        k = h_kind[j];
+        if (k == HI_CALL) break;
+        if (k != HI_NOP && k != HI_ICONST && k != HI_ALLOCA && k != HI_SADDR && k != HI_GADDR && k != HI_ADDI && k != HI_COPY) return 0;
+    }
+    if (j >= bb_end[b] || !h_name[j] || strcmp(h_name[j], "pli_dec") != 0 || h_val[j] != 8 || bg_uses[j] != 0 || bg_uses[i] != 0) return 0;
+    bi = h_cbase[i]; bj = h_cbase[j];
+    if (!s370_dec_const(h_carg[bi], &op) || !s370_dec_const(h_carg[bi + 2], &rd) ||
+        !s370_dec_const(h_carg[bi + 4], &ad) || !s370_dec_const(h_carg[bi + 6], &bd)) return 0;
+    if (!s370_dec_const(h_carg[bj], &mop) || !s370_dec_const(h_carg[bj + 2], &mrd) || !s370_dec_const(h_carg[bj + 4], &mad)) return 0;
+    if ((op != S370_DOP_ADD && op != S370_DOP_SUB) || mop != S370_DOP_MOVE) return 0;
+    if ((rd & 255) < 1 || (rd & 255) > 15 || (bd & 255) < 1 || (bd & 255) > 15) return 0;
+    /* the temporary: the operation's result, the move's source, alone */
+    if (!s370_cl_root[bi + 1] || !s370_cl_root[bj + 3] || h_carg[bi + 1] != h_carg[bj + 3] ||
+        s370_cl_disp[bi + 1] != s370_cl_disp[bj + 3]) return 0;
+    tmp = h_carg[bi + 1];
+    if (tmp < 0 || h_kind[tmp] != HI_ALLOCA || s370_alloca_refs(tmp) != 2) return 0;
+    /* X: the move's target, of the temporary's scale, its precision
+     * no more than the temporary's */
+    sc = (rd >> 8) & 255;
+    if (mad != rd || ((mrd >> 8) & 255) != sc || (mrd & 255) < 1 || (mrd & 255) > (rd & 255)) return 0;
+    lx = (mrd & 255) / 2 + 1;
+    if (ad == mrd && s370_dec_same(bj + 1, lx, bi + 3, lx)) {
+        cx = bi + 3; cy = bi + 5; lb = (bd & 255) / 2 + 1;
+        if (((bd >> 8) & 255) != sc) return 0;
+    } else if (op == S370_DOP_ADD && bd == mrd && s370_dec_same(bj + 1, lx, bi + 5, lx)) {
+        cx = bi + 5; cy = bi + 3; lb = (ad & 255) / 2 + 1;
+        if ((ad & 255) < 1 || (ad & 255) > 15 || ((ad >> 8) & 255) != sc) return 0;
+    } else return 0;
+    if (!s370_dec_apart(cx, lx, cy, lb)) return 0;
+    {
+        int lov, ldone;
+        lov = cg_label();
+        ldone = cg_label();
+        s370_dec_bind(2, cy, 15, lb);
+        s370_dec_bind(0, cx, 1, lx);
+        f_reset(); f_s(s370_hdr(S370_HDR_DWRK + 16)); f_c('('); f_n(lx); f_s("),"); s370_dec_a(0); asm_ins("MVC", s370_line, 6);
+        f_reset(); s370_dec_f(0, lx); f_c(','); s370_dec_f(2, lb); asm_ins(op == S370_DOP_ADD ? "AP" : "SP", s370_line, 6);
+        s370_scache_clear();
+        if (2 * lx - 1 > (rd & 255)) {
+            s370_branch(1, lov);
+            f_reset(); s370_dec_a(0); f_s(",X'F0'"); asm_ins("TM", s370_line, 4);
+            s370_branch(8, ldone);
+        } else s370_branch(14, ldone);
+        asm_stmt(s370_lab('L', lov), "DS", "0H");
+        /* X as it was; then the calls, as without this */
+        if (s370_dslot_r[0] >= 0) s370_dec_addr(1, cx);
+        f_reset(); s370_dec_f(0, lx); f_c(','); f_s(s370_hdr(S370_HDR_DWRK + 16)); asm_ins("MVC", s370_line, 6);
+        s370_ccall(i);
+        s370_ccall(j);
+        asm_stmt(s370_lab('L', ldone), "DS", "0H");
+        s370_scache_clear();
+    }
+    s370_dec_done[j] = 1;
+    return 1;
 }
 
 static int s370_dec_inline(int i) {
@@ -2137,6 +2319,7 @@ static int s370_dec_inline(int i) {
     int op, rd, ad, bd;
     int pr, qr, pa, qa, pb, qb, lr, la, lb;
     int sa, sb, e;
+    int direct;
     base = h_cbase[i];
     if (h_val[i] != 8) return 0;
     if (!s370_dec_const(h_carg[base], &op) || !s370_dec_const(h_carg[base + 2], &rd) ||
@@ -2154,17 +2337,32 @@ static int s370_dec_inline(int i) {
         if (sh > 0 && pa + sh > 30) return 0;
         if (sh < -30) return 0;
         lr = pr / 2 + 1; la = pa / 2 + 1;
-        s370_dec_addr(14, base + 3);
-        s370_dec_addr(1, base + 1);
-        f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(la); f_s(",14)"); asm_ins("ZAP", s370_line, 6);
+        s370_dec_bind(1, base + 3, 14, la);
+        s370_dec_bind(0, base + 1, 1, lr);
+        if (op == S370_DOP_MOVE && sh == 0 && pr >= pa &&
+            (s370_dec_apart(base + 1, lr, base + 3, la) || s370_dec_same(base + 1, lr, base + 3, la))) {
+            /* the same scale, room for every digit: one ZAP */
+            f_reset(); s370_dec_f(0, lr); f_c(','); s370_dec_f(1, la); asm_ins("ZAP", s370_line, 6);
+            s370_scache_clear();
+            return 1;
+        }
+        if (op == S370_DOP_MOVE && sh < 0 && pr >= pa && s370_dec_apart(base + 1, lr, base + 3, la)) {
+            /* to a smaller scale: ZAP, then SRP right, truncating, in the
+             * target's field, which a zero leaves positive */
+            f_reset(); s370_dec_f(0, lr); f_c(','); s370_dec_f(1, la); asm_ins("ZAP", s370_line, 6);
+            f_reset(); s370_dec_f(0, lr); f_c(','); f_n(64 + sh); f_s(",0"); asm_ins("SRP", s370_line, 6);
+            s370_scache_clear();
+            return 1;
+        }
+        f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_f(1, la); asm_ins("ZAP", s370_line, 6);
         if (sh != 0) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(sh > 0 ? sh : 64 + sh); f_s(",0"); asm_ins("SRP", s370_line, 6); }
         if (op != S370_DOP_MOVE) {
             /* ZAP's signs are C and D: the low bit is the sign */
             f_reset(); f_s(s370_hdr(S370_HDR_DWRK + 15)); f_s(op == S370_DOP_NEG ? ",X'01'" : ",X'FE'");
             asm_ins(op == S370_DOP_NEG ? "XI" : "NI", s370_line, 4);
         }
-        if (op != S370_DOP_MOVE) { s370_dec_put(i, 0, 16, lr, pr); return 1; }
-        f_reset(); f_s("0("); f_n(lr); f_s(",1),"); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
+        if (op != S370_DOP_MOVE) { s370_dec_put(i, 0, 16, lr, pr, s370_dec_apart(base + 1, lr, base + 3, la)); return 1; }
+        f_reset(); s370_dec_f(0, lr); f_c(','); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
         s370_scache_clear();
         return 1;
     }
@@ -2191,36 +2389,45 @@ static int s370_dec_inline(int i) {
             if (pa > 31 - 2 * lb) return 0;
         }
     }
-    s370_dec_addr(14, base + 3);
-    if (op == S370_DOP_SUB || op == S370_DOP_ADD || op == S370_DOP_MUL || op == S370_DOP_DIV) s370_dec_addr(15, base + 5);
-    s370_dec_addr(1, base + 1);
+    s370_dec_bind(1, base + 3, 14, la);
+    s370_dec_bind(2, base + 5, 15, pb / 2 + 1);
+    s370_dec_bind(0, base + 1, 1, lr);
+    direct = s370_dec_apart(base + 1, lr, base + 3, la) && s370_dec_apart(base + 1, lr, base + 5, pb / 2 + 1);
+    if ((op == S370_DOP_ADD || op == S370_DOP_SUB) && direct && sa == 0 && sb == 0 && pr >= pa) {
+        /* the scales the result's, the first operand fits it: ZAP and
+         * AP or SP in the result's own field */
+        f_reset(); s370_dec_f(0, lr); f_c(','); s370_dec_f(1, la); asm_ins("ZAP", s370_line, 6);
+        f_reset(); s370_dec_f(0, lr); f_c(','); s370_dec_f(2, lb); asm_ins(op == S370_DOP_ADD ? "AP" : "SP", s370_line, 6);
+        s370_dec_ovtail(i, lr, pr, cg_label());
+        return 1;
+    }
     /* the first operand, aligned, in the first work field */
-    f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(la); f_s(",14)"); asm_ins("ZAP", s370_line, 6);
+    f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_f(1, la); asm_ins("ZAP", s370_line, 6);
     if (sa > 0 || e > 0) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(sa > 0 ? sa : e); f_s(",0"); asm_ins("SRP", s370_line, 6); }
     if (op == S370_DOP_ADD || op == S370_DOP_SUB) {
         char *ins;
         ins = op == S370_DOP_ADD ? "AP" : "SP";
-        if (sb == 0) { f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins(ins, s370_line, 6); }
+        if (sb == 0) { f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_f(2, lb); asm_ins(ins, s370_line, 6); }
         else {
-            f_reset(); s370_dec_w(16, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("ZAP", s370_line, 6);
+            f_reset(); s370_dec_w(16, 16); f_c(','); s370_dec_f(2, lb); asm_ins("ZAP", s370_line, 6);
             f_reset(); s370_dec_w(16, 16); f_c(','); f_n(sb); f_s(",0"); asm_ins("SRP", s370_line, 6);
             f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_w(16, 16); asm_ins(ins, s370_line, 6);
         }
-        s370_dec_put(i, 0, 16, lr, pr);
+        s370_dec_put(i, 0, 16, lr, pr, direct);
     } else if (op == S370_DOP_MUL) {
-        f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("MP", s370_line, 6);
-        s370_dec_put(i, 0, 16, lr, pr);
+        f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_f(2, lb); asm_ins("MP", s370_line, 6);
+        s370_dec_put(i, 0, 16, lr, pr, direct);
     } else {
         if (e < 0) {
             /* the divisor B * 10^-e, its last lb bytes */
-            f_reset(); s370_dec_w(16, 16); f_s(",0("); f_n(pb / 2 + 1); f_s(",15)"); asm_ins("ZAP", s370_line, 6);
+            f_reset(); s370_dec_w(16, 16); f_c(','); s370_dec_f(2, pb / 2 + 1); asm_ins("ZAP", s370_line, 6);
             f_reset(); s370_dec_w(16, 16); f_c(','); f_n(-e); f_s(",0"); asm_ins("SRP", s370_line, 6);
             f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_w(16, lb); asm_ins("DP", s370_line, 6);
         } else {
-            f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("DP", s370_line, 6);
+            f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_f(2, lb); asm_ins("DP", s370_line, 6);
         }
         /* the quotient: the first 16 - lb bytes */
-        s370_dec_put(i, 0, 16 - lb, lr, pr);
+        s370_dec_put(i, 0, 16 - lb, lr, pr, direct);
     }
     return 1;
 }
@@ -2254,13 +2461,13 @@ static int s370_dec_inline2(int i, char *nm) {
         la = pa / 2 + 1; lb = pb / 2 + 1;
         q = qa > qb ? qa : qb;
         if (pa + q - qa > 30 || pb + q - qb > 30) return 0;
-        s370_dec_addr(14, base);
-        s370_dec_addr(15, base + 2);
-        if (qa == qb) { f_reset(); f_s("0("); f_n(la); f_s(",14),0("); f_n(lb); f_s(",15)"); asm_ins("CP", s370_line, 6); }
+        s370_dec_bind(1, base, 14, la);
+        s370_dec_bind(2, base + 2, 15, lb);
+        if (qa == qb) { f_reset(); s370_dec_f(1, la); f_c(','); s370_dec_f(2, lb); asm_ins("CP", s370_line, 6); }
         else {
-            f_reset(); s370_dec_w(0, 16); f_s(",0("); f_n(la); f_s(",14)"); asm_ins("ZAP", s370_line, 6);
+            f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_f(1, la); asm_ins("ZAP", s370_line, 6);
             if (q > qa) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(q - qa); f_s(",0"); asm_ins("SRP", s370_line, 6); }
-            f_reset(); s370_dec_w(16, 16); f_s(",0("); f_n(lb); f_s(",15)"); asm_ins("ZAP", s370_line, 6);
+            f_reset(); s370_dec_w(16, 16); f_c(','); s370_dec_f(2, lb); asm_ins("ZAP", s370_line, 6);
             if (q > qb) { f_reset(); s370_dec_w(16, 16); f_c(','); f_n(q - qb); f_s(",0"); asm_ins("SRP", s370_line, 6); }
             f_reset(); s370_dec_w(0, 16); f_c(','); s370_dec_w(16, 16); asm_ins("CP", s370_line, 6);
         }
@@ -2288,8 +2495,8 @@ static int s370_dec_inline2(int i, char *nm) {
             f_reset(); f_s(z); f_s("(8),"); f_s(z); asm_ins("XC", s370_line, 6);
         }
         if (q > 0) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(q); f_s(",0"); asm_ins("SRP", s370_line, 6); }
-        s370_dec_addr(1, base);
-        f_reset(); f_s("0("); f_n((rd & 255) / 2 + 1); f_s(",1),"); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
+        s370_dec_bind(0, base, 1, (rd & 255) / 2 + 1);
+        f_reset(); s370_dec_f(0, (rd & 255) / 2 + 1); f_c(','); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
         s370_scache_clear();
         return 1;
     }
@@ -2298,8 +2505,8 @@ static int s370_dec_inline2(int i, char *nm) {
         pa = ad & 255; qa = (ad >> 8) & 255;
         if (pa < 1 || pa > 15 || pa - qa > 9) return 0;
         la = pa / 2 + 1;
-        s370_dec_addr(14, base);
-        f_reset(); s370_dec_w(8, 8); f_s(",0("); f_n(la); f_s(",14)"); asm_ins("ZAP", s370_line, 6);
+        s370_dec_bind(1, base, 14, la);
+        f_reset(); s370_dec_w(8, 8); f_c(','); s370_dec_f(1, la); asm_ins("ZAP", s370_line, 6);
         if (qa > 0) { f_reset(); s370_dec_w(8, 8); f_c(','); f_n(64 - qa); f_s(",0"); asm_ins("SRP", s370_line, 6); }
         /* RX: the field's address alone -- "(8)" there would be an index register */
         f_reset(); f_s("15,"); f_s(s370_hdr(S370_HDR_DWRK + 16)); asm_ins("CVB", s370_line, 4);
@@ -2427,6 +2634,8 @@ static void s370_call(int i) {
     callp = (h_kind[i] == HI_CALLP);
     n = h_val[i];
     base = h_cbase[i];
+    if (!callp && s370_dec_done[i]) return;   /* pli370: done with the operation before it (s370_dec_acc) */
+    if (!callp && h_name[i] && strcmp(h_name[i], "pli_dec") == 0 && !getenv("PLI_NO_DECIN") && !getenv("PLI_NO_DECACC") && s370_dec_acc(i)) return;   /* pli370 */
     if (!callp && h_name[i] && strcmp(h_name[i], "pli_dec") == 0 && !getenv("PLI_NO_DECIN") && s370_dec_inline(i)) return;   /* pli370 */
     if (!callp && h_name[i] && strncmp(h_name[i], "pli_", 4) == 0 && !getenv("PLI_NO_DECIN") && s370_dec_inline2(i, h_name[i])) return;
     if (!callp && h_name[i] && strncmp(h_name[i], "pli_", 4) == 0 && !getenv("PLI_NO_STRIN") && s370_str_inline(i, h_name[i])) return;   /* pli370 */
@@ -2980,6 +3189,7 @@ static void s370_inst(int i) {
         return;
     }
     if (k == HI_LINE) {      /* pli370: the statement's line, in the header */
+        if (s370_line_quiet[i]) return;
         f_reset(); f_s(s370_hdr(S370_HDR_LINE)); f_s("(4),"); f_s(s370_pool_f(h_val[i]));
         asm_ins("MVC", s370_line, 6);
         return;
@@ -3160,6 +3370,59 @@ static void s370_inst(int i) {
         return;
     }
     cg_die("unhandled instruction kind", i);
+}
+
+/* pli370: the statement-number stores no one can read.  A LINE's
+ * number is read only by a call (the run time, raising a condition)
+ * and by the program interrupts plispie takes (divides, and floating
+ * point's overflow, underflow and divide); any other program check
+ * abends.  So a LINE whose statement, in the order the code goes out,
+ * reaches the next LINE with none of these between is not stored:
+ * a statement of integer loads, stores, adds and branches, as most
+ * of a loop's are.  s370_line_quiet[i] marks such a LINE. */
+static int s370_line_reads(int k) {
+    switch (k) {
+    case HI_NOP: case HI_ICONST: case HI_PARAM: case HI_ADD: case HI_SUB: case HI_MUL:
+    case HI_AND: case HI_OR: case HI_XOR: case HI_SLL: case HI_SRA: case HI_SRL:
+    case HI_SEQ: case HI_SNE: case HI_SLT: case HI_SGT: case HI_SLE: case HI_SGE:
+    case HI_SLTU: case HI_SGTU: case HI_SLEU: case HI_SGEU: case HI_NEG: case HI_NOT: case HI_BNOT:
+    case HI_LOAD: case HI_STORE: case HI_ALLOCA: case HI_GADDR: case HI_SADDR: case HI_FADDR:
+    case HI_BR: case HI_BRC: case HI_RET: case HI_PHI: case HI_COPY: case HI_ADDI: case HI_GETFP:
+    case HI_FNEG: case HI_FEQ: case HI_FLT: case HI_FLE: case HI_FCONST: case HI_FABS:
+    case HI_MULH: case HI_MULHU: case HI_GETSP: case HI_SETSP:
+        return 0;
+    default:
+        return 1;
+    }
+}
+static int s370_line_last;      /* the LINE whose statement is being scanned, or -1 */
+static void s370_line_see(int i) {
+    int k;
+    k = h_kind[i];
+    if (k == HI_LINE) {
+        s370_line_quiet[i] = 1;          /* until something reads it */
+        s370_line_last = i;
+        return;
+    }
+    if (s370_line_last >= 0 && s370_line_reads(k)) s370_line_quiet[s370_line_last] = 0;
+}
+static void s370_line_scan(void) {
+    int q, b, i, k, term;
+    for (i = 0; i < h_ninst; i++) s370_dec_done[i] = 0;
+    s370_line_last = -1;
+    for (q = 0; q < bb_nblk; q++) {
+        b = hcg_emit_ord[q];
+        for (i = split_head[b]; i >= 0; i = licm_next[i]) s370_line_see(i);
+        term = -1;
+        for (i = bb_end[b] - 1; i >= bb_start[b]; i--) {
+            k = h_kind[i];
+            if (hi_is_terminator(k)) { term = i; break; }
+            if (k != HI_NOP) break;
+        }
+        for (i = bb_start[b]; i < bb_end[b] && i != term; i++) s370_line_see(i);
+        for (i = licm_head[b]; i >= 0; i = licm_next[i]) s370_line_see(i);
+        if (term >= 0) s370_line_see(term);
+    }
 }
 
 static void s370_block(int b) {
@@ -4664,6 +4927,7 @@ static void s370_emit_code(Node *fn, char *csect) {
 
     s370_r1_intact = 1;
     s370_scache_clear();
+    s370_line_scan();
     q = 0;
     while (q < bb_nblk) { s370_block(hcg_emit_ord[q]); q = q + 1; }
 

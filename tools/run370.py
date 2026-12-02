@@ -36,7 +36,7 @@ RUNNER = os.environ.get('RUNNER') or (
     'tk5-run' if subprocess.run(['sh', '-c', 'command -v tk5-run'], capture_output=True).returncode == 0
     else os.path.expanduser('~/mvsops/bin/tk5-run'))
 PLI = os.environ.get('PLI370', os.path.join(ROOT, 'out', 'pli'))
-RT = ['plirt.o', 'f77dtoa.o', 'f77math.o', 'f77xsum.o', 'plishim.o', 'plispie.o', 'plisqrt.o', 'plisam.o', 'plibdam.o']
+RT = ['plirt.o', 'f77dtoa.o', 'f77math.o', 'f77xsum.o', 'plishim.o', 'plispie.o', 'plisqrt.o', 'plisam.o', 'plibdam.o', 'plistr.o']
 JOBNAME = 'PLI370'
 JOBCARD = (f"//{JOBNAME:<8} JOB (TEST),'PLI370',CLASS=A,MSGCLASS=Z,REGION=8192K,\n"
            "//         USER=HERC01,PASSWORD=@HERC01PW@\n")
@@ -106,7 +106,7 @@ def run_deck(deck, out):
     if r.returncode != 0:
         sys.exit(f'{RUNNER} failed: {r.stderr[-400:]}')
     text = open(out, 'rb').read()
-    m = re.search(rb'JOB (\d+)', text)
+    m = re.search(rb'JOB +(\d+)', text)
     if not m or not os.path.exists(PRT):
         sys.exit('run370.py: no job number in the output, or no printer file')
     job = m.group(1)

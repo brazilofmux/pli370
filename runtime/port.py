@@ -1508,4 +1508,4 @@ rep('''int pli_index(const char *s, int sl, const char *t, int tl) {
 ''', '''/* pli_index: runtime/plistr.asm */
 ''')
 
-open(dst, 'w').write(s)
+open(dst, 'w', newline='\n').write(s)   # LF on every host (make test compares)

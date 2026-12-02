@@ -28,7 +28,7 @@ repository root after `make runtime`."""
 import glob, os, re, shutil, subprocess, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RT = ['plirt', 'f77dtoa', 'f77math', 'f77xsum', 'plishim', 'plispie', 'plisqrt']   # tools/run370.py's
+RT = ['plirt', 'f77dtoa', 'f77math', 'f77xsum', 'plishim', 'plispie', 'plisqrt', 'plisam']   # tools/run370.py's
 
 
 def zerofill(deck):

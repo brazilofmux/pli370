@@ -151,6 +151,7 @@ struct pli_file {
     int qsam;       /* 1 INPUT, 2 OUTPUT, 3 UPDATE; 0 KEYED, or not RECORD */
     char *qbuf;     /* a record as libc370 has it, its RDW and all */
     int qcap;
+    struct pli_iscb *isam;  /* an INDEXED data set's, or NULL */
 };
 
 /* a record dataset in memory: its records, in order (a keyed one in
@@ -453,8 +454,14 @@ static void qsam_check(struct pli_file *f, int n, int line);
 static int qsam_load(struct pli_file *f);
 static void qsam_save(struct pli_file *f);
 
+static struct pli_iscb *isam_new;  /* open_dataset's to qsam_begin */
+static int isam_is(const char *path);
+static void *isam_open(const char *path, int a);
+static void isam_close(struct pli_file *f);
+
 static void *open_dataset(const char *title, int attrs) {
     title = dataset_path(title);
+    if ((attrs & F_RECORD) && (attrs & F_KEYED) && isam_is(title)) return isam_open(title, attrs);
     if ((attrs & F_RECORD) && !(attrs & F_KEYED)) return fopen(title, (attrs & F_OUTPUT) ? "wb,record" : "rb,record");
     if (attrs & F_RECORD) return fopen(title, (attrs & F_INPUT) ? "rb" : (attrs & F_UPDATE) ? "r+b" : "wb");
     return fopen(title, (attrs & F_INPUT) ? "r" : "w");
@@ -514,8 +521,8 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
         if (!f->rds) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
         f->rpos = -1;
         qsam_begin(f, a);
-        f->rdirty = (a & F_OUTPUT) != 0 && f->qsam != 2;
-        if (!(a & F_OUTPUT) && f->qsam != 1 && !rec_load(f)) {
+        f->rdirty = (a & F_OUTPUT) != 0 && f->qsam != 2 && !f->isam;
+        if (!(a & F_OUTPUT) && f->qsam != 1 && !f->isam && !rec_load(f)) {
             fclose((FILE *)f->fp);
             f->fp = NULL;
             return 0;
@@ -558,7 +565,8 @@ static void file_close(struct pli_file *f) {
     }
     if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT) && f->col > 0) put_linemark(f);
     if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT)) pli_rec_flush(f);
-    if (f->fp && f->fp != stdout && f->fp != stdin) fclose((FILE *)f->fp);
+    if (f->isam) isam_close(f);
+    else if (f->fp && f->fp != stdout && f->fp != stdin) fclose((FILE *)f->fp);
     else if (f->fp == stdout) fflush(stdout);
     f->fp = NULL;
     f->open = 0;
@@ -3413,6 +3421,8 @@ static int qsam_begin(struct pli_file *f, int a) {
     fp = (FILE *)f->fp;
     f->qsam = 0;
     f->qbuf = NULL;
+    f->isam = isam_new;
+    isam_new = NULL;
     if ((a & F_KEYED) || fp == stdin || fp == stdout) return 1;
     f->qsam = (a & F_INPUT) ? 1 : (a & F_OUTPUT) ? 2 : 3;
     f->qcap = fp->lrecl > fp->blksize ? fp->lrecl : fp->blksize;
@@ -3636,6 +3646,271 @@ static int key_find(struct pli_recds *d, const char *k, int kn, int *found) {
     return lo;
 }
 
+/* pli370: an INDEXED data set, through ISAM (runtime/plisam.asm, its
+ * CB the struct's first 332 bytes) */
+struct pli_iscb {
+    int lrecl;
+    int blksize;
+    int keylen;
+    int rkp;
+    int recfm;
+    int optcd;
+    char *rec;      /* the record GET or READ gave */
+    char *keyp;     /* GET's R0: an unblocked record's key */
+    int exc;
+    char *area;     /* BISAM's: a block, a key, a record and 16 */
+    int mode;
+    int decb[7];
+    double dcb[32];
+    void *mswa;
+    /* the run time's */
+    char *wbuf;     /* a record to be written */
+    char *kbuf;     /* the key, KEYLEN bytes */
+    int cur;        /* SEQUENTIAL: GET gave a record, not deleted since */
+    int eof;        /* SEQUENTIAL: GET came to the end */
+};
+int isam_op(struct pli_iscb *c, const char *dd, int mode) __asm__("PLIISOP");
+int isam_put(struct pli_iscb *c, const char *rec) __asm__("PLIISPUT");
+int isam_get(struct pli_iscb *c) __asm__("PLIISGET");
+int isam_set(struct pli_iscb *c, const char *key) __asm__("PLIISSET");
+int isam_px(struct pli_iscb *c) __asm__("PLIISPX");
+int isam_rd(struct pli_iscb *c, const char *key, int upd) __asm__("PLIISRD");
+int isam_wk(struct pli_iscb *c) __asm__("PLIISWK");
+int isam_wn(struct pli_iscb *c, const char *area, const char *key) __asm__("PLIISWN");
+int isam_cl(struct pli_iscb *c) __asm__("PLIISCL");
+int isam_org(const char *dd) __asm__("PLIISORG");
+
+#define IS_BLOCKED(c) (((c)->recfm & 0x10) != 0)
+#define IS_DELOPT(c) (((c)->optcd & 0x02) != 0)     /* OPTCD=L */
+#define IS_NOTFOUND 0x18000     /* DECBEXC1 or DCBEXCD1 X'80' */
+
+/* DD:NAME's DD name, blank-padded to eight */
+static void isam_dd(const char *path, char *dd) {
+    int i;
+    if (strncmp(path, "DD:", 3) == 0) path = path + 3;
+    for (i = 0; i < 8 && path[i]; i++) dd[i] = path[i];
+    for (; i < 8; i++) dd[i] = ' ';
+    dd[8] = 0;
+}
+
+static int isam_is(const char *path) {
+    char dd[9];
+    isam_dd(path, dd);
+    return (isam_org(dd) & 0x8000) != 0;
+}
+
+static void *isam_open(const char *path, int a) {
+    struct pli_iscb *c;
+    char dd[9];
+    int mode;
+    isam_dd(path, dd);
+    if (a & F_SEQUENTIAL) mode = (a & F_OUTPUT) ? 1 : (a & F_INPUT) ? 2 : 3;
+    else mode = (a & F_INPUT) ? 4 : 5;
+    c = calloc(1, sizeof(struct pli_iscb));
+    if (!c) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+    if (isam_op(c, dd, mode) != 0) { free(c); return NULL; }
+    if ((c->recfm & 0xC0) != 0x80 || c->keylen <= 0 || c->lrecl <= 0) {
+        isam_cl(c);                 /* F and FB only */
+        free(c);
+        return NULL;
+    }
+    c->area = malloc((size_t)(c->blksize + c->keylen + c->lrecl + 64));
+    c->wbuf = malloc((size_t)(c->keylen + c->lrecl + 24));
+    c->kbuf = malloc((size_t)c->keylen + 1);
+    if (!c->area || !c->wbuf || !c->kbuf) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+    isam_new = c;
+    return c;
+}
+
+static void isam_close(struct pli_file *f) {
+    struct pli_iscb *c;
+    c = f->isam;
+    isam_cl(c);
+    free(c->area);
+    free(c->wbuf);
+    free(c->kbuf);
+    free(c);
+    f->isam = NULL;
+}
+
+/* the key k, padded with blanks or cut, in kbuf */
+static void isam_key(struct pli_iscb *c, const char *k, int kn) {
+    int n;
+    n = kn < c->keylen ? kn : c->keylen;
+    if (n < 0) n = 0;
+    memcpy(c->kbuf, k, (size_t)n);
+    memset(c->kbuf + n, ' ', (size_t)(c->keylen - n));
+}
+
+/* the key of the record GET or READ gave */
+static const char *isam_reckey(struct pli_iscb *c) {
+    return IS_BLOCKED(c) ? c->rec + c->rkp : c->keyp;
+}
+
+/* the record READ found is kbuf's and is not deleted (BISAM finds a
+ * deleted record still) */
+static int isam_live(struct pli_iscb *c) {
+    if (IS_DELOPT(c) && (unsigned char)c->rec[0] == 0xFF) return 0;
+    if (IS_BLOCKED(c) && memcmp(c->rec + c->rkp, c->kbuf, (size_t)c->keylen) != 0) return 0;
+    return 1;
+}
+
+/* SEQUENTIAL: SETL K and GET, to kbuf's record; IS_NOTFOUND, and the
+ * next GET from the first record, when there is none (as PL/I (F)) */
+static int isam_seek(struct pli_iscb *c) {
+    int r;
+    c->cur = 0;
+    c->eof = 0;
+    r = isam_set(c, c->kbuf);
+    if (r == 0) {
+        r = isam_get(c);
+        if (r == 1 || (r == 0 && memcmp(isam_reckey(c), c->kbuf, (size_t)c->keylen) != 0)) r = IS_NOTFOUND;
+    }
+    if (r == IS_NOTFOUND) isam_set(c, NULL);
+    else if (r == 0) c->cur = 1;
+    return r;
+}
+
+/* the record ISAM gave, the file's only record */
+static int isam_take(struct pli_file *f, const char *key) {
+    struct pli_recds *d;
+    int i;
+    d = f->rds;
+    for (i = 0; i < d->n; i++) { free(d->r[i].key); free(d->r[i].data); }
+    d->n = 0;
+    rec_add(d, 0, key, f->isam->keylen, f->isam->rec, f->isam->lrecl);
+    f->rpos = 0;
+    return f->isam->lrecl;
+}
+
+/* a failure: KEY with its ONCODE when one is given and the request
+ * ended so, else TRANSMIT */
+static void isam_fail(struct pli_file *f, int r, int want, int oncode, int tcode, const char *k, int kn, int line, const char *detail) {
+    if (r == want) raise_io_key(f, IO_KEY, oncode, line, k, kn, detail);
+    else raise_io_key(f, IO_TRANSMIT, tcode, line, k, kn, "ISAM could not do it");
+}
+
+static int isam_read(struct pli_file *f, const char *k, int kn, int haskey, int line) {
+    struct pli_iscb *c;
+    int r;
+    c = f->isam;
+    if (haskey) {
+        isam_key(c, k, kn);
+        if (f->oattrs & F_DIRECT) {
+            r = isam_rd(c, c->kbuf, 0);
+            if (r == 0 && !isam_live(c)) r = IS_NOTFOUND;
+        } else r = isam_seek(c);
+        if (r) { isam_fail(f, r, IS_NOTFOUND, 51, 40, k, kn, line, "no record has the key"); return -1; }
+        return isam_take(f, c->kbuf);
+    }
+    if (!(f->oattrs & F_SEQUENTIAL)) { pli_raise(C_ERROR, 1009, line, NULL, "READ without KEY on a DIRECT file"); return -1; }
+    c->cur = 0;
+    r = c->eof ? 1 : isam_get(c);
+    if (r == 1) { c->eof = 1; raise_io(f, IO_ENDFILE, 70, line, NULL); return -1; }
+    if (r) { raise_io(f, IO_TRANSMIT, 40, line, "ISAM could not read"); return -1; }
+    c->cur = 1;
+    return isam_take(f, isam_reckey(c));
+}
+
+/* the n bytes of src, LRECL padded with blanks or cut, at dst; 0, or
+ * KEY 55 raised when a blocked record's key is not kbuf */
+static int isam_fill(struct pli_file *f, char *dst, const char *src, int n, const char *k, int kn, int line) {
+    struct pli_iscb *c;
+    int m;
+    c = f->isam;
+    m = n < c->lrecl ? n : c->lrecl;
+    if (m < 0) m = 0;
+    if (dst != src) memmove(dst, src, (size_t)m);
+    memset(dst + m, ' ', (size_t)(c->lrecl - m));
+    if (IS_BLOCKED(c) && memcmp(dst + c->rkp, c->kbuf, (size_t)c->keylen) != 0) {
+        raise_io_key(f, IO_KEY, 55, line, k, kn, "the key is not the record's");
+        return 0;
+    }
+    return 1;
+}
+
+static void isam_write(struct pli_file *f, const char *src, int n, const char *k, int kn, int line) {
+    struct pli_iscb *c;
+    int r;
+    c = f->isam;
+    isam_key(c, k, kn);
+    if (c->mode == 1) {
+        /* the load: an unblocked record's key before it */
+        if (!isam_fill(f, c->wbuf + (IS_BLOCKED(c) ? 0 : c->keylen), src, n, k, kn, line)) return;
+        if (!IS_BLOCKED(c)) memcpy(c->wbuf, c->kbuf, (size_t)c->keylen);
+        r = isam_put(c, c->wbuf);
+        if (r == 0x10080) { raise_io_key(f, IO_KEY, 53, line, k, kn, "the key is not after the last one"); return; }
+        if (r == 0x10040) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
+    } else if (c->mode == 5) {
+        /* WRITE KN: the record after 16 bytes BISAM keeps */
+        if (!isam_fill(f, c->wbuf + 16, src, n, k, kn, line)) return;
+        r = isam_wn(c, c->wbuf, c->kbuf);
+        if (r == 0x10100) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
+    } else {
+        pli_raise(C_ERROR, 1000, line, NULL, "WRITE to an INDEXED file open SEQUENTIAL UPDATE");
+        return;
+    }
+    if (r) { raise_io_key(f, IO_TRANSMIT, 41, line, k, kn, "ISAM could not write"); return; }
+    if (n != c->lrecl) raise_io_key(f, IO_RECORD, n < c->lrecl ? 21 : 22, line, k, kn, n < c->lrecl ? "the variable is smaller than the record" : "the variable is larger than the record");
+}
+
+/* the record REWRITE or DELETE acts on, ISAM's c->rec: the key's, or
+ * the one READ gave; 0 when KEY or ERROR was raised */
+static int isam_find(struct pli_file *f, const char *k, int kn, int haskey, int line, const char *what) {
+    struct pli_iscb *c;
+    int r;
+    c = f->isam;
+    if (f->oattrs & F_DIRECT) {
+        if (!haskey) { pli_raise(C_ERROR, 1007, line, NULL, what); return 0; }
+        isam_key(c, k, kn);
+        r = isam_rd(c, c->kbuf, 1);
+        if (r == 0 && !isam_live(c)) r = IS_NOTFOUND;
+    } else if (haskey) {
+        isam_key(c, k, kn);
+        r = isam_seek(c);
+    } else {
+        if (!c->cur) { pli_raise(C_ERROR, 1007, line, NULL, what); return 0; }
+        memcpy(c->kbuf, isam_reckey(c), (size_t)c->keylen);
+        return 1;
+    }
+    if (r) { isam_fail(f, r, IS_NOTFOUND, 51, 40, k, kn, line, "no record has the key"); return 0; }
+    return 1;
+}
+
+/* the record found, written back: WRITE K, or PUTX */
+static int isam_back(struct pli_file *f, const char *k, int kn, int line) {
+    int r;
+    r = (f->oattrs & F_DIRECT) ? isam_wk(f->isam) : isam_px(f->isam);
+    if (r) { raise_io_key(f, IO_TRANSMIT, 41, line, k, kn, "ISAM could not write"); return 0; }
+    return 1;
+}
+
+static void isam_rewrite(struct pli_file *f, const void *src, int n, int hasfrom, const char *k, int kn, int haskey, int line) {
+    struct pli_iscb *c;
+    c = f->isam;
+    if (!hasfrom) {
+        /* READ SET's buffer, or the record as READ gave it */
+        if (f->rds->n == 0) { pli_raise(C_ERROR, 1007, line, NULL, "REWRITE without FROM or a record read"); return; }
+        src = f->rbuf ? f->rbuf : f->rds->r[0].data;
+        n = c->lrecl;
+    }
+    if (!isam_find(f, k, kn, haskey, line, "REWRITE without a record read")) return;
+    if (!isam_fill(f, c->wbuf, (const char *)src, n, k, kn, line)) return;
+    memcpy(c->rec, c->wbuf, (size_t)c->lrecl);
+    if (!isam_back(f, k, kn, line)) return;
+    if (n != c->lrecl) raise_io_key(f, IO_RECORD, n < c->lrecl ? 21 : 22, line, k, kn, n < c->lrecl ? "the variable is smaller than the record" : "the variable is larger than the record");
+}
+
+static void isam_delete(struct pli_file *f, const char *k, int kn, int haskey, int line) {
+    struct pli_iscb *c;
+    c = f->isam;
+    if (!IS_DELOPT(c)) { pli_raise(C_ERROR, 1009, line, NULL, "DELETE on an INDEXED dataset without OPTCD=L"); return; }
+    if (!isam_find(f, k, kn, haskey, line, "DELETE without a record read")) return;
+    c->rec[0] = (char)0xFF;
+    c->cur = 0;
+    isam_back(f, k, kn, line);
+}
+
 /* the implicit opening of READ, WRITE, REWRITE, DELETE (8.7.1.1 Step 4
  * and the like): RECORD, and INPUT or OUTPUT unless the file is UPDATE */
 void pli_rec_begin(struct pli_file *f, int which, int line) {
@@ -3661,6 +3936,7 @@ int pli_read(struct pli_file *f, const char *k, int kn, int haskey, int line) {
     if (!(f->oattrs & (F_INPUT | F_UPDATE))) { pli_raise(C_ERROR, 1001, line, NULL, "READ from a file not open for INPUT or UPDATE"); return -1; }
     d = f->rds;
     if (f->rbuf) { free(f->rbuf); f->rbuf = NULL; }
+    if (f->isam) return isam_read(f, k, kn, haskey, line);
     if (haskey) {
         int found;
         int at;
@@ -3735,6 +4011,7 @@ void pli_write(struct pli_file *f, const void *src, int n, const char *k, int kn
         pli_raise(C_ERROR, 1009, line, NULL, haskey ? "KEYFROM on a file not KEYED" : "WRITE to a KEYED file needs KEYFROM");
         return;
     }
+    if (f->isam) { isam_write(f, (const char *)src, n, k, kn, line); return; }
     if (haskey) {
         int found;
         int at;
@@ -3757,6 +4034,7 @@ void pli_rewrite(struct pli_file *f, const void *src, int n, int hasfrom, const 
     int at;
     io_line = line;
     if (!(f->oattrs & F_UPDATE)) { pli_raise(C_ERROR, 1007, line, NULL, "REWRITE to a file not open for UPDATE"); return; }
+    if (f->isam) { isam_rewrite(f, src, n, hasfrom, k, kn, haskey, line); return; }
     if (haskey) {
         int found;
         at = key_find(f->rds, k, kn, &found);
@@ -3786,6 +4064,7 @@ void pli_delete(struct pli_file *f, const char *k, int kn, int haskey, int line)
     io_line = line;
     d = f->rds;
     if (!(f->oattrs & F_UPDATE)) { pli_raise(C_ERROR, 1009, line, NULL, "DELETE on a file not open for UPDATE"); return; }
+    if (f->isam) { isam_delete(f, k, kn, haskey, line); return; }
     if (haskey) {
         int found;
         at = key_find(d, k, kn, &found);

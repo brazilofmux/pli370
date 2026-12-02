@@ -357,8 +357,8 @@ package was built and held back): record files as MVS has them, so a
 program reads and writes what other programs on the system do.  First
 QSAM, the sequential files ((F)'s CONSECUTIVE); then ISAM and BDAM for
 KEYED files, as (F) has INDEXED and REGIONAL; VSAM only if the (F)
-manual shows (F) had it.  Until then a KEYED file stays pli370's own
-byte stream.
+manual shows (F) had it.  A KEYED file on a sequential data set stays
+pli370's own byte stream.
 
 *QSAM, the design.*  A RECORD file that is not KEYED is the DD's data
 set through libc370's record mode (`fopen(..., "rb,record")`: one
@@ -404,6 +404,39 @@ So:
   the characters and their length and READ INTO a new entry,
   `pli_read_into_var`; a record longer than the maximum raises RECORD
   21, a shorter one does not.
+
+*ISAM, the design.*  A KEYED RECORD file whose DD's data set is
+DSORG=IS -- the JFCB's DSORG (RDJFCB), else the label's (OBTAIN) --
+is that data set through `runtime/plisam.asm`, ISAM's macros: the load
+(QISAM PUT) for SEQUENTIAL OUTPUT; a scan (GET, SETL for READ KEY,
+PUTX for REWRITE and DELETE) for SEQUENTIAL INPUT and UPDATE; BISAM
+for DIRECT (READ K; READ KU and WRITE K for REWRITE and DELETE; WRITE
+KN for WRITE).  A KEYED file on any other data set stays pli370's own
+form.  The C side is in `runtime/port.py`; the record a READ gives is
+copied into the file's records as their only one, so READ INTO, SET
+and KEYTO are the SLOW-32 file's own.
+
+What PL/I (F) does with INDEXED files (probes through plfrun, now
+`tests/s370/isam.pli` and `isamb.pli`, unblocked and blocked):
+
+- KEY **53** for a load out of order, **52** for a key there already
+  (the load, and a DIRECT WRITE), **51** for a key no record has
+  (READ, REWRITE, DELETE, DIRECT or SEQUENTIAL), a deleted record's
+  too; **55** for a blocked record whose key (at RKP) is not KEYFROM's;
+- a key shorter than KEYLEN is padded with blanks, a longer one cut;
+- a SEQUENTIAL READ KEY of a missing key leaves the next READ at the
+  first record;
+- DELETE marks the record (OPTCD=L, X'FF' in its first byte) and a
+  scan passes it by;
+- unblocked records (RKP=0) hold their data alone, the key apart;
+  blocked ones hold the key at RKP.
+
+pli370 does the same; RECORD for a WRITE or REWRITE of the wrong
+length as for QSAM.  Only F and FB; DELETE without OPTCD=L is ERROR,
+and so is WRITE on SEQUENTIAL UPDATE (a WRITE adds through DIRECT).
+What it took on MVS 3.8j is in `plisam.asm`'s comments: BISAM waited
+for with WAIT (CHECK goes wrong in an ISAM DCB), WRITE KN's area 16
+bytes before the record, the scan's SETL B at OPEN.
 
 ## Rules from the SLOW-32 side
 

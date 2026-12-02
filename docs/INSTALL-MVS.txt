@@ -214,9 +214,31 @@ OUTPUT go a record at a time; an UPDATE file is held in storage while
 it is open, read at OPEN and written back at CLOSE (so give its DD
 DISP=OLD, not MOD).
 
-A KEYED file is not yet ISAM, BDAM or VSAM: its data set is pli370's
-own form, each record's key and data with their lengths, as a stream
-of bytes through the C library (the tests give it RECFM=VB, LRECL=255,
+A KEYED file whose DD is an indexed data set (DSORG=IS: ISAM, PL/I
+(F)'s INDEXED) is that data set, F or FB, through QISAM and BISAM.
+SEQUENTIAL OUTPUT loads it, the keys in order; SEQUENTIAL INPUT and
+UPDATE read it in key order (READ KEY to start at a key, REWRITE and
+DELETE of the record read); DIRECT reads, adds (WRITE), rewrites and
+deletes records by key.  The DSORG is the DD's DCB's, or the label's,
+so a new one is made as for (F):
+
+  //GO.KD    DD DSN=&&KD(PRIME),DISP=(NEW,PASS),UNIT=SYSDA,
+  //            SPACE=(CYL,1),DCB=(DSORG=IS,RECFM=FB,LRECL=80,
+  //            BLKSIZE=800,KEYLEN=8,RKP=1,OPTCD=L,CYLOFL=1)
+
+and an old one needs only DSN and DISP.  A record is LRECL bytes.
+Blocked, it holds its key at RKP, and KEYFROM must be that key (else
+KEY, ONCODE 55); unblocked (RKP=0), the key is apart from the data.
+A key is padded with blanks or cut to KEYLEN.  KEY's ONCODEs are
+(F)'s: 51 no record has the key (a deleted one included), 52 one has
+it already, 53 a load out of order.  DELETE needs OPTCD=L (it puts
+X'FF' in the record's first byte, so keep that byte for it); WRITE
+adds a record through a DIRECT file, not a SEQUENTIAL UPDATE one.
+ENVIRONMENT(INDEXED), as (F) programs have it, is taken and ignored.
+
+A KEYED file on any other data set is pli370's own form, each
+record's key and data with their lengths, as a stream of bytes
+through the C library (the tests give it RECFM=VB, LRECL=255,
 BLKSIZE=3120), held in storage while the file is open.
 
 Characters are EBCDIC, as Hercules' default code page gives them to the

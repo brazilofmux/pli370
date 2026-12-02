@@ -16,8 +16,15 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   cannot hold raises RECORD with PL/I (F)'s ONCODEs
   (`tests/s370/qsam.pli`, byte for byte (F)'s), READ's as well.  A
   CHARACTER VARYING variable is a record of its current characters,
-  as in (F).  KEYED files are still pli370's own form, until ISAM and
-  BDAM.
+  as in (F).
+- **KEYED files on INDEXED data sets are ISAM's.**  A KEYED file whose
+  DD is an ISAM data set (DSORG=IS, F or FB) loads it (SEQUENTIAL
+  OUTPUT), scans it (SEQUENTIAL INPUT and UPDATE: READ, READ KEY,
+  REWRITE, DELETE) and reads, adds, rewrites and deletes by key
+  (DIRECT), through QISAM and BISAM, with PL/I (F)'s KEY ONCODEs
+  (`tests/s370/isam.pli` and `isamb.pli`, byte for byte (F)'s):
+  the same program and DD serve both compilers.  KEYED files on other
+  data sets are still pli370's own form, until BDAM.
 - **The front end at pli `6c282594`**: a factored `DECLARE (A, B)
   FILE ...` keeps its attributes; a structure's padding is zeroed, so
   a record written from one is the same bytes each run.

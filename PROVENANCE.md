@@ -84,7 +84,8 @@ will.
 | `tools/run370.py` | pasc370's `bench/run370.py` at `9c60113`: the job that puts a host-linked module aboard through fort370's HEXIN and runs it; SYSPRINT and its capture are this repository's (as `tools/plfrun` has PL/I (F)'s) |
 
 `s370/` (what fits pli's front end to that back end), `runtime/` and
-`tests/run370.sh` are this repository's own.
+`tests/run370.sh` are this repository's own; `runtime/plisam.asm`
+(ISAM) follows the recipe of cobc370's `docs/ISAM-NOTES.md`.
 
 Changed here, each change marked `pli370:` in the file:
 

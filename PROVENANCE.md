@@ -37,7 +37,12 @@ record of its current characters (READ INTO one is the new
 structure's padding zeroed at block entry and ALLOCATE's storage by
 calloc, and a DEFINED base neither DEFINED nor BASED (G A14).
 `tests/p6/factfile`, `recvar` and `tests/refuse/defbased`, `defdef`
-came with it; the two p6 tests' DDs are this side's `.dd`.
+came with it; the two p6 tests' DDs are this side's `.dd`.  At
+`1c6dc566` (tests only, the front end unchanged): every test source
+within columns 1-71, which PLI370 on MVS reads (1-72) and PL/I (F)
+(2-72) both hold -- `tests/p3/entries.pli`, `separate.pli`,
+`tests/refuse/barenull.pli` -- and `tests/run-tests.sh`, which now
+fails a longer line.
 `ref/slow32/libpli.c`, the run time's reference, is at `6c282594`;
 before it at `64e02e7b`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW

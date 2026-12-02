@@ -98,5 +98,15 @@ if [ $# -eq 0 ]; then
     done
 fi
 
+# every test source fits columns 1-71: PL/I (F) reads 2-72 and pli370
+# on MVS 1-72, and a longer line loses its end there
+if [ $# -eq 0 ]; then
+    echo "margins:"
+    long=$(find "$HERE" \( -name '*.pli' -o -name '*.inc' -o -name '*.INC' \) -print0 |
+           xargs -0 awk 'length($0) > 71 { print FILENAME ":" FNR }' | sed "s|$HERE/||")
+    if [ -n "$long" ]; then report "columns 1-71" 1 "past column 71: $(echo $long)"
+    else report "columns 1-71" 0; fi
+fi
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

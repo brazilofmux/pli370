@@ -33,6 +33,10 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   lacks, rewrites and deletes as it goes.  (F)'s KEY ONCODEs
   (`tests/s370/regional.pli`, byte for byte (F)'s).  KEYED files on
   sequential data sets are still pli370's own form.
+- **Margins.**  PLI370 reads columns 1 to 72 of each card, so that
+  sequence numbers in 73-80 are passed by and decks written for PL/I
+  (F) (from column 2) read as pli370's own do; PARM MARGINS(m,n)
+  reads others, MARGINS(2,72) being (F)'s.
 - **The front end at pli `6c282594`**: a factored `DECLARE (A, B)
   FILE ...` keeps its attributes; a structure's padding is zeroed, so
   a record written from one is the same bytes each run.

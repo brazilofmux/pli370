@@ -145,6 +145,18 @@ one job may run PLICLG for many programs.  To keep a program, give
 //LKED.SYSLMOD a member of a library of your own, and override GO's
 //GO.LOADLIB DD DUMMY too -- or GO deletes that library as it ends.
 
+PLI370 reads columns 1 to 72 of each card, of the program and of what
+it includes, so that sequence numbers in 73-80 are passed by: a deck
+written from column 1 and one written for PL/I (F), from column 2, are
+read alike.  PARM MARGINS(m,n) on the PLI step reads columns m to n
+instead -- MARGINS(2,72) is PL/I (F)'s, column 1 passed by too (a
+*PROCESS line keeps its column 1):
+
+    //RUN      EXEC PLICLG,MEM=OLDDECK,PARM.PLI='MARGINS(2,72)'
+
+PARM options, MARGINS and --strict (section 8), go in any order,
+separated by blanks.
+
 
 4.  External procedures, compiled apart
 ---------------------------------------
@@ -297,9 +309,8 @@ with that abend.
               a RECURSIVE procedure's activations, and temporaries
               sized at run time, are on a 256K stack taken at the
               start; BASED storage comes from the C library's heap.
-  source      read whole, all 80 columns of a card: no margins, so a
-              deck must not carry sequence numbers in 73-80 (PL/I (F)
-              reads 2-72).
+  source      columns 1 to 72 of each card (PARM MARGINS(m,n) to read
+              others, section 3).
   precisions  FIXED BINARY 31, FIXED DECIMAL 15, FLOAT BINARY 53,
               FLOAT DECIMAL 16, as PL/I (F)'s.
   defaults    the standard's, not IBM's: FIXED alone is FIXED

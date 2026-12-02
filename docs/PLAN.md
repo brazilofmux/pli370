@@ -467,6 +467,18 @@ What PL/I (F) does with REGIONAL(1) (`tests/s370/regional.pli`):
   (IHE029I, an unsupported file operation); G has them, and pli370
   does them (`tests/s370/regionu.pli`, its answer MVS's, checked).
 
+*Margins.*  A card's columns 73-80 are sequence numbers on MVS, and
+PL/I (F) reads 2-72 (its MARGINS(2,72)).  PLI370 on MVS reads columns
+1 to 72 of each card unless PARM MARGINS(m,n) says otherwise, of the
+program and of its %INCLUDE members alike (`s370/select.py`, where the
+MVS reading is): a deck written from column 1, as pli370's, and one
+written for (F), column 1 blank, are read the same, and MARGINS(2,72)
+is (F)'s exactly, a *PROCESS line keeping its column 1.  The host
+compiler reads its files' lines whole.  `tools/mvscc.py --seq` and
+`--f` prove it: the decks with sequence numbers, and shifted a column
+with X in column 1 under MARGINS(2,72), compile on MVS to what the
+host writes from the clean source.
+
 ## Rules from the SLOW-32 side
 
 - Subset G (X3.74-1987) is the authority; PL/I (F) and Iron Spring are

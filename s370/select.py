@@ -83,12 +83,22 @@ static char *read_file(char *path, int *np) {
     }
     if (fp != stdin) fclose(fp);
     buf[n] = 0;
+    pl_margins(buf, &n);
     *np = n;
     return buf;
 }
 #else
 ''' + s[i:j] + '#endif\n' + s[j:])
 rep('''    if (argc == 4 && strcmp(argv[1], "--strict") == 0) {''', '''#ifdef __MVS__
+    {
+        /* PARM's MARGINS(m,n), wherever it is, taken out */
+        int i;
+        int k;
+        k = 1;
+        for (i = 1; i < argc; i++)
+            if (!pl_parm_margins(argv[i])) argv[k++] = argv[i];
+        argc = k;
+    }
     if (argc < 3) {
         /* on MVS with no PARM, or PARM='--strict': SYSIN to SYSPUNCH */
         static char *dflt[3] = { "pli", "SYSIN", "dd:SYSPUNCH" };
@@ -111,6 +121,63 @@ rep('''        unlink(argv[2]);''', '''#ifndef __MVS__
 i = s.index('static char *pl_include_read(const char *dir, const char *name, int isstring, int *n, char **where) {')
 j = s.index('\n}\n', i) + len('\n}\n')
 s = (s[:i] + '''#ifdef __MVS__
+/* the source's margins on MVS (cards): the columns read, PARM
+ * MARGINS(m,n); 1 to 72 unless it says, so that sequence numbers in
+ * 73-80 are not read, and PL/I (F)'s decks (blank in column 1) and
+ * pli370's (from column 1) are read alike; MARGINS(2,72) is (F)'s.  A
+ * *PROCESS line keeps its column 1, as IBM's compilers have it. */
+static int pl_mleft = 1;
+static int pl_mright = 72;
+
+/* each line of b (n bytes) cut to the margins, in place */
+static void pl_margins(char *b, int *n) {
+    int i;
+    int o;
+    i = 0;
+    o = 0;
+    while (i < *n) {
+        int e;
+        int col;
+        int left;
+        e = i;
+        while (e < *n && b[e] != '\\n') e++;
+        left = pl_mleft;
+        if (left > 1 && e - i >= 8 && b[i] == '*' && toupper((unsigned char)b[i + 1]) == 'P' &&
+            toupper((unsigned char)b[i + 2]) == 'R' && toupper((unsigned char)b[i + 3]) == 'O' &&
+            toupper((unsigned char)b[i + 4]) == 'C' && toupper((unsigned char)b[i + 5]) == 'E' &&
+            toupper((unsigned char)b[i + 6]) == 'S' && toupper((unsigned char)b[i + 7]) == 'S')
+            left = 1;
+        for (col = 1; i + col - 1 < e; col++)
+            if (col >= left && col <= pl_mright) b[o++] = b[i + col - 1];
+        if (e < *n) b[o++] = '\\n';
+        i = e + 1;
+    }
+    *n = o;
+    b[o] = 0;
+}
+
+/* PARM's MARGINS(m,n): 1 when a is one (and taken), 0 when a is not */
+static int pl_parm_margins(const char *a) {
+    int m;
+    int r;
+    int i;
+    const char *w;
+    w = "MARGINS(";
+    for (i = 0; w[i]; i++)
+        if (toupper((unsigned char)a[i]) != w[i]) return 0;
+    m = 0;
+    r = 0;
+    for (; a[i] >= '0' && a[i] <= '9'; i++) m = m * 10 + (a[i] - '0');
+    if (a[i] == ',') for (i++; a[i] >= '0' && a[i] <= '9'; i++) r = r * 10 + (a[i] - '0');
+    if (a[i] != ')' || a[i + 1] || m < 1 || r < m || r > 100) {
+        fdputs("pli: PARM MARGINS(m,n) wants 1 <= m <= n <= 100\\n", 2);
+        exit(1);
+    }
+    pl_mleft = m;
+    pl_mright = r;
+    return 1;
+}
+
 static char *pl_include_read(const char *dir, const char *name, int isstring, int *n, char **where) {
     static char path[300];
     int i;
@@ -143,6 +210,7 @@ static char *pl_include_read(const char *dir, const char *name, int isstring, in
         char *b;
         b = slurp(fp, n);
         fclose(fp);
+        if (b) pl_margins(b, n);
         *where = pl_save(path, (int)strlen(path));
         return b;
     }

@@ -47,7 +47,8 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   one AP, INDEX is assembler, SQRT (still correctly rounded) does less,
   and a statement that can raise nothing stores no statement number.
 
-Built with mvslovers' cc370 at e11b81c (1.6.4-dev) and its libc370:
+Built with cc370 at e11b81c (1.6.4-dev; brazilofmux/cc370, a fork kept
+even with mvslovers') and its libc370:
 1.6.3's as370 keeps 131,072 statements, and the compiler's own
 assembler is now past that (cc370#955).
 

@@ -72,10 +72,14 @@ and REFER among them.
     make zip              # ~/Downloads/pli370-mvs.zip: the MVS package,
                           # its install guide docs/INSTALL-MVS.txt, CHANGES.md
 
-Built with mvslovers' cc370 at e11b81c (1.6.4-dev) and its libc370:
-1.6.3's as370 keeps 131,072 statements of an assembly, and the
-compiler's own is past that, which it cut short without a word
-(cc370#955).
+Built with cc370 at e11b81c (1.6.4-dev), from
+[brazilofmux/cc370](https://github.com/brazilofmux/cc370), a fork kept
+even with [mvslovers/cc370](https://github.com/mvslovers/cc370), and
+its libc370.  1.6.3's as370 keeps 131,072 statements of an assembly,
+and the compiler's own is past that, which it cut short without a word
+(cc370#955).  The run time's library, PLIRT, carries a few of cc370's
+own objects, which are stamped with the day cc370 was built, so its
+SHA256 depends on that day; the rest of the package does not.
 
 The MVS package -- the compiler and run time as XMITs and on an AWS
 tape, PLICLG and PLICC -- and how to install it are in

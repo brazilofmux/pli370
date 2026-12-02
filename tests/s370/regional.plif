@@ -1,0 +1,26 @@
+
+
+KEY [3       ]                 53
+KEY [X       ]                 54
+CREATED                 [       2]              REC 2
+CREATED                 [       5]              REC 5
+CREATED                 [       7]              REC 7
+CREATED                 [       9]              REC 9
+CREATED                              4          RECORDS, AND DUMMIES TO THE END
+5 IS                    REC 5
+4 IS                    '11111111'B
+KEY [99999   ]                 56
+KEY [-1      ]                 54
+DIRECT                  [       0]              SHORT
+DIRECT                  [       4]              AGAIN 4
+DIRECT                  [       5]              CHG 5
+DIRECT                  [       6]              CHG 6
+DIRECT                  [       7]              REC 7
+DIRECT                  [       8]              LONGER REC
+DIRECT                  [       9]              REC 9
+DIRECT                               7          RECORDS, AND DUMMIES TO THE END
+RI 6                    CHG 6
+KEY RI [ABC     ]              54
+KEY RI [100000  ]              56
+END
+

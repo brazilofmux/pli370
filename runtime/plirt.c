@@ -152,6 +152,7 @@ struct pli_file {
     char *qbuf;     /* a record as libc370 has it, its RDW and all */
     int qcap;
     struct pli_iscb *isam;  /* an INDEXED data set's, or NULL */
+    struct pli_bdcb *bdam;  /* a REGIONAL(1) data set's, or NULL */
 };
 
 /* a record dataset in memory: its records, in order (a keyed one in
@@ -455,13 +456,21 @@ static int qsam_load(struct pli_file *f);
 static void qsam_save(struct pli_file *f);
 
 static struct pli_iscb *isam_new;  /* open_dataset's to qsam_begin */
-static int isam_is(const char *path);
+static int isam_orgof(const char *path);
 static void *isam_open(const char *path, int a);
 static void isam_close(struct pli_file *f);
+static struct pli_bdcb *bdam_new;
+static void *bdam_open(const char *path, int a);
+static void bdam_close(struct pli_file *f);
 
 static void *open_dataset(const char *title, int attrs) {
     title = dataset_path(title);
-    if ((attrs & F_RECORD) && (attrs & F_KEYED) && isam_is(title)) return isam_open(title, attrs);
+    if ((attrs & F_RECORD) && (attrs & F_KEYED)) {
+        int org;
+        org = isam_orgof(title);
+        if (org & 0x8000) return isam_open(title, attrs);
+        if (org & 0x2000) return bdam_open(title, attrs);
+    }
     if ((attrs & F_RECORD) && !(attrs & F_KEYED)) return fopen(title, (attrs & F_OUTPUT) ? "wb,record" : "rb,record");
     if (attrs & F_RECORD) return fopen(title, (attrs & F_INPUT) ? "rb" : (attrs & F_UPDATE) ? "r+b" : "wb");
     return fopen(title, (attrs & F_INPUT) ? "r" : "w");
@@ -521,8 +530,8 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
         if (!f->rds) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
         f->rpos = -1;
         qsam_begin(f, a);
-        f->rdirty = (a & F_OUTPUT) != 0 && f->qsam != 2 && !f->isam;
-        if (!(a & F_OUTPUT) && f->qsam != 1 && !f->isam && !rec_load(f)) {
+        f->rdirty = (a & F_OUTPUT) != 0 && f->qsam != 2 && !f->isam && !f->bdam;
+        if (!(a & F_OUTPUT) && f->qsam != 1 && !f->isam && !f->bdam && !rec_load(f)) {
             fclose((FILE *)f->fp);
             f->fp = NULL;
             return 0;
@@ -566,6 +575,7 @@ static void file_close(struct pli_file *f) {
     if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT) && f->col > 0) put_linemark(f);
     if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT)) pli_rec_flush(f);
     if (f->isam) isam_close(f);
+    else if (f->bdam) bdam_close(f);
     else if (f->fp && f->fp != stdout && f->fp != stdin) fclose((FILE *)f->fp);
     else if (f->fp == stdout) fflush(stdout);
     f->fp = NULL;
@@ -3423,6 +3433,8 @@ static int qsam_begin(struct pli_file *f, int a) {
     f->qbuf = NULL;
     f->isam = isam_new;
     isam_new = NULL;
+    f->bdam = bdam_new;
+    bdam_new = NULL;
     if ((a & F_KEYED) || fp == stdin || fp == stdout) return 1;
     f->qsam = (a & F_INPUT) ? 1 : (a & F_OUTPUT) ? 2 : 3;
     f->qcap = fp->lrecl > fp->blksize ? fp->lrecl : fp->blksize;
@@ -3693,10 +3705,11 @@ static void isam_dd(const char *path, char *dd) {
     dd[8] = 0;
 }
 
-static int isam_is(const char *path) {
+/* the DD's DSORG: X'8000' IS, X'2000' DA; 0 for no DD */
+static int isam_orgof(const char *path) {
     char dd[9];
     isam_dd(path, dd);
-    return (isam_org(dd) & 0x8000) != 0;
+    return isam_org(dd);
 }
 
 static void *isam_open(const char *path, int a) {
@@ -3911,6 +3924,208 @@ static void isam_delete(struct pli_file *f, const char *k, int kn, int haskey, i
     isam_back(f, k, kn, line);
 }
 
+/* pli370: a REGIONAL(1) data set, DSORG=DA, RECFM=F: its records the
+ * regions 0, 1, ..., a record's key its region's number; through
+ * runtime/plibdam.asm, BSAM's load to make it and BDAM by relative
+ * block (its CB the struct's first 312 bytes) */
+struct pli_bdcb {
+    int blksize;
+    int recfm;
+    int exc;
+    char *buf;      /* a block */
+    int mode;
+    int rbn;
+    int decb[7];
+    int cap;        /* the load: the space's blocks */
+    double dcb[32];
+    /* the run time's */
+    int load;       /* SEQUENTIAL OUTPUT: BSAM's load */
+    long next;      /* the next region: the load's, or SEQUENTIAL READ's */
+    long cur;       /* the region READ gave; -1 none */
+    int eof;
+};
+int bdam_op(struct pli_bdcb *b, const char *dd, int mode) __asm__("PLIBDOP");
+int bdam_put1(struct pli_bdcb *b) __asm__("PLIBDPUT");
+int bdam_rd(struct pli_bdcb *b, long n) __asm__("PLIBDRD");
+int bdam_wr(struct pli_bdcb *b, long n) __asm__("PLIBDWR");
+int bdam_cl(struct pli_bdcb *b) __asm__("PLIBDCL");
+
+/* the load's next block, buf; 0 past the space's end (BSAM would end
+ * the program, D37) */
+static int bdam_put(struct pli_bdcb *b) {
+    if (b->next >= b->cap) return 0;
+    if (bdam_put1(b) != 0) return 0;
+    b->next = b->next + 1;
+    return 1;
+}
+
+/* a dummy record, X'FF' and blanks */
+static int bdam_dummy(struct pli_bdcb *b) {
+    memset(b->buf, ' ', (size_t)b->blksize);
+    b->buf[0] = (char)0xFF;
+    return bdam_put(b);
+}
+
+static void *bdam_open(const char *path, int a) {
+    struct pli_bdcb *b;
+    char dd[9];
+    isam_dd(path, dd);
+    b = calloc(1, sizeof(struct pli_bdcb));
+    if (!b) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+    b->cur = -1;
+    if (a & F_OUTPUT) {
+        /* the load: SEQUENTIAL OUTPUT's records, or DIRECT OUTPUT's
+         * space all dummies */
+        if (bdam_op(b, dd, 1) != 0) { free(b); return NULL; }
+        if ((b->recfm & 0xD0) != 0x80 || b->blksize <= 0 || b->cap <= 0) { bdam_cl(b); free(b); return NULL; }
+        b->buf = malloc((size_t)b->blksize + 8);
+        if (!b->buf) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+        b->load = 1;
+        if (a & F_SEQUENTIAL) { bdam_new = b; return b; }
+        while (bdam_dummy(b)) ;
+        bdam_cl(b);
+        b->load = 0;
+        b->next = 0;
+    }
+    if (bdam_op(b, dd, (a & F_INPUT) ? 2 : 3) != 0) { free(b->buf); free(b); return NULL; }
+    if ((b->recfm & 0xD0) != 0x80 || b->blksize <= 0) { bdam_cl(b); free(b->buf); free(b); return NULL; }
+    if (!b->buf) {
+        b->buf = malloc((size_t)b->blksize + 8);
+        if (!b->buf) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+    }
+    bdam_new = b;
+    return b;
+}
+
+static void bdam_close(struct pli_file *f) {
+    struct pli_bdcb *b;
+    b = f->bdam;
+    if (b->load) while (bdam_dummy(b)) ;     /* the rest of the space */
+    bdam_cl(b);
+    free(b->buf);
+    free(b);
+    f->bdam = NULL;
+}
+
+/* the region a key names: its digits, blanks about them; -1 for
+ * another key (KEY 54, as PL/I (F)), -2 for a null one (55) */
+static long bdam_region(const char *k, int kn) {
+    long n;
+    int i;
+    int j;
+    if (kn <= 0) return -2;
+    i = 0;
+    j = kn;
+    while (i < j && k[i] == ' ') i++;
+    while (j > i && k[j - 1] == ' ') j--;
+    if (i == j || j - i > 9) return -1;
+    n = 0;
+    for (; i < j; i++) {
+        if (k[i] < '0' || k[i] > '9') return -1;
+        n = n * 10 + (k[i] - '0');
+    }
+    return n;
+}
+
+/* region n read into buf, or written from it; 0, or BDAM's exception
+ * (X'1010' a region past the space's end) */
+static int bdam_io(struct pli_bdcb *b, long n, int out) {
+    return out ? bdam_wr(b, n) : bdam_rd(b, n);
+}
+
+/* the record read, region n's, the file's only record; its key the
+ * region's number, eight characters (as PL/I (F)'s KEYTO) */
+static int bdam_take(struct pli_file *f, long n) {
+    struct pli_recds *d;
+    char key[16];
+    int i;
+    d = f->rds;
+    for (i = 0; i < d->n; i++) { free(d->r[i].key); free(d->r[i].data); }
+    d->n = 0;
+    sprintf(key, "%8ld", n);
+    rec_add(d, 0, key, 8, f->bdam->buf, f->bdam->blksize);
+    f->rpos = 0;
+    f->bdam->cur = n;
+    return f->bdam->blksize;
+}
+
+/* ONKEY's key, as PL/I (F) gives it for REGIONAL: eight characters,
+ * the key's first padded with blanks */
+static void bdam_key8(char *k8, const char *k, int kn) {
+    int m;
+    m = kn < 8 ? kn : 8;
+    if (m < 0) m = 0;
+    memcpy(k8, k, (size_t)m);
+    memset(k8 + m, ' ', (size_t)(8 - m));
+}
+
+static int bdam_read(struct pli_file *f, const char *k, int kn, int haskey, int line) {
+    struct pli_bdcb *b;
+    long n;
+    char k8[8];
+    b = f->bdam;
+    bdam_key8(k8, k, kn);
+    if (haskey) {
+        n = bdam_region(k, kn);
+        if (n < 0) { raise_io_key(f, IO_KEY, n == -2 ? 55 : 54, line, k8, 8, n == -2 ? "the key is null" : "the key is not a region's number"); return -1; }
+        if (bdam_io(b, n, 0)) { raise_io_key(f, IO_KEY, 56, line, k8, 8, "the region is past the dataset's end"); return -1; }
+        b->next = n + 1;
+        b->eof = 0;
+        return bdam_take(f, n);
+    }
+    if (!(f->oattrs & F_SEQUENTIAL)) { pli_raise(C_ERROR, 1009, line, NULL, "READ without KEY on a DIRECT file"); return -1; }
+    b->cur = -1;
+    if (b->eof || bdam_io(b, b->next, 0)) { b->eof = 1; raise_io(f, IO_ENDFILE, 70, line, NULL); return -1; }
+    b->next = b->next + 1;
+    return bdam_take(f, b->next - 1);
+}
+
+/* WRITE (what 0), REWRITE (1) or DELETE (2) of a region: the key's,
+ * or for a SEQUENTIAL UPDATE without one the region READ gave */
+static void bdam_write(struct pli_file *f, const char *src, int n, const char *k, int kn, int haskey, int line, int what) {
+    struct pli_bdcb *b;
+    long r;
+    int m;
+    char k8[8];
+    b = f->bdam;
+    bdam_key8(k8, k, kn);
+    if (haskey) {
+        r = bdam_region(k, kn);
+        if (r < 0) { raise_io_key(f, IO_KEY, r == -2 ? 55 : 54, line, k8, 8, r == -2 ? "the key is null" : "the key is not a region's number"); return; }
+    } else {
+        r = b->cur;
+        if (r < 0) { pli_raise(C_ERROR, 1007, line, NULL, what == 2 ? "DELETE without a record read" : "REWRITE without a record read"); return; }
+    }
+    if (what == 0 && !b->load && (f->oattrs & F_SEQUENTIAL)) {
+        pli_raise(C_ERROR, 1000, line, NULL, "WRITE to a REGIONAL file open SEQUENTIAL UPDATE");
+        return;
+    }
+    if (what == 2) { n = 0; src = ""; }     /* PL/I (F): no RECORD; cut or padded */
+    m = n < b->blksize ? n : b->blksize;
+    if (m < 0) m = 0;
+    if (b->load && r < b->next) { raise_io_key(f, IO_KEY, 53, line, k8, 8, "the key is not after the last one"); return; }
+    if (b->load) {
+        /* the regions skipped, dummies */
+        while (b->next < r)
+            if (!bdam_dummy(b)) { raise_io_key(f, IO_KEY, 56, line, k8, 8, "the region is past the dataset's end"); return; }
+    }
+    memmove(b->buf, src, (size_t)m);
+    memset(b->buf + m, ' ', (size_t)(b->blksize - m));
+    if (what == 2) b->buf[0] = (char)0xFF;
+    if (b->load) {
+        if (!bdam_put(b)) raise_io_key(f, IO_KEY, 56, line, k8, 8, "the region is past the dataset's end");
+    } else if (bdam_io(b, r, 1)) raise_io_key(f, IO_KEY, 56, line, k8, 8, "the region is past the dataset's end");
+}
+
+static void bdam_rewrite(struct pli_file *f, const void *src, int n, int hasfrom, const char *k, int kn, int haskey, int line) {
+    if (!hasfrom) {
+        if (f->rds->n == 0) { pli_raise(C_ERROR, 1007, line, NULL, "REWRITE without FROM or a record read"); return; }
+        src = f->rbuf ? f->rbuf : f->rds->r[0].data;
+        n = f->bdam->blksize;
+    }
+    bdam_write(f, (const char *)src, n, k, kn, haskey, line, 1);
+}
+
 /* the implicit opening of READ, WRITE, REWRITE, DELETE (8.7.1.1 Step 4
  * and the like): RECORD, and INPUT or OUTPUT unless the file is UPDATE */
 void pli_rec_begin(struct pli_file *f, int which, int line) {
@@ -3937,6 +4152,7 @@ int pli_read(struct pli_file *f, const char *k, int kn, int haskey, int line) {
     d = f->rds;
     if (f->rbuf) { free(f->rbuf); f->rbuf = NULL; }
     if (f->isam) return isam_read(f, k, kn, haskey, line);
+    if (f->bdam) return bdam_read(f, k, kn, haskey, line);
     if (haskey) {
         int found;
         int at;
@@ -4012,6 +4228,7 @@ void pli_write(struct pli_file *f, const void *src, int n, const char *k, int kn
         return;
     }
     if (f->isam) { isam_write(f, (const char *)src, n, k, kn, line); return; }
+    if (f->bdam) { bdam_write(f, (const char *)src, n, k, kn, haskey, line, 0); return; }
     if (haskey) {
         int found;
         int at;
@@ -4035,6 +4252,7 @@ void pli_rewrite(struct pli_file *f, const void *src, int n, int hasfrom, const 
     io_line = line;
     if (!(f->oattrs & F_UPDATE)) { pli_raise(C_ERROR, 1007, line, NULL, "REWRITE to a file not open for UPDATE"); return; }
     if (f->isam) { isam_rewrite(f, src, n, hasfrom, k, kn, haskey, line); return; }
+    if (f->bdam) { bdam_rewrite(f, src, n, hasfrom, k, kn, haskey, line); return; }
     if (haskey) {
         int found;
         at = key_find(f->rds, k, kn, &found);
@@ -4065,6 +4283,7 @@ void pli_delete(struct pli_file *f, const char *k, int kn, int haskey, int line)
     d = f->rds;
     if (!(f->oattrs & F_UPDATE)) { pli_raise(C_ERROR, 1009, line, NULL, "DELETE on a file not open for UPDATE"); return; }
     if (f->isam) { isam_delete(f, k, kn, haskey, line); return; }
+    if (f->bdam) { bdam_write(f, NULL, 0, k, kn, haskey, line, 2); return; }
     if (haskey) {
         int found;
         at = key_find(d, k, kn, &found);

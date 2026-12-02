@@ -236,6 +236,25 @@ X'FF' in the record's first byte, so keep that byte for it); WRITE
 adds a record through a DIRECT file, not a SEQUENTIAL UPDATE one.
 ENVIRONMENT(INDEXED), as (F) programs have it, is taken and ignored.
 
+A KEYED file whose DD is a direct data set (DSORG=DA, RECFM=F) is
+PL/I (F)'s REGIONAL(1), through BSAM and BDAM: a record a block, the
+regions numbered from 0, a key the region's number as characters
+(KEYFROM('12'), blanks about it allowed); KEYTO gives the number,
+eight characters right-aligned.  SEQUENTIAL OUTPUT makes the data set,
+the keys ascending; the regions it skips, and the rest of the space,
+become dummy records, X'FF' in their first byte.  DIRECT OUTPUT makes
+it all dummies at OPEN.  A new one, as for (F):
+
+  //GO.RG    DD DSN=&&RG,DISP=(NEW,PASS),UNIT=SYSDA,
+  //            SPACE=(TRK,10),DCB=(DSORG=DA,RECFM=F,BLKSIZE=80)
+
+A READ gives dummies as any other record; WRITE and REWRITE write the
+region whatever it held, DELETE makes it a dummy.  KEY's ONCODEs are
+(F)'s: 53 a key not after the last (SEQUENTIAL OUTPUT), 54 a key not
+a number, 55 a null key, 56 a region past the space.  A record is
+padded with blanks or cut, and RECORD is not raised.
+ENVIRONMENT(REGIONAL(1)) is taken and ignored.
+
 A KEYED file on any other data set is pli370's own form, each
 record's key and data with their lengths, as a stream of bytes
 through the C library (the tests give it RECFM=VB, LRECL=255,

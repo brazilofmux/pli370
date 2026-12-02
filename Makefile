@@ -42,7 +42,7 @@ out/pli: $(SRC)
 runtime/plirt.c: runtime/port.py ref/slow32/libpli.c
 	python3 -I runtime/port.py ref/slow32/libpli.c $@
 
-runtime: out/rt/plirt.o out/rt/f77dtoa.o out/rt/f77math.o out/rt/f77xsum.o out/rt/plishim.o out/rt/plispie.o out/rt/plisqrt.o out/rt/plisam.o
+runtime: out/rt/plirt.o out/rt/f77dtoa.o out/rt/f77math.o out/rt/f77xsum.o out/rt/plishim.o out/rt/plispie.o out/rt/plisqrt.o out/rt/plisam.o out/rt/plibdam.o
 
 out/rt/plirt.o: runtime/plirt.c runtime/f77dtoa.h runtime/f77m.h backend/s370_hfp.h src/pli_pic.h
 	@mkdir -p out/rt
@@ -55,6 +55,10 @@ out/rt/f77dtoa.o: runtime/f77dtoa.c runtime/f77dtoa.h
 out/rt/f77math.o: runtime/f77math.c runtime/f77m.h runtime/f77msum.h
 	@mkdir -p out/rt
 	$(MVSCLOCK) cc370 -O1 -c -o $@ runtime/f77math.c
+
+out/rt/plibdam.o: runtime/plibdam.asm
+	@mkdir -p out/rt
+	$(MVSCLOCK) as370 -o $@ runtime/plibdam.asm >/dev/null
 
 out/rt/plisam.o: runtime/plisam.asm
 	@mkdir -p out/rt

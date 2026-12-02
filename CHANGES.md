@@ -23,8 +23,16 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   REWRITE, DELETE) and reads, adds, rewrites and deletes by key
   (DIRECT), through QISAM and BISAM, with PL/I (F)'s KEY ONCODEs
   (`tests/s370/isam.pli` and `isamb.pli`, byte for byte (F)'s):
-  the same program and DD serve both compilers.  KEYED files on other
-  data sets are still pli370's own form, until BDAM.
+  the same program and DD serve both compilers.
+- **KEYED files on direct data sets are REGIONAL(1), through BDAM.**  A
+  KEYED file whose DD is DSORG=DA, RECFM=F, is (F)'s REGIONAL(1): a
+  record a region, its key the region's number.  SEQUENTIAL OUTPUT
+  makes the data set (the regions not written, and the rest of the
+  space, dummy records); DIRECT reads and writes by region; SEQUENTIAL
+  INPUT reads every region in order, and SEQUENTIAL UPDATE, which (F)
+  lacks, rewrites and deletes as it goes.  (F)'s KEY ONCODEs
+  (`tests/s370/regional.pli`, byte for byte (F)'s).  KEYED files on
+  sequential data sets are still pli370's own form.
 - **The front end at pli `6c282594`**: a factored `DECLARE (A, B)
   FILE ...` keeps its attributes; a structure's padding is zeroed, so
   a record written from one is the same bytes each run.

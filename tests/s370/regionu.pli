@@ -1,0 +1,57 @@
+REGIONU: PROCEDURE OPTIONS(MAIN);
+   /* REGIONAL(1) open SEQUENTIAL UPDATE, which G has and PL/I (F)
+      does not (IHE029I, an unsupported file operation): REWRITE and
+      DELETE of the record read, a READ with a KEY to start at its
+      region (which (F) refuses for SEQUENTIAL INPUT too); dummy
+      records (X'FF' first) are read as any other */
+   DECLARE ONCODE BUILTIN, ONKEY BUILTIN;
+   DECLARE RG FILE RECORD KEYED ENVIRONMENT(REGIONAL(1));
+   DECLARE R CHARACTER(10), K CHARACTER(8);
+   DECLARE EOF BIT(1);
+   DECLARE OC FIXED BINARY(15);
+   DECLARE (N, D) FIXED BINARY(31);
+   ON KEY(RG) BEGIN;
+      OC = ONCODE;
+      PUT SKIP LIST('KEY [' || ONKEY || ']', OC);
+   END;
+   ON ENDFILE(RG) EOF = '1'B;
+   OPEN FILE(RG) SEQUENTIAL OUTPUT;
+   R = 'REC 1'; WRITE FILE(RG) FROM(R) KEYFROM('1');
+   R = 'REC 3'; WRITE FILE(RG) FROM(R) KEYFROM('3');
+   R = 'REC 4'; WRITE FILE(RG) FROM(R) KEYFROM('4');
+   R = 'REC 6'; WRITE FILE(RG) FROM(R) KEYFROM('6');
+   CLOSE FILE(RG);
+   OPEN FILE(RG) SEQUENTIAL UPDATE;
+   EOF = '0'B;
+   READ FILE(RG) INTO(R) KEYTO(K);
+   DO WHILE(^EOF);
+      IF R = 'REC 3' THEN DO;
+         R = 'SEQ 3'; REWRITE FILE(RG) FROM(R);
+      END;
+      IF R = 'REC 4' THEN DELETE FILE(RG);
+      IF K = '       5' THEN DO;
+         R = 'WAS DUMMY'; REWRITE FILE(RG) FROM(R);
+      END;
+      READ FILE(RG) INTO(R) KEYTO(K);
+   END;
+   READ FILE(RG) INTO(R) KEY('6');
+   PUT SKIP LIST('KEY 6', R);
+   READ FILE(RG) INTO(R) KEYTO(K);
+   PUT SKIP LIST('NEXT [' || K || ']', UNSPEC(SUBSTR(R,1,1)));
+   READ FILE(RG) INTO(R) KEY('X');
+   READ FILE(RG) INTO(R) KEY('100000');
+   CLOSE FILE(RG);
+   OPEN FILE(RG) SEQUENTIAL INPUT;
+   EOF = '0'B;
+   N = 0; D = 0;
+   READ FILE(RG) INTO(R) KEYTO(K);
+   DO WHILE(^EOF);
+      IF UNSPEC(SUBSTR(R,1,1)) = '11111111'B THEN D = D + 1;
+      ELSE PUT SKIP LIST('[' || K || ']', R);
+      N = N + 1;
+      READ FILE(RG) INTO(R) KEYTO(K);
+   END;
+   PUT SKIP LIST(N - D, 'RECORDS, AND DUMMIES TO THE END');
+   CLOSE FILE(RG);
+   PUT SKIP LIST('END');
+END REGIONU;

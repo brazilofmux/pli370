@@ -1,0 +1,13 @@
+
+
+KEY 6                   REC 6
+NEXT [       7]         '11111111'B
+KEY [X       ]                 54
+KEY [100000  ]                 56
+[       1]              REC 1
+[       3]              SEQ 3
+[       5]              WAS DUMMY
+[       6]              REC 6
+             4          RECORDS, AND DUMMIES TO THE END
+END
+

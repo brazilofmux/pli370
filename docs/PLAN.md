@@ -438,6 +438,35 @@ What it took on MVS 3.8j is in `plisam.asm`'s comments: BISAM waited
 for with WAIT (CHECK goes wrong in an ISAM DCB), WRITE KN's area 16
 bytes before the record, the scan's SETL B at OPEN.
 
+*BDAM, the design.*  A KEYED RECORD file whose DD's data set is
+DSORG=DA is (F)'s REGIONAL(1), through `runtime/plibdam.asm`: RECFM=F,
+a block a region, the regions numbered from 0, a key a region's
+number.  SEQUENTIAL OUTPUT makes the data set with BSAM's load
+(MACRF=WL); DIRECT OUTPUT makes it all dummies at OPEN; everything
+else is BDAM, READ and WRITE DI by relative block.  libc370 has BDAM
+calls too, but they neither wait for the request nor give its
+exception, and BSAM's load ends the program (D37) at the space's end,
+so the module counts the space's blocks itself (the DEB's tracks times
+TRKCALC's blocks a track).
+
+What PL/I (F) does with REGIONAL(1) (`tests/s370/regional.pli`):
+
+- the load writes the regions skipped, and at CLOSE the rest of the
+  space, as dummy records, X'FF' first (the rest of a dummy is
+  whatever (F)'s buffer held; pli370's are blanks);
+- KEY **53** for a load out of order, **54** for a key not a region's
+  number (`'X'`, `'-1'`), **55** for a null one, **56** for a region
+  past the space; ONKEY is eight characters, the key's first;
+- a SEQUENTIAL READ gives every region, dummies too; KEYTO is the
+  region's number, eight characters right-aligned;
+- DIRECT: READ of a dummy gives it; WRITE writes the region whatever
+  was there (no 52), REWRITE of a dummy too; DELETE makes it a dummy,
+  of a dummy as well;
+- no RECORD condition: a record is padded with blanks or cut;
+- SEQUENTIAL UPDATE, and READ KEY on a SEQUENTIAL file, (F) refuses
+  (IHE029I, an unsupported file operation); G has them, and pli370
+  does them (`tests/s370/regionu.pli`, its answer MVS's, checked).
+
 ## Rules from the SLOW-32 side
 
 - Subset G (X3.74-1987) is the authority; PL/I (F) and Iron Spring are

@@ -24,6 +24,14 @@ and its CPU seconds, as fort370 is held to FORTRAN H.
 
 ## Where it stands
 
+**Released 2026-12-02** (`CHANGES.md`): the compiler and its run time
+for MVS 3.8j, on tape and as XMITs, with PLICLG and PLICC; record files
+on MVS's own data sets -- sequential, ISAM, BDAM as REGIONAL(1), and
+VSAM; every test program held to PL/I (F) or the standard on MVS.  The
+host compiler, for compiling on another machine, is built for Linux,
+macOS and Windows by CI with each release.  The history below is how
+it got there.
+
 2026-12-01.  Seeded: the front end copied at its first milestone
 (the P1 programs in `tests/p1` run on SLOW-32, held there to PL/I (F)
 and Iron Spring PL/I), the plan (`docs/PLAN.md`), and the SLOW-32

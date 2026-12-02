@@ -124,7 +124,7 @@ static int chain_to(Ast *T) {
 #define MAX_NEST 256
 static Ast *lv_do[MAX_NEST];
 static int  lv_exit[MAX_NEST];
-static int  lv_next[MAX_NEST];   /* ITERATE's: before UNTIL and the step; -1 for DO; */
+static int  lv_next[MAX_NEST];   /* ITERATE's: before UNTIL and the step; -1 where no ITERATE is */
 static int  lv_n;
 
 #define KCACHE 64

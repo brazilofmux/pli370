@@ -1406,6 +1406,19 @@ static void branch_if(int c, int bexit) {
  * pass.  Control leaves to bexit. */
 static int do_next = -1;   /* ITERATE's block, made by w_do for spec_loop */
 
+/* whether an ITERATE is anywhere inside: only then has a loop a block
+ * of its own before UNTIL and the step, so that a loop without one is
+ * laid out as it always was */
+static int has_iterate(Ast *a) {
+    for (; a; a = a->next) {
+        if (a->k == S_ITERATE) return 1;
+        if (has_iterate(a->x) || has_iterate(a->y) || has_iterate(a->z) || has_iterate(a->body) ||
+            has_iterate(a->els) || has_iterate(a->args) || has_iterate(a->wh) || has_iterate(a->un))
+            return 1;
+    }
+    return 0;
+}
+
 static void spec_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
     int bnext;
     int cvaddr;
@@ -1431,11 +1444,13 @@ static void spec_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
     begin_blk(bhead);
     if (s->y) do_test_to(cvaddr, cvt, cs, to, by, bexit);
     if (s->wh) branch_unless(truth(s->wh), bexit);
-    bnext = do_next >= 0 ? do_next : hir_new_block();
+    bnext = do_next;
     do_next = -1;
     body(s, cx);
-    goto_blk(bnext);
-    begin_blk(bnext);
+    if (bnext >= 0) {
+        goto_blk(bnext);
+        begin_blk(bnext);
+    }
     wl_line = s->line;
     if (s->un) branch_if(truth(s->un), bexit);
     if (s->rep) {
@@ -1462,7 +1477,7 @@ static void w_do(Ast *s) {
     if (lv_n >= MAX_NEST) { w_error("DO groups nest too deep"); return; }
     lv_do[lv_n] = s;
     lv_exit[lv_n] = bexit;
-    lv_next[lv_n] = s->op == DO_SIMPLE ? -1 : hir_new_block();
+    lv_next[lv_n] = s->op != DO_SIMPLE && has_iterate(s->body) ? hir_new_block() : -1;
     lv_n = lv_n + 1;
     switch (s->op) {
     case DO_SIMPLE:
@@ -1475,8 +1490,10 @@ static void w_do(Ast *s) {
         begin_blk(bhead);
         if (s->wh) branch_unless(truth(s->wh), bexit);
         w_stmts(s->body);
-        goto_blk(lv_next[lv_n - 1]);
-        begin_blk(lv_next[lv_n - 1]);
+        if (lv_next[lv_n - 1] >= 0) {
+            goto_blk(lv_next[lv_n - 1]);
+            begin_blk(lv_next[lv_n - 1]);
+        }
         if (s->un) { wl_line = s->line; branch_if(truth(s->un), bexit); }
         goto_blk(bhead);
         break;
@@ -2871,10 +2888,10 @@ static void w_stmt1(Ast *s) {
         int k;
         for (k = lv_n - 1; k >= 0; k--) {
             if (s->s) { if (lv_do[k]->nlbl && strcmp(lv_do[k]->lbl[0], s->s) == 0) break; }
-            else if (lv_next[k] >= 0) break;
+            else if (lv_do[k]->op != DO_SIMPLE) break;
         }
         if (k < 0) { w_error(s->s ? "ITERATE names no DO group around it" : "ITERATE outside an iterative DO group"); return; }
-        if (lv_next[k] < 0) { w_error("ITERATE names a DO group that does not repeat"); return; }
+        if (lv_do[k]->op == DO_SIMPLE) { w_error("ITERATE names a DO group that does not repeat"); return; }
         goto_blk(lv_next[k]);
         dead_blk();
         return;

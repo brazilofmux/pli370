@@ -1,0 +1,262 @@
+pli370 for MVS 3.8j -- installing the compiler
+==============================================
+
+The MVS package is the compiler and its run time, built by `make mvs`
+into out/mvs:
+
+  PLI370.xmit    one load module, PLI370: the PL/I compiler, which runs
+                 on the guest and writes S/370 assembler for IFOX00
+  PLIRT.xmit     the pli370 run time as a library, the PDS PLIRT, from
+                 which the linkage editor takes, by automatic call, what
+                 a compiled program uses of pli370's run time and of
+                 libc370
+  PLIRT.upd      the same library as IEBUPDTE input, for a system
+                 without RECEIVE; either one will do
+  PLI370.aws     both libraries, IEBCOPY unloaded, and PLICLG and PLICC,
+                 on a standard-label tape for Hercules: one IEBCOPY job
+                 installs it all (section 0)
+  PLICLG.jcl     the compile-assemble-link-go procedure
+  PLICC.jcl      compile and assemble only, into an object library: for
+                 external procedures compiled apart
+
+Nothing here needs a C compiler or a PL/I compiler on MVS.  PLI370 was
+cross-built on a host by mvslovers' cc370, from the same C as the host
+compiler; the run time by cc370 with libc370.  The build's clock is
+pinned, so `make mvs` from the same commit gives the same bytes, and
+the SHA256 file beside these says which.
+
+The language is ANSI X3.74-1987, PL/I's General-Purpose Subset (Subset
+G), with a few of IBM's spellings beyond it (section 8).  It is a work
+in progress: what it takes it takes whole, and what it does not take
+it refuses by name.
+
+Tested: on TK5 (MVS 3.8j), PLI370 compiles every test program to the
+host compiler's assembler, byte for byte; `CLG=1 tests/run370.sh` runs
+all of them through PLICLG on the guest, each held to its oracle (IBM
+PL/I (F) on the same system where it can take the program, the
+standard's answer where it cannot); and tools/tape-test.py installs the
+package from PLI370.aws and runs programs with it.
+
+
+0.  Or from tape, on Hercules
+-----------------------------
+
+PLI370.aws is the whole package on a standard-label tape, volume
+PLI370: the compiler's load library and the run-time library, IEBCOPY
+unloaded, then PLICLG and PLICC.  Mount it on a tape drive (from the
+Hercules console, devinit 480 PLI370.aws, with the file where Hercules
+looks) and run one job; then go on at section 3.  Sections 1 and 2, the
+XMIT files, are the same libraries the other way.
+
+    //RESTORE  EXEC PGM=IEBCOPY
+    //SYSPRINT DD SYSOUT=*
+    //TAPE1    DD DSN=PLI370.LOAD,UNIT=TAPE,VOL=SER=PLI370,
+    //            LABEL=(1,SL),DISP=OLD
+    //TAPE2    DD DSN=PLI370.PLIRT,UNIT=TAPE,VOL=SER=PLI370,
+    //            LABEL=(2,SL),DISP=OLD
+    //LOADLIB  DD DSN=HERC01.PLI370.LOAD,DISP=(NEW,CATLG),
+    //            UNIT=SYSDA,SPACE=(CYL,(3,1,10))
+    //PLIRT    DD DSN=HERC01.PLI370.PLIRT,DISP=(NEW,CATLG),
+    //            UNIT=SYSDA,SPACE=(CYL,(2,1,60))
+    //SYSUT3   DD UNIT=SYSDA,SPACE=(CYL,(1,1))
+    //SYSIN    DD *
+     COPY INDD=TAPE1,OUTDD=LOADLIB
+     COPY INDD=TAPE2,OUTDD=PLIRT
+    /*
+
+  The libraries take their DCBs from the tape; IEB154I for each member
+  loaded.  The third and fourth files, PLICLG.JCL and PLICC.JCL (FB 80,
+  LABEL=(3,SL) and (4,SL)), are the procedures: IEBGENER them into
+  PROCLIB members, or copy them into a job.  For a new release into the
+  libraries you have, give LOADLIB and PLIRT DISP=OLD (no SPACE) and
+  replace their members: COPY INDD=((TAPE1,R)),OUTDD=LOADLIB, and the
+  same for PLIRT.
+
+
+1.  Getting the XMIT files aboard
+---------------------------------
+
+Each .xmit is a TSO TRANSMIT file of 80-byte records.  Put it on the
+guest as a sequential data set, RECFM=FB, LRECL=80, BLKSIZE=3120, as
+binary: FTP in binary mode to a data set allocated with that DCB, or
+IND$FILE without ASCII/CRLF, or any way that keeps the bytes.  (The
+test harness carries it as hexadecimal cards and turns it back with a
+small utility of fort370's; see tools/run370.py.)  Say they land in
+HERC01.PLI370.XMIT1 and XMIT2.
+
+
+2.  RECEIVE
+-----------
+
+From TSO, or in batch under IKJEFT01:
+
+    RECEIVE INDATASET('HERC01.PLI370.XMIT1') -
+      DATASET('HERC01.PLI370.LOAD') NOPROMPT
+    RECEIVE INDATASET('HERC01.PLI370.XMIT2') -
+      DATASET('HERC01.PLI370.PLIRT') NOPROMPT
+
+The first makes the load library holding PLI370; the second the
+run-time library, 182 members and 33 aliases of object decks.
+
+Or, without RECEIVE, make PLIRT from PLIRT.upd (FB/80, binary as
+above) with IEBUPDTE:
+
+    //UPD      EXEC PGM=IEBUPDTE,PARM=NEW
+    //SYSPRINT DD SYSOUT=*
+    //SYSUT2   DD DSN=HERC01.PLI370.PLIRT,DISP=(NEW,CATLG),
+    //            UNIT=SYSDA,SPACE=(CYL,(2,1,60)),
+    //            DCB=(RECFM=FB,LRECL=80,BLKSIZE=3120)
+    //SYSIN    DD DSN=HERC01.PLI370.UPD,DISP=SHR
+
+
+3.  PLICLG
+----------
+
+jcl/PLICLG.jcl compiles, assembles, links and runs a program.  Copy it
+into a procedure library, or put it instream after the JOB card, and
+change the data set names in it to where PLI370 and PLIRT are.  Then:
+
+    //RUN      EXEC PLICLG,MEM=HELLO
+
+compiles member HELLO of HERC01.PLI370.SRC (SRCLIB= names another
+library), or, with the source in the job:
+
+    //RUN      EXEC PLICLG
+    //PLI.SYSIN DD *
+     HELLO: PROCEDURE OPTIONS(MAIN);
+        PUT SKIP LIST('HELLO, WORLD');
+     END HELLO;
+    /*
+    //GO.SYSIN DD *
+    ...the program's input, if it reads any...
+    /*
+
+Steps: PLI (PLI370), ASM (IFOX00), LKED (IEWL, SYSLIB PLIRT), GO.
+PLI370's messages, each with its line, are on PLI's SYSTERM; a program
+it refuses ends PLI with code 1, and nothing after it runs.  %INCLUDE
+NAME reads member NAME of the PDS at //PLI.SYSLIB, which the job gives
+if the program includes text (a string, %INCLUDE 'TAIL.INC', names
+member TAIL).  If ASM ends with code 8 after a clean compile, that is a
+compiler bug worth reporting: add //ASM.SYSPRINT DD SYSOUT=* to see
+IFOX00's messages.
+
+The procedure deletes the load module as GO ends (GO's LOADLIB DD), so
+one job may run PLICLG for many programs.  To keep a program, give
+//LKED.SYSLMOD a member of a library of your own, and override GO's
+//GO.LOADLIB DD DUMMY too -- or GO deletes that library as it ends.
+
+
+4.  External procedures, compiled apart
+---------------------------------------
+
+An external procedure is compiled by PLICC into an object library, a
+PDS of FB 80 records:
+
+    //CC       EXEC PLICC,MEM=MATHPKG,OBJLIB='HERC01.PLI370.OBJ'
+
+and a program that declares it ENTRY ... EXTERNAL is linked with it
+through LKED's SYSIN, which PLICLG concatenates to the program's deck:
+
+    //RUN      EXEC PLICLG,MEM=MAIN
+    //LKED.OBJ   DD DSN=HERC01.PLI370.OBJ,DISP=SHR
+    //LKED.SYSIN DD *
+     INCLUDE OBJ(MATHPKG)
+    /*
+
+An EXTERNAL variable is shared the same way; one that no compilation
+gives an INITIAL is a common section, the linkage editor making one of
+all.  An external name of eight characters or fewer is the name in
+upper case, with _ as @; a longer one is # and seven characters of a
+hash of the whole name, the same in every compilation, so the program
+and the procedure agree without either spelling it.  An internal
+procedure's name is such a hash too, local to its object.
+
+A procedure compiled by PLI370 uses OS linkage, R1 on a parameter list
+of addresses, the last marked X'80', and R13 on a save area of pli370's
+form: word 76 the C stack, as libc370 has it, and the words from 176
+pli370's own.  Calls between PL/I procedures, and to the run time, keep
+those; a call into PL/I from another compiler's code is not supported.
+
+
+5.  The program's files
+-----------------------
+
+  SYSPRINT    a printer file as PL/I (F)'s: RECFM=VBA, LRECL=125, ASA
+              control, LINESIZE 120 and PAGESIZE 60 by default
+  SYSIN       GET's input (//GO.SYSIN DD *); without one it is at its
+              end at once
+  SYSTERM     the run time's comments: a condition's system action,
+              SNAP's line, the reason ERROR was raised
+  any other   a file's TITLE, or without one its name, is the DD name:
+              its letters, digits and @ # $, in upper case, eight at
+              most (TITLE('RECS.SEQ') is //GO.RECSSEQ).  Two files
+              whose names agree in those eight characters share a DD.
+
+A STREAM file is text: each line a record.  A RECORD file's data set
+is pli370's own form, written at CLOSE: each record's length in four
+bytes and its bytes, and for a KEYED file the key before it, as a
+stream of bytes through the C library; the tests give such a data set
+RECFM=VB, LRECL=255, BLKSIZE=3120.  Only pli370 reads it back: it is
+not one MVS record a PL/I record, and it is not ISAM, BDAM or VSAM.
+The file is held in storage while it is open, read at OPEN.
+
+Characters are EBCDIC, as Hercules' default code page gives them to the
+card reader and the printers.  NOT is X'5F' (¬ on a 3270 of code page
+037, ^ in 1047), OR X'4F' or X'6A' (| either way).  FLOAT is
+hexadecimal floating point, short or long by its precision; constants
+and input are converted exactly, output from the value's exact digits.
+UNSPEC shows storage as S/370 has it, big-endian.
+
+
+6.  Conditions and the end of a run
+-----------------------------------
+
+A condition with no ON-unit takes the standard's system action: its
+comment on SYSTERM, with its line and PL/I (F)'s ONCODE,
+
+    pli: ZERODIVIDE condition raised at line 25 (ONCODE 320)
+
+then ERROR, then FINISH, and the step ends with code 1.  A program that
+ends normally, or by STOP, ends with code 0.
+
+ZERODIVIDE, OVERFLOW and UNDERFLOW come from the hardware's interrupts
+(a SPIE exit the run time sets), as PL/I (F)'s do.  FIXEDOVERFLOW is
+raised for a FIXED DECIMAL result past its precision (ONCODE 310); a
+FIXED BINARY result past 31 bits wraps, as the machine's word does --
+the standard makes the condition optional there.  An abend the program
+cannot catch (S0C4 from a wild pointer, S322 out of time) ends the step
+with that abend.
+
+
+7.  Limits
+----------
+
+  REGION      8192K for PLI370, and for GO in PLICLG.  A program's
+              STATIC variables are in its module, and so is the
+              AUTOMATIC storage of a procedure that is not RECURSIVE;
+              a RECURSIVE procedure's activations, and temporaries
+              sized at run time, are on a 256K stack taken at the
+              start; BASED storage comes from the C library's heap.
+  source      read whole, all 80 columns of a card: no margins, so a
+              deck must not carry sequence numbers in 73-80 (PL/I (F)
+              reads 2-72).
+  precisions  FIXED BINARY 31, FIXED DECIMAL 15, FLOAT BINARY 53,
+              FLOAT DECIMAL 16, as PL/I (F)'s.
+  defaults    the standard's, not IBM's: FIXED alone is FIXED
+              BINARY(15), where PL/I (F) makes it FIXED DECIMAL(5,0).
+              A program that relies on IBM's default declares the base.
+
+
+8.  Beyond Subset G
+-------------------
+
+PLI370 takes some of IBM's spellings of what Subset G already has:
+*PROCESS and %PROCESS lines (ignored), DO FOREVER (G's DO LOOP), PUT
+(list) and GET (list) (LIST understood), A, B = e; (one assignment a
+target) and ITERATE [label] (to the group's END).  PARM='--strict' on
+the PLI step refuses them all, each with the standard's reason.  The
+preprocessor's %REPLACE name BY constant; is taken too, as PL/I-80's
+and IBM's spelling of G's DEFINE CONSTANT.  What would be a feature
+rather than a spelling -- conditions G does not have (SUBSCRIPTRANGE
+and the like), PUT and GET DATA, a DO with several specifications --
+is refused by name.

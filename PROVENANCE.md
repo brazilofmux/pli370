@@ -68,7 +68,9 @@ will.
 | `runtime/f77dtoa.c`, `runtime/f77dtoa.h` | `runtime/s370/` at `96cb407`: exact decimal digits of an HFP double (FLOAT's output, `runtime/port.py`); unchanged, SHA-256 `bd229107d5104abfb462661fc1f8234a1b309caa73f3a268e66f9a52f25f4edd` and `87757ab78424d7fda6daa16c7aa1c6bf102e1bfc84c58b5dfa064c9d906b6ffc` |
 | `runtime/f77math.c`, `f77m.h`, `f77msum.h`, `f77xsum.asm` | `runtime/s370/` at `96cb407`: the mathematical functions' cores, written for HFP (`runtime/port.py`); unchanged, SHA-256 `3fd349f0c00df6d30c26cf997bbe17aff3db84a48a7d347121222760aa07409c`, `14c0633b973a6af865e444f51e133377e10239272b8534884b6558dab135a5f4`, `39ddc17945dbebcd4b82fe7042471710d13e7e2da428617752255a20960587a1`, `f11469708a7c2b5d6937a331985a5623ff1c2ec96ec463789be8c43905be167c` |
 | `tools/mkrtlib.py` | fort370's `bench/mkrtlib.py` at `1078982`: the run time as a PDS of object decks (PLIRT), IEBUPDTE input, zero-filled, libc370's names made private -- with `$`, not `#`, which pli370's internal names begin with; the probe a PL/I program; the proof every test main program |
-| `jcl/PLICLG.jcl` | fort370's `jcl/F77CLG.jcl` at `1078982`: compile, assemble, link, go |
+| `jcl/PLICLG.jcl` | fort370's `jcl/F77CLG.jcl` at `1078982`: compile, assemble, link, go; `jcl/PLICC.jcl` this repository's, compile and assemble into an object library |
+| `tools/xmitpds.py` | fort370's `bench/xmitpds.py` at `a7262e0`: a PDS of 80-byte members as a TSO TRANSMIT file (PLIRT.xmit) |
+| `tools/mktape.py`, `tools/tape-test.py` | pasc370's `bench/mktape.py` and `bench/tape-test.py`, both at `9e594e9`: the package on a standard-label AWS tape, and its install from it on TK5 |
 | `tools/run370.py` | pasc370's `bench/run370.py` at `9c60113`: the job that puts a host-linked module aboard through fort370's HEXIN and runs it; SYSPRINT and its capture are this repository's (as `tools/plfrun` has PL/I (F)'s) |
 
 `s370/` (what fits pli's front end to that back end), `runtime/` and

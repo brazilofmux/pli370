@@ -68,3 +68,10 @@ and REFER among them.
                           # PLIRT, the run time as a library for IEWL
     CLG=1 tests/run370.sh # the same, all on MVS: jcl/PLICLG.jcl
     python3 -I tools/clg370.py prog.pli   # one program through PLICLG
+    python3 -I tools/tape-test.py         # the package installed from its tape
+    make zip              # ~/Downloads/pli370-mvs.zip: the MVS package,
+                          # its install guide docs/INSTALL-MVS.txt, CHANGES.md
+
+The MVS package -- the compiler and run time as XMITs and on an AWS
+tape, PLICLG and PLICC -- and how to install it are in
+`docs/INSTALL-MVS.txt`; its releases in `CHANGES.md`.

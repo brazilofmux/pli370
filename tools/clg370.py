@@ -3,12 +3,13 @@
 through jcl/PLICLG.jcl, with no host in the loop but to submit the job
 (fort370's bench/clg-test.py is the model).
 
-    python3 -I tools/clg370.py [--out DIR] [--no-install] PROG.pli[:INPUT] ...
+    python3 -I tools/clg370.py [--out DIR] [--no-install | --upd] PROG.pli[:INPUT] ...
 
-1. install (unless --no-install): out/mvs/PLI370.xmit RECEIVEd into
-   HERC01.PLI370.LOAD, and out/mvs/PLIRT.upd made by IEBUPDTE into the
-   library HERC01.PLI370.PLIRT (both put aboard through fort370's HEXIN);
-   `make mvs` makes both;
+1. install (unless --no-install), as docs/INSTALL-MVS.txt says:
+   out/mvs/PLI370.xmit RECEIVEd into HERC01.PLI370.LOAD and
+   out/mvs/PLIRT.xmit into the library HERC01.PLI370.PLIRT -- or, with
+   --upd, PLIRT made by IEBUPDTE from out/mvs/PLIRT.upd -- all put
+   aboard through fort370's HEXIN; `make mvs` makes them;
 2. one job a batch: PLICLG as an instream procedure, an invocation a
    program -- its source //PLI.SYSIN DD *, the .inc files beside it a
    PDS at //PLI.SYSLIB if it has %INCLUDE, the sources its first line
@@ -31,10 +32,12 @@ JOBNAME = 'PLI370'
 MARK = '====PLI370'
 
 
-def install(out):
-    """PLI370 and PLIRT onto the guest"""
+def install(out, upd=False):
+    """PLI370 and PLIRT onto the guest, as docs/INSTALL-MVS.txt says:
+    both RECEIVEd from their XMITs; with upd, PLIRT made by IEBUPDTE
+    from PLIRT.upd instead"""
     comp = os.path.join(ROOT, 'out', 'mvs', 'PLI370.xmit')
-    rt = os.path.join(ROOT, 'out', 'mvs', 'PLIRT.upd')
+    rt = os.path.join(ROOT, 'out', 'mvs', 'PLIRT.upd' if upd else 'PLIRT.xmit')
     for f in (comp, rt):
         if not os.path.exists(f): sys.exit(f'clg370.py: no {f} (make mvs)')
     jcl = r3.JOBCARD
@@ -61,21 +64,24 @@ def install(out):
             "//SYSTSIN  DD *\n"
             "RECEIVE INDATASET('HERC01.PLI370.CLGX') -\n"
             "  DATASET('HERC01.PLI370.LOAD') DIR(5) NOPROMPT\n"
-            "/*\n"
-            "//LIB      EXEC PGM=IEBUPDTE,PARM=NEW,COND=(0,NE)\n"
-            "//SYSPRINT DD SYSOUT=Z\n"
-            "//SYSUT2   DD DSN=HERC01.PLI370.PLIRT,DISP=(NEW,CATLG),UNIT=SYSDA,\n"
-            "//            SPACE=(CYL,(2,1,60)),DCB=(RECFM=FB,LRECL=80,BLKSIZE=3120)\n"
-            "//SYSIN    DD DSN=HERC01.PLI370.PLIUPD,DISP=SHR\n")
+            + ("" if upd else "RECEIVE INDATASET('HERC01.PLI370.PLIUPD') -\n"
+                              "  DATASET('HERC01.PLI370.PLIRT') NOPROMPT\n") +
+            "/*\n")
+    if upd:
+        jcl += ("//LIB      EXEC PGM=IEBUPDTE,PARM=NEW,COND=(0,NE)\n"
+                "//SYSPRINT DD SYSOUT=Z\n"
+                "//SYSUT2   DD DSN=HERC01.PLI370.PLIRT,DISP=(NEW,CATLG),UNIT=SYSDA,\n"
+                "//            SPACE=(CYL,(2,1,60)),DCB=(RECFM=FB,LRECL=80,BLKSIZE=3120)\n"
+                "//SYSIN    DD DSN=HERC01.PLI370.PLIUPD,DISP=SHR\n")
     deck = os.path.join(out, 'install.jcl')
     open(deck, 'w').write(jcl)
     lst = os.path.join(out, 'install.out')
     r3.run_deck(deck, lst)
     t = open(lst, 'rb').read().decode('latin-1')
     ok = (re.search(r'IEF142I PLI370 RCV - STEP WAS EXECUTED - COND CODE 0000', t) and
-          re.search(r'IEF142I PLI370 LIB - STEP WAS EXECUTED - COND CODE 0000', t))
+          (not upd or re.search(r'IEF142I PLI370 LIB - STEP WAS EXECUTED - COND CODE 0000', t)))
     if not ok: sys.exit('clg370.py: the install failed; see ' + lst)
-    print('installed: HERC01.PLI370.LOAD(PLI370), HERC01.PLI370.PLIRT')
+    print('installed: HERC01.PLI370.LOAD(PLI370), HERC01.PLI370.PLIRT, by ' + ('IEBUPDTE' if upd else 'RECEIVE'))
 
 
 def init_jcl(step, dsn, dcb):
@@ -100,15 +106,17 @@ def main():
     args = sys.argv[1:]
     out = os.path.join(ROOT, 'out', 'clg370')
     inst = True
+    upd = False
     progs = []
     while args:
         a = args.pop(0)
         if a == '--out': out = args.pop(0)
         elif a == '--no-install': inst = False
+        elif a == '--upd': upd = True
         else: progs.append(a)
     if not progs: sys.exit(__doc__)
     os.makedirs(out, exist_ok=True)
-    if inst: install(out)
+    if inst: install(out, upd)
     proc = open(os.path.join(ROOT, 'jcl', 'PLICLG.jcl')).read()
     i = proc.index('//PLICLG   PROC')
     proc = proc[i:proc.index('//         PEND')] + '//         PEND\n'

@@ -1,0 +1,51 @@
+# Changes
+
+Releases are named for their date.  The MVS package is built by
+`make mvs` with its clock pinned, so that the SHA256s beside it
+reproduce, and `make zip` puts it, the procedures, INSTALL.txt
+(`docs/INSTALL-MVS.txt`), this file and the license in
+`pli370-mvs.zip`.
+
+## 2026-12-02
+
+The first release: a PL/I compiler that runs on MVS 3.8j, for the
+language of ANSI X3.74-1987, PL/I's General-Purpose Subset (Subset G).
+PLI370 compiles a program on the guest to S/370 assembler, IFOX00
+assembles it, IEWL links it with PLIRT, the run time as an automatic
+call library, and it runs: `PLICLG` does the four steps, `PLICC` the
+first two for an external procedure compiled apart.  Install from the
+tape (`PLI370.aws`, one IEBCOPY job) or the XMIT files
+(`docs/INSTALL-MVS.txt`).
+
+The front end is pli, the PL/I compiler of the SLOW-32 tree, at its
+P7 (`0d6d17b6`); the back end fort370's, its optimizer and S/370 code
+generator, with what PL/I adds to it (`PROVENANCE.md`).
+
+- **The language**: Subset G's data -- FIXED BINARY, FIXED DECIMAL
+  (packed decimal, its arithmetic in line), FLOAT short and long
+  (hexadecimal, converted exactly both ways), CHARACTER and BIT
+  strings, VARYING, PICTURE -- in arrays and structures; procedures
+  RECURSIVE or not, up-level references, ENTRY and LABEL variables,
+  non-local GO TO; BASED, ALLOCATE, AREA and OFFSET, DEFINED, REFER;
+  the conditions and ON-units, ZERODIVIDE, OVERFLOW and UNDERFLOW from
+  the hardware's interrupts, FIXEDOVERFLOW for a decimal result past
+  its precision; stream I/O, LIST and EDIT, with SYSPRINT a printer
+  file as PL/I (F)'s; record I/O, SEQUENTIAL and KEYED; %INCLUDE from
+  a library; external procedures, EXTERNAL variables and conditions
+  shared between compilations, by names of any length.
+- **Beyond Subset G**, IBM's spellings of what G has: *PROCESS lines,
+  DO FOREVER, PUT (list), A, B = e, ITERATE, %REPLACE; `--strict`
+  refuses them.
+- **Held to IBM's PL/I (F)** on the same system: every test program
+  runs on MVS to PL/I (F)'s output where (F) can take the program,
+  and to the standard's answer where it cannot or the two part
+  (`tests/`, their notes); all 60 pass both compiled on the host and
+  through PLICLG on the guest.  PLI370 on MVS writes the host
+  compiler's assembler byte for byte for every test program.
+- **Speed** against PL/I (F) (GO step CPU seconds on TK5,
+  `bench/results-2026-12-01.txt`): procedure calls nearly six times
+  faster, loops over binary integers about alike, and decimal, string
+  and FLOAT work 1.6 to 2 times slower -- the next thing to work on.
+
+Built with cc370 1.6.3 and its libc370; PLI370 at -Os, which keeps its
+assembler within as370's 131,071 statements.

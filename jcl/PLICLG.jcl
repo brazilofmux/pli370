@@ -8,13 +8,18 @@
 //*  where PLI370, PLIRT and the source live.  (fort370's F77CLG is the
 //*  model.)
 //*
-//*  SYSIN of PLI is the source: a PDS member or DD *, read as the
-//*  compiler's standard input.  %INCLUDE NAME reads member NAME of
-//*  the PDS at //PLI.SYSLIB; give one if the program includes text.
+//*  SYSIN of PLI is the source: member MEM of SRCLIB, or
+//*  //PLI.SYSIN DD *, read as the compiler's standard input.
+//*  %INCLUDE NAME reads member NAME of the PDS at //PLI.SYSLIB;
+//*  give one if the program includes text.
 //*  The compiler's messages are SYSTERM's, its return code 0, or 1
 //*  when it refused the program, and then nothing after it runs.
 //*  REGION=8192K for the compiler.  IFOX00 needs PARM='OBJ,NODECK'
 //*  or it assembles cleanly and produces nothing.
+//*
+//*  LKED: SYSLIN is the program's object, then //LKED.SYSIN if the
+//*  job gives one: INCLUDE cards for procedures compiled apart by
+//*  PLICC, with a DD for their object library.
 //*
 //*  GO: SYSPRINT is a printer file, RECFM=VBA as PL/I (F) has it;
 //*  SYSTERM has the run time's comments (a condition's, ERROR's);
@@ -33,12 +38,12 @@
 //*  ends with RC 8 anyway, which is a compiler bug worth reporting,
 //*  add //ASM.SYSPRINT DD SYSOUT=* to see IFOX00's messages.
 //*
-//PLICLG   PROC MEM=
+//PLICLG   PROC SRCLIB='HERC01.PLI370.SRC',MEM=
 //PLI      EXEC PGM=PLI370,REGION=8192K
 //STEPLIB  DD DSN=HERC01.PLI370.LOAD,DISP=SHR
 //SYSPRINT DD SYSOUT=*
 //SYSTERM  DD SYSOUT=*
-//SYSIN    DD DSN=HERC01.PLI370.SRC(&MEM),DISP=SHR
+//SYSIN    DD DSN=&SRCLIB(&MEM),DISP=SHR
 //SYSPUNCH DD DISP=(NEW,PASS),UNIT=SYSDA,
 //            SPACE=(CYL,(5,5)),
 //            DCB=(RECFM=FB,LRECL=80,BLKSIZE=3120)
@@ -56,6 +61,7 @@
 //LKED     EXEC PGM=IEWL,PARM='MAP,LET,LIST',REGION=2048K,
 //            COND=((0,LT,PLI),(8,LE,ASM))
 //SYSLIN   DD DSN=*.ASM.SYSGO,DISP=(OLD,DELETE)
+//         DD DDNAME=SYSIN
 //SYSLIB   DD DSN=HERC01.PLI370.PLIRT,DISP=SHR
 //SYSLMOD  DD DSN=&&LOAD(GO),DISP=(NEW,PASS),UNIT=SYSDA,
 //            SPACE=(TRK,(30,10,5))
@@ -71,3 +77,9 @@
 //         PEND
 //*
 //*  A run: //RUN EXEC PLICLG,MEM=HELLO
+//*  With procedures compiled apart (PLICC) into HERC01.PLI370.OBJ:
+//*    //RUN      EXEC PLICLG,MEM=MAIN
+//*    //LKED.OBJ   DD DSN=HERC01.PLI370.OBJ,DISP=SHR
+//*    //LKED.SYSIN DD *
+//*     INCLUDE OBJ(MATHPKG)
+//*    /*

@@ -1380,6 +1380,8 @@ static int by_upward(Val by) {
     }
 }
 
+static void branch_if(int c, int bexit);
+
 /* TEST-SPEC (G 6.4.4.3): out if BY >= 0 and cv > TO, or BY < 0 and cv < TO */
 static void do_test_to(int cvaddr, PTy cvt, Sym *cs, Val to, Val by, int bexit) {
     int c;
@@ -1387,18 +1389,26 @@ static void do_test_to(int cvaddr, PTy cvt, Sym *cs, Val to, Val by, int bexit) 
     Val cv;
     cv = load_at(cvaddr, cvt, cs);
     up = by_upward(by);
-    if (h_kind[up] == HI_ICONST) c = ex_compare(h_val[up] ? T_GT : T_LT, cv, to).v;
-    else {
-        int gt;
-        int lt;
-        gt = ex_compare(T_GT, cv, to).v;
-        lt = ex_compare(T_LT, cv, to).v;
-        c = bin(HI_OR, bin(HI_AND, up, gt), bin(HI_AND, bin(HI_XOR, up, iconst(1)), lt));
+    if (h_kind[up] == HI_ICONST) {
+        c = ex_compare(h_val[up] ? T_GT : T_LT, cv, to).v;
+        branch_if(c, bexit);
+        return;
     }
     {
+        /* BY's sign not known here: a branch on it to one compare or
+         * the other (the sign loop-invariant, so hoisted), not both
+         * compares made values and combined each time round */
+        int bup;
+        int bdown;
         int bgo;
+        bup = hir_new_block();
+        bdown = hir_new_block();
         bgo = hir_new_block();
-        hi_emit(HI_BRC, TY_VOID, c, bexit, bgo, NULL);
+        hi_emit(HI_BRC, TY_VOID, up, bup, bdown, NULL);
+        begin_blk(bup);
+        hi_emit(HI_BRC, TY_VOID, ex_compare(T_GT, cv, to).v, bexit, bgo, NULL);
+        begin_blk(bdown);
+        hi_emit(HI_BRC, TY_VOID, ex_compare(T_LT, cv, to).v, bexit, bgo, NULL);
         begin_blk(bgo);
     }
 }

@@ -40,5 +40,4 @@ instructions a time round (`bench/sieve.pli`'s `DO K = I + PRIME TO
 tests `cv > TO` and one that tests `cv < TO`, each a BRC to the exit
 or the body, would be about four.  Asked of pli: the same semantics
 (G 6.4.4.3), the shape a branch rather than a value.  Done in pli at
-`55371a5b` (2026-12-02, its test `p7/dobysign`); here with the next
-pull.
+`55371a5b` (2026-12-02, its test `p7/dobysign`), pulled.

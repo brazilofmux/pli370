@@ -43,7 +43,7 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 - **Faster decimal, strings and FLOAT.**  Against PL/I (F) now
   (`bench/results-2026-12-01.txt`): decimal 1.2 times slower, strings
   1.3 times faster, FLOAT with SQRT 1.5 times slower, an integer sieve
-  faster.  A decimal result goes straight to its target, X = X + Y is
+  1.8 times faster (a DO with a BY of unknown sign branches on it).  A decimal result goes straight to its target, X = X + Y is
   one AP, INDEX is assembler, SQRT (still correctly rounded) does less,
   and a statement that can raise nothing stores no statement number.
 

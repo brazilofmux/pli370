@@ -518,9 +518,10 @@ SQRT 1.5 times slower (from 2), the sieve faster (1.13 to 1.27).
   the interrupts plispie takes (divides, floating point).  A statement
   with neither before the next LINE stores nothing
   (`s370_line_scan`): most of an integer loop's.
-- *Not here*: a DO with a BY of unknown sign tested its end as a
-  value, thirteen instructions a time round; pli now branches on the
-  sign (pli `55371a5b`, FRONTEND-NOTES.md), to come with the next pull.
+- *From pli*: a DO with a BY of unknown sign tested its end as a
+  value, thirteen instructions a time round; pli branches on the sign
+  since `55371a5b` (FRONTEND-NOTES.md), pulled here: the sieve 0.70
+  seconds, (F) 1.27.
 
 The compiler's own assembler outgrew as370 1.6.3's 131,072 statements
 here (it was at 130,442), which that as370 cut short without a word;

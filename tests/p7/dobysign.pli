@@ -1,0 +1,41 @@
+ DOBYSIGN: PROCEDURE OPTIONS(MAIN);
+    /* BY whose sign is known only as the program runs: TO tests
+       cv > TO going up and cv < TO going down (G 6.4.4.3), a zero
+       step counting as up */
+    DECLARE (I, S, N) FIXED BINARY(31);
+    DECLARE D FIXED DECIMAL(5,1);
+    DECLARE E FIXED DECIMAL(3,1);
+    DECLARE STEPS(4) FIXED BINARY(31) INITIAL(3, -2, 7, -5);
+    DO S = 1 TO 4;
+       N = 0;
+       DO I = 10 TO 20 BY STEPS(S);
+          N = N + 1;
+       END;
+       PUT SKIP LIST(STEPS(S), 'UP', N, I);
+       N = 0;
+       DO I = 20 TO 10 BY STEPS(S);
+          N = N + 1;
+       END;
+       PUT SKIP LIST(STEPS(S), 'DOWN', N, I);
+    END;
+    E = 1.5;
+    DO S = 1 TO 2;
+       N = 0;
+       DO D = 2.0 TO -1.0 BY E;
+          N = N + 1;
+       END;
+       PUT SKIP LIST(E, 'DOWN', N, D);
+       N = 0;
+       DO D = -1.0 TO 2.0 BY E;
+          N = N + 1;
+       END;
+       PUT SKIP LIST(E, 'UP', N, D);
+       E = -0.5;
+    END;
+    S = 0;
+    N = 0;
+    DO I = 5 TO 4 BY S;
+       N = N + 1;
+    END;
+    PUT SKIP LIST('ZERO', N, I);
+ END DOBYSIGN;

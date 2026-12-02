@@ -42,7 +42,10 @@ came with it; the two p6 tests' DDs are this side's `.dd`.  At
 within columns 1-71, which PLI370 on MVS reads (1-72) and PL/I (F)
 (2-72) both hold -- `tests/p3/entries.pli`, `separate.pli`,
 `tests/refuse/barenull.pli` -- and `tests/run-tests.sh`, which now
-fails a longer line.
+fails a longer line.  At `55371a5b` (`src/pli_stmt.h` alone): a DO
+whose BY has no known sign branches on the sign rather than testing
+both comparisons as a value (asked from here, S5:
+`bench/sieve.pli` 1.13 seconds to 0.70), and `tests/p7/dobysign`.
 `ref/slow32/libpli.c`, the run time's reference, is at `6c282594`;
 before it at `64e02e7b`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
@@ -148,8 +151,8 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `6c282594`,
-but for `src/pli.c`, which is pli's with the S/370 back-end selection
+The copied front end is byte-identical to its original at `6c282594`
+(`src/pli_stmt.h` at `55371a5b`), but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
 Its SHA-256 at the copy (`src/pli.c`'s before that change):
@@ -163,7 +166,7 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
 2e7f81db893804c1f53956c26ec15b26a9767822149677241bf9e64d0f34eecc  src/pli_lower.h
 2046755f32eec7499afd29a6454900908ccfe22b6e0c219cf4f75b8071017a29  src/pli_parse.h
-45b6f7d567d61d89679a8c2497fa906df77d9ad162ee54857edad3bc95c6286f  src/pli_stmt.h
+79254aa51e453cf37d2f92a54879d269512b3c614fc4cafba3f358e63985ef43  src/pli_stmt.h
 084de71d6668353087d49d0e90af8c40cdec94ee6204bc9d530a89f89c813b97  src/pli_walk.h
 33a04730828de10a9cc9b861595f3925ff1a49ec974a90e394f1e6ed9b0c59e4  src/pli.c
 ```

@@ -356,9 +356,9 @@ FORTRAN H.
 package was built and held back): record files as MVS has them, so a
 program reads and writes what other programs on the system do.  First
 QSAM, the sequential files ((F)'s CONSECUTIVE); then ISAM and BDAM for
-KEYED files, as (F) has INDEXED and REGIONAL; VSAM only if the (F)
-manual shows (F) had it.  A KEYED file on a sequential data set stays
-pli370's own byte stream.
+KEYED files, as (F) has INDEXED and REGIONAL; then VSAM, which (F)
+never had (it came with OS/VS), as the other organizations' kin.  A
+KEYED file on a sequential data set stays pli370's own byte stream.
 
 *QSAM, the design.*  A RECORD file that is not KEYED is the DD's data
 set through libc370's record mode (`fopen(..., "rb,record")`: one
@@ -466,6 +466,54 @@ What PL/I (F) does with REGIONAL(1) (`tests/s370/regional.pli`):
 - SEQUENTIAL UPDATE, and READ KEY on a SEQUENTIAL file, (F) refuses
   (IHE029I, an unsupported file operation); G has them, and pli370
   does them (`tests/s370/regionu.pli`, its answer MVS's, checked).
+
+*VSAM, the design.*  A RECORD file, KEYED or not, whose DD is a VSAM
+cluster is that cluster, through `runtime/plivsam.asm`: an ACB and an
+RPL copied from models into the file's control block, OPEN, and one
+entry for GET, PUT, ERASE and POINT, the RPL's OPTCD changed by MODCB
+only when a request needs another.  No exit list: VSAM returns R15
+and the RPL's feedback code to the request, which are tested there
+(cobc370's finding, which held).  PL/I (F) had no VSAM, so there is
+no oracle; the meanings follow the organizations (F) has, and where
+the later compilers' manuals settle a point (ONCODEs, ENVIRONMENT
+options) they may move.
+
+What MVS 3.8j does, measured on TK5 with an assembler probe:
+
+- a cluster's DD has the JFCB's DSORG X'0008' (AM), so PLIISORG, the
+  test ISAM and BDAM use, tells VSAM too, and nothing else is tried
+  (an ACB opened on a sequential data set fails, X'94', with an
+  IEC161I on the console; on SYSOUT or `DD *` JES opens it);
+- OPEN takes MACRF=KEY for an ESDS; TESTCB says which kind it is, and
+  plivsam opens an ESDS again with ADR;
+- a GET of an RRDS, sequential too, leaves the record's number in
+  ARG; POINT, then GET, reads on from a key; RST empties a REUSE
+  cluster at OPEN for OUTPUT.
+
+So:
+
+- a KSDS is as an INDEXED data set: SEQUENTIAL OUTPUT the load (KEY
+  53 out of order), WRITE elsewhere an insertion (52 a key there
+  already), 51 no record has the key; the key the KEYLEN bytes at
+  RKP, KEYFROM padded with blanks or cut to KEYLEN and the record's
+  own (55 when not); a SEQUENTIAL READ KEY that finds nothing leaves
+  the next READ at the first record, as ISAM's; DELETE is ERASE;
+- an RRDS is as REGIONAL(1), its key a record's number, but from 1,
+  as VSAM numbers them (54 a key not a number or 0, 55 a null one);
+  a slot without a record is not found (51), and WRITE to a slot
+  with one is 52, where REGIONAL(1) has dummy records; a record is
+  LRECL bytes, RECORD as for an F data set;
+- an ESDS is a sequential file, not KEYED (a KEYED one, by RBA, is
+  UNDEFINEDFILE): OUTPUT, INPUT, UPDATE streamed, REWRITE keeping a
+  record's length (RECORD 21 or 22 when the variable's differs),
+  WRITE in UPDATE appending, DELETE ERROR;
+- a record of a KSDS or ESDS is its own length up to LRECL, a longer
+  one cut with RECORD 22; OUTPUT resets the cluster, which must then
+  be REUSE or empty.
+
+`tests/s370/vsamk.pli`, `vsamr.pli` and `vsame.pli` hold these, their
+answers MVS's (`.exp370`), checked by reading; their clusters are
+`tests/s370/vsamdef.jcl`'s, in a user catalog of their own.
 
 *Margins.*  A card's columns 73-80 are sequence numbers on MVS, and
 PL/I (F) reads 2-72 (its MARGINS(2,72)).  PLI370 on MVS reads columns

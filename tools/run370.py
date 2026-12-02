@@ -7,8 +7,10 @@ A PROG.dd beside a program gives its GO step DDs (dd_specs): a TITLE is
 a DD name on MVS.  A line of names gives each a scratch data set, VB
 255; a line `NAME RECFM=FB,LRECL=80,BLKSIZE=800` a scratch data set with
 that DCB; a line `NAME <FILE` the cards of FILE, beside the program, as
-//NAME DD *.  `run370.py --dd-cards PROG.pli` prints them as DD cards
-(PLFDD for tools/plfrun, so PL/I (F) runs with the same).
+//NAME DD *; a line `NAME DSN=DSNAME` a cataloged data set, DISP=OLD
+(the VSAM clusters of tests/s370/vsam*.pli, docs/PLAN.md S4).
+`run370.py --dd-cards PROG.pli` prints them as DD cards (PLFDD for
+tools/plfrun, so PL/I (F) runs with the same).
 
 Each program is compiled by out/pli (the S/370 build), assembled by
 as370 and linked by cc370 with the run time (out/rt, `make runtime`)
@@ -36,7 +38,7 @@ RUNNER = os.environ.get('RUNNER') or (
     'tk5-run' if subprocess.run(['sh', '-c', 'command -v tk5-run'], capture_output=True).returncode == 0
     else os.path.expanduser('~/mvsops/bin/tk5-run'))
 PLI = os.environ.get('PLI370', os.path.join(ROOT, 'out', 'pli'))
-RT = ['plirt.o', 'f77dtoa.o', 'f77math.o', 'f77xsum.o', 'plishim.o', 'plispie.o', 'plisqrt.o', 'plisam.o', 'plibdam.o', 'plistr.o']
+RT = ['plirt.o', 'f77dtoa.o', 'f77math.o', 'f77xsum.o', 'plishim.o', 'plispie.o', 'plisqrt.o', 'plisam.o', 'plibdam.o', 'plivsam.o', 'plistr.o']
 JOBNAME = 'PLI370'
 JOBCARD = (f"//{JOBNAME:<8} JOB (TEST),'PLI370',CLASS=A,MSGCLASS=Z,REGION=8192K,\n"
            "//         USER=HERC01,PASSWORD=@HERC01PW@\n")
@@ -140,14 +142,15 @@ def hex_cards(data):
 def dd_specs(src):
     """PROG.dd's DDs: (NAME, None) a scratch VB 255 data set, (NAME,
     'RECFM=...') one with that DCB, (NAME, 'DSORG=IS,...') an indexed
-    one (ISAM), (NAME, '<FILE') FILE's cards"""
+    one (ISAM), (NAME, '<FILE') FILE's cards, (NAME, 'DSN=X') data set
+    X, cataloged"""
     ddf = os.path.splitext(src)[0] + '.dd'
     specs = []
     if not os.path.exists(ddf): return specs
     for line in open(ddf).read().splitlines():
         t = line.split()
         if not t or t[0].startswith('#'): continue
-        if len(t) == 2 and (t[1].startswith(('RECFM=', 'DSORG=')) or t[1].startswith('<')):
+        if len(t) == 2 and (t[1].startswith(('RECFM=', 'DSORG=', 'DSN=')) or t[1].startswith('<')):
             specs.append((t[0].upper(), t[1]))
         else:
             specs += [(w.upper(), None) for w in t]
@@ -163,6 +166,8 @@ def dd_jcl(src, specs, k, step=''):
         if arg and arg.startswith('<'):
             cards = open(os.path.join(os.path.dirname(src), arg[1:])).read().splitlines()
             jcl += f"//{name:<8} DD *\n" + ''.join(l[:80] + '\n' for l in cards) + "/*\n"
+        elif arg and arg.startswith('DSN='):
+            jcl += f"//{name:<8} DD {arg},DISP=OLD\n"
         elif arg and arg.startswith('DSORG=IS'):
             # ISAM: a cylinder, no secondary; its DCB on as many cards
             # as it takes

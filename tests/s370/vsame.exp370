@@ -1,0 +1,15 @@
+
+
+WRITTEN
+  [FIRST TWENTY        ]                                    20
+  [SECOND 12   ]                    12
+  [THIRD, VARYING]                  14
+RECORD                         21
+RECORD                         21
+ERROR                             1009
+UPDATED
+  [SHORTER             ]                                    20
+  [SECOND, NEW ]                    12
+  [THIRD, VARYING]                  14
+  [APPENDED            ]                                    20
+

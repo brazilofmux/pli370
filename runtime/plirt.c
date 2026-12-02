@@ -153,6 +153,7 @@ struct pli_file {
     int qcap;
     struct pli_iscb *isam;  /* an INDEXED data set's, or NULL */
     struct pli_bdcb *bdam;  /* a REGIONAL(1) data set's, or NULL */
+    struct pli_vscb *vsam;  /* a VSAM cluster's, or NULL */
 };
 
 /* a record dataset in memory: its records, in order (a keyed one in
@@ -462,9 +463,13 @@ static void isam_close(struct pli_file *f);
 static struct pli_bdcb *bdam_new;
 static void *bdam_open(const char *path, int a);
 static void bdam_close(struct pli_file *f);
+static struct pli_vscb *vsam_new;
+static void *vsam_open(const char *path, int a);
+static void vsam_close(struct pli_file *f);
 
 static void *open_dataset(const char *title, int attrs) {
     title = dataset_path(title);
+    if ((attrs & F_RECORD) && (isam_orgof(title) & 0x0008)) return vsam_open(title, attrs);
     if ((attrs & F_RECORD) && (attrs & F_KEYED)) {
         int org;
         org = isam_orgof(title);
@@ -530,8 +535,8 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
         if (!f->rds) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
         f->rpos = -1;
         qsam_begin(f, a);
-        f->rdirty = (a & F_OUTPUT) != 0 && f->qsam != 2 && !f->isam && !f->bdam;
-        if (!(a & F_OUTPUT) && f->qsam != 1 && !f->isam && !f->bdam && !rec_load(f)) {
+        f->rdirty = (a & F_OUTPUT) != 0 && f->qsam != 2 && !f->isam && !f->bdam && !f->vsam;
+        if (!(a & F_OUTPUT) && f->qsam != 1 && !f->isam && !f->bdam && !f->vsam && !rec_load(f)) {
             fclose((FILE *)f->fp);
             f->fp = NULL;
             return 0;
@@ -576,6 +581,7 @@ static void file_close(struct pli_file *f) {
     if ((f->oattrs & F_STREAM) && (f->oattrs & F_OUTPUT)) pli_rec_flush(f);
     if (f->isam) isam_close(f);
     else if (f->bdam) bdam_close(f);
+    else if (f->vsam) vsam_close(f);
     else if (f->fp && f->fp != stdout && f->fp != stdin) fclose((FILE *)f->fp);
     else if (f->fp == stdout) fflush(stdout);
     f->fp = NULL;
@@ -3429,7 +3435,9 @@ static int qsam_begin(struct pli_file *f, int a) {
     isam_new = NULL;
     f->bdam = bdam_new;
     bdam_new = NULL;
-    if ((a & F_KEYED) || fp == stdin || fp == stdout) return 1;
+    f->vsam = vsam_new;
+    vsam_new = NULL;
+    if (f->vsam || (a & F_KEYED) || fp == stdin || fp == stdout) return 1;
     f->qsam = (a & F_INPUT) ? 1 : (a & F_OUTPUT) ? 2 : 3;
     f->qcap = fp->lrecl > fp->blksize ? fp->lrecl : fp->blksize;
     if (f->qcap < 8) f->qcap = 8;
@@ -4120,6 +4128,299 @@ static void bdam_rewrite(struct pli_file *f, const void *src, int n, int hasfrom
     bdam_write(f, (const char *)src, n, k, kn, haskey, line, 1);
 }
 
+/* pli370: a VSAM cluster, through runtime/plivsam.asm (its CB the
+ * struct's first 236 bytes) */
+struct pli_vscb {
+    int lrecl;
+    int keylen;
+    int rkp;
+    int kind;       /* 1 KSDS, 2 ESDS, 3 RRDS */
+    int recl;       /* the record GET gave: its length */
+    int rrn;        /* ARG: an RRDS's record number */
+    char *area;     /* the record: GET's, PUT's */
+    char *kbuf;     /* ARG: a KSDS's key, KEYLEN bytes */
+    int err;
+    int lopt;
+    int mode;
+    int acb[24];
+    int rpl[24];
+    /* the run time's */
+    int cur;        /* SEQUENTIAL: GET gave a record, for update */
+    int eof;        /* SEQUENTIAL: GET came to the end */
+    int load;       /* SEQUENTIAL OUTPUT */
+    int any;        /* the load has written a record */
+    long last;      /* an RRDS load's last number */
+};
+int vsam_op(struct pli_vscb *c, const char *dd, int mode) __asm__("PLIVSOP");
+int vsam_rq(struct pli_vscb *c, int req, int opt, int len) __asm__("PLIVSRQ");
+int vsam_cl(struct pli_vscb *c) __asm__("PLIVSCL");
+
+#define VS_KSDS 1
+#define VS_ESDS 2
+#define VS_RRDS 3
+#define VS_GET 1
+#define VS_PUT 2
+#define VS_ERASE 3
+#define VS_POINT 4
+/* the RPL's OPTCDs, plivsam.asm's OPTTAB */
+#define VS_SEQ 0        /* KEY,SEQ,NUP */
+#define VS_SEQU 1       /* KEY,SEQ,UPD */
+#define VS_DIR 2        /* KEY,DIR,NUP */
+#define VS_DIRU 3       /* KEY,DIR,UPD */
+#define VS_SKP 4        /* KEY,SKP,NUP */
+#define VS_FIRST 5      /* KEY,SEQ,NUP,KGE */
+#define VS_ASEQ 6       /* ADR,SEQ,NUP */
+#define VS_ASEQU 7      /* ADR,SEQ,UPD */
+/* R15 8 and the feedback code */
+#define VS_EOD 0x804
+#define VS_DUP 0x808
+#define VS_OUTSEQ 0x80C
+#define VS_NOREC 0x810
+#define VS_AREA 32760
+
+static void *vsam_open(const char *path, int a) {
+    struct pli_vscb *c;
+    char dd[9];
+    int mode;
+    isam_dd(path, dd);
+    mode = (a & F_OUTPUT) ? ((a & F_SEQUENTIAL) ? 7 : 3) : (a & F_UPDATE) ? 1 : 0;
+    c = calloc(1, sizeof(struct pli_vscb));
+    if (c) c->area = malloc(VS_AREA + 8);
+    if (c) c->kbuf = malloc(264);
+    if (!c || !c->area || !c->kbuf) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+    if (vsam_op(c, dd, mode) == 0) {
+        if (c->kind == VS_ESDS ? !(a & F_KEYED)
+                               : c->kind != VS_KSDS || (c->keylen > 0 && c->rkp + c->keylen <= c->lrecl)) {
+            c->load = (a & F_OUTPUT) && (a & F_SEQUENTIAL);
+            vsam_new = c;
+            return c;
+        }
+        vsam_cl(c);                 /* a KEYED file on an ESDS: no */
+    }
+    free(c->area);
+    free(c->kbuf);
+    free(c);
+    return NULL;
+}
+
+static void vsam_close(struct pli_file *f) {
+    struct pli_vscb *c;
+    c = f->vsam;
+    vsam_cl(c);
+    free(c->area);
+    free(c->kbuf);
+    free(c);
+    f->vsam = NULL;
+}
+
+/* the sequential OPTCD: SEQ, or for update UPD; ADR for an ESDS */
+static int vsam_seqopt(struct pli_file *f) {
+    int u;
+    u = (f->oattrs & F_UPDATE) != 0;
+    if (f->vsam->kind == VS_ESDS) return u ? VS_ASEQU : VS_ASEQ;
+    return u ? VS_SEQU : VS_SEQ;
+}
+
+/* the key k as ARG: a KSDS's padded with blanks or cut, an RRDS's
+ * number; 0 when KEY was raised (54, 55, as REGIONAL(1)) */
+static int vsam_kset(struct pli_file *f, const char *k, int kn, int line) {
+    struct pli_vscb *c;
+    long n;
+    int m;
+    c = f->vsam;
+    if (c->kind == VS_KSDS) {
+        m = kn < c->keylen ? kn : c->keylen;
+        if (m < 0) m = 0;
+        memcpy(c->kbuf, k, (size_t)m);
+        memset(c->kbuf + m, ' ', (size_t)(c->keylen - m));
+        return 1;
+    }
+    n = bdam_region(k, kn);
+    if (n == -2) { raise_io_key(f, IO_KEY, 55, line, k, kn, "the key is null"); return 0; }
+    if (n < 1) { raise_io_key(f, IO_KEY, 54, line, k, kn, "the key is not a record's number"); return 0; }
+    c->rrn = (int)n;
+    return 1;
+}
+
+/* a request that failed: KEY for what a key explains, else TRANSMIT
+ * (40 reading, 41 writing) */
+static void vsam_fail(struct pli_file *f, int r, int out, const char *k, int kn, int line) {
+    char d[64];
+    if (r == VS_NOREC) { raise_io_key(f, IO_KEY, 51, line, k, kn, "no record has the key"); return; }
+    if (r == VS_DUP) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
+    if (r == VS_OUTSEQ) { raise_io_key(f, IO_KEY, 53, line, k, kn, "the key is not after the last one"); return; }
+    sprintf(d, "VSAM could not %s: R15 %d, feedback %d", out ? "write" : "read", r >> 8, r & 255);
+    raise_io_key(f, IO_TRANSMIT, out ? 41 : 40, line, k, kn, d);
+}
+
+/* the record GET gave, the file's only record: its key a KSDS's at
+ * RKP, an RRDS's number, eight characters (REGIONAL(1)'s KEYTO) */
+static int vsam_take(struct pli_file *f) {
+    struct pli_vscb *c;
+    struct pli_recds *d;
+    char num[16];
+    int i;
+    c = f->vsam;
+    d = f->rds;
+    for (i = 0; i < d->n; i++) { free(d->r[i].key); free(d->r[i].data); }
+    d->n = 0;
+    if (c->kind == VS_KSDS) rec_add(d, 0, c->area + c->rkp, c->keylen, c->area, c->recl);
+    else if (c->kind == VS_RRDS) {
+        sprintf(num, "%8d", c->rrn);
+        rec_add(d, 0, num, 8, c->area, c->recl);
+    } else rec_add(d, 0, NULL, 0, c->area, c->recl);
+    f->rpos = 0;
+    return c->recl;
+}
+
+/* SEQUENTIAL: the next GET from the first record */
+static void vsam_rewind(struct pli_vscb *c) {
+    if (c->kind == VS_KSDS) memset(c->kbuf, 0, (size_t)c->keylen);
+    c->rrn = c->kind == VS_RRDS ? 1 : 0;
+    vsam_rq(c, VS_POINT, c->kind == VS_ESDS ? VS_ASEQ : VS_FIRST, 0);
+}
+
+static int vsam_read(struct pli_file *f, const char *k, int kn, int haskey, int line) {
+    struct pli_vscb *c;
+    int r;
+    c = f->vsam;
+    c->cur = 0;
+    if (haskey) {
+        if (!vsam_kset(f, k, kn, line)) return -1;
+        if (f->oattrs & F_DIRECT) r = vsam_rq(c, VS_GET, VS_DIR, 0);
+        else {
+            /* SEQUENTIAL: from the key's record on; none, and the next
+             * READ from the first record (as ISAM) */
+            c->eof = 0;
+            r = vsam_rq(c, VS_POINT, VS_SEQ, 0);
+            if (r == 0) r = vsam_rq(c, VS_GET, vsam_seqopt(f), 0);
+            if (r == VS_EOD) r = VS_NOREC;
+            if (r == VS_NOREC) vsam_rewind(c);
+        }
+        if (r) { vsam_fail(f, r, 0, k, kn, line); return -1; }
+        c->cur = (f->oattrs & F_SEQUENTIAL) != 0;
+        return vsam_take(f);
+    }
+    if (!(f->oattrs & F_SEQUENTIAL)) { pli_raise(C_ERROR, 1009, line, NULL, "READ without KEY on a DIRECT file"); return -1; }
+    r = c->eof ? VS_EOD : vsam_rq(c, VS_GET, vsam_seqopt(f), 0);
+    if (r == VS_EOD) { c->eof = 1; raise_io(f, IO_ENDFILE, 70, line, NULL); return -1; }
+    if (r) { vsam_fail(f, r, 0, NULL, 0, line); return -1; }
+    c->cur = 1;
+    return vsam_take(f);
+}
+
+/* the n bytes of src as the record at area: an RRDS's LRECL, padded
+ * with blanks or cut; a KSDS's or ESDS's their own length, cut to
+ * LRECL, a KSDS's at least to its key's end; fixed, an ESDS
+ * REWRITE's.  Its length; -1 when KEY 55 was raised (a KSDS record's
+ * key not kbuf) */
+static int vsam_fill(struct pli_file *f, const char *src, int n, int fixed, const char *k, int kn, int line) {
+    struct pli_vscb *c;
+    int len;
+    int m;
+    c = f->vsam;
+    len = fixed > 0 ? fixed : c->kind == VS_RRDS ? c->lrecl : n < c->lrecl ? n : c->lrecl;
+    if (c->kind == VS_KSDS && len < c->rkp + c->keylen) len = c->rkp + c->keylen;
+    if (len < 1) len = 1;
+    m = n < len ? n : len;
+    if (m < 0) m = 0;
+    memmove(c->area, src, (size_t)m);
+    memset(c->area + m, ' ', (size_t)(len - m));
+    if (c->kind == VS_KSDS && memcmp(c->area + c->rkp, c->kbuf, (size_t)c->keylen) != 0) {
+        raise_io_key(f, IO_KEY, 55, line, k, kn, "the key is not the record's");
+        return -1;
+    }
+    return len;
+}
+
+/* RECORD for a variable of n bytes written as a record of len: 22
+ * larger, cut; 21 smaller, where the record is fixed (RRDS, ESDS
+ * REWRITE) */
+static void vsam_fit(struct pli_file *f, int n, int len, int fixed, const char *k, int kn, int line) {
+    if (n > len) raise_io_key(f, IO_RECORD, 22, line, k, kn, "the variable is larger than the record");
+    else if (n < len && fixed) raise_io_key(f, IO_RECORD, 21, line, k, kn, "the variable is smaller than the record");
+}
+
+static void vsam_write(struct pli_file *f, const char *src, int n, const char *k, int kn, int line) {
+    struct pli_vscb *c;
+    int len;
+    int opt;
+    int r;
+    c = f->vsam;
+    c->cur = 0;
+    if (c->kind == VS_ESDS) opt = VS_ASEQ;      /* the end, always */
+    else {
+        if (!vsam_kset(f, k, kn, line)) return;
+        if (c->kind == VS_RRDS && c->load && c->any && c->rrn <= c->last) {
+            raise_io_key(f, IO_KEY, 53, line, k, kn, "the key is not after the last one");
+            return;
+        }
+        opt = !c->load ? VS_DIR : c->kind == VS_RRDS ? VS_SKP : VS_SEQ;
+    }
+    len = vsam_fill(f, src, n, 0, k, kn, line);
+    if (len < 0) return;
+    r = vsam_rq(c, VS_PUT, opt, len);
+    if (r) { vsam_fail(f, r, 1, k, kn, line); return; }
+    c->any = 1;
+    c->last = c->rrn;
+    vsam_fit(f, n, len, c->kind == VS_RRDS, k, kn, line);
+}
+
+/* the record REWRITE or DELETE acts on, at area, read for update: the
+ * key's, or the one READ gave; its OPTCD, or -1 when KEY or ERROR was
+ * raised */
+static int vsam_find(struct pli_file *f, const char *k, int kn, int haskey, int line, const char *what) {
+    struct pli_vscb *c;
+    int r;
+    c = f->vsam;
+    if (!haskey) {
+        if (!(f->oattrs & F_SEQUENTIAL) || !c->cur) { pli_raise(C_ERROR, 1007, line, NULL, what); return -1; }
+        if (c->kind == VS_KSDS) memcpy(c->kbuf, c->area + c->rkp, (size_t)c->keylen);
+        return vsam_seqopt(f);
+    }
+    if (!vsam_kset(f, k, kn, line)) return -1;
+    r = vsam_rq(c, VS_GET, VS_DIRU, 0);
+    if (r) { vsam_fail(f, r, 0, k, kn, line); return -1; }
+    return VS_DIRU;
+}
+
+static void vsam_rewrite(struct pli_file *f, const char *src, int n, int hasfrom, const char *k, int kn, int haskey, int line) {
+    struct pli_vscb *c;
+    int opt;
+    int fixed;
+    int len;
+    int r;
+    c = f->vsam;
+    if (!hasfrom) {
+        /* READ SET's buffer, or the record as READ gave it */
+        if (f->rds->n == 0) { pli_raise(C_ERROR, 1007, line, NULL, "REWRITE without FROM or a record read"); return; }
+        src = f->rbuf ? f->rbuf : f->rds->r[0].data;
+        n = f->rds->r[0].len;
+    }
+    opt = vsam_find(f, k, kn, haskey, line, "REWRITE without a record read");
+    if (opt < 0) return;
+    fixed = c->kind == VS_ESDS ? c->recl : 0;   /* an ESDS record keeps its length */
+    len = vsam_fill(f, src, n, fixed, k, kn, line);
+    if (len < 0) return;
+    r = vsam_rq(c, VS_PUT, opt, len);
+    c->cur = 0;
+    if (r) { vsam_fail(f, r, 1, k, kn, line); return; }
+    vsam_fit(f, n, len, c->kind == VS_RRDS || fixed, k, kn, line);
+}
+
+static void vsam_delete(struct pli_file *f, const char *k, int kn, int haskey, int line) {
+    struct pli_vscb *c;
+    int opt;
+    int r;
+    c = f->vsam;
+    if (c->kind == VS_ESDS) { pli_raise(C_ERROR, 1009, line, NULL, "DELETE on an entry-sequenced VSAM dataset"); return; }
+    opt = vsam_find(f, k, kn, haskey, line, "DELETE without a record read");
+    if (opt < 0) return;
+    r = vsam_rq(c, VS_ERASE, opt, 0);
+    c->cur = 0;
+    if (r) vsam_fail(f, r, 1, k, kn, line);
+}
+
 /* the implicit opening of READ, WRITE, REWRITE, DELETE (8.7.1.1 Step 4
  * and the like): RECORD, and INPUT or OUTPUT unless the file is UPDATE */
 void pli_rec_begin(struct pli_file *f, int which, int line) {
@@ -4147,6 +4448,7 @@ int pli_read(struct pli_file *f, const char *k, int kn, int haskey, int line) {
     if (f->rbuf) { free(f->rbuf); f->rbuf = NULL; }
     if (f->isam) return isam_read(f, k, kn, haskey, line);
     if (f->bdam) return bdam_read(f, k, kn, haskey, line);
+    if (f->vsam) return vsam_read(f, k, kn, haskey, line);
     if (haskey) {
         int found;
         int at;
@@ -4223,6 +4525,7 @@ void pli_write(struct pli_file *f, const void *src, int n, const char *k, int kn
     }
     if (f->isam) { isam_write(f, (const char *)src, n, k, kn, line); return; }
     if (f->bdam) { bdam_write(f, (const char *)src, n, k, kn, haskey, line, 0); return; }
+    if (f->vsam) { vsam_write(f, (const char *)src, n, k, kn, line); return; }
     if (haskey) {
         int found;
         int at;
@@ -4247,6 +4550,7 @@ void pli_rewrite(struct pli_file *f, const void *src, int n, int hasfrom, const 
     if (!(f->oattrs & F_UPDATE)) { pli_raise(C_ERROR, 1007, line, NULL, "REWRITE to a file not open for UPDATE"); return; }
     if (f->isam) { isam_rewrite(f, src, n, hasfrom, k, kn, haskey, line); return; }
     if (f->bdam) { bdam_rewrite(f, src, n, hasfrom, k, kn, haskey, line); return; }
+    if (f->vsam) { vsam_rewrite(f, (const char *)src, n, hasfrom, k, kn, haskey, line); return; }
     if (haskey) {
         int found;
         at = key_find(f->rds, k, kn, &found);
@@ -4278,6 +4582,7 @@ void pli_delete(struct pli_file *f, const char *k, int kn, int haskey, int line)
     if (!(f->oattrs & F_UPDATE)) { pli_raise(C_ERROR, 1009, line, NULL, "DELETE on a file not open for UPDATE"); return; }
     if (f->isam) { isam_delete(f, k, kn, haskey, line); return; }
     if (f->bdam) { bdam_write(f, NULL, 0, k, kn, haskey, line, 2); return; }
+    if (f->vsam) { vsam_delete(f, k, kn, haskey, line); return; }
     if (haskey) {
         int found;
         at = key_find(d, k, kn, &found);

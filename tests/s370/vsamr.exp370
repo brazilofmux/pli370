@@ -1,0 +1,22 @@
+
+
+KEY [1]                        53
+KEY [X]                        54
+KEY []                         55
+KEY [0]                        54
+RECORD                         21
+LOADED
+  [       2]            REC 2
+  [       3]            REC 3
+  [       7]            SHORT 7
+KEY 3                   REC 3
+KEY [5]                        51
+KEY [2]                        52
+KEY [4]                        51
+KEY [6]                        51
+DIRECT
+  [       2]            REC 2
+  [       3]            NEW 3
+  [       5]            NEW 5
+AFTER 3 [       5]      NEW 5
+

@@ -1,0 +1,61 @@
+VSAME: PROCEDURE OPTIONS(MAIN);
+   /* an ESDS (docs/PLAN.md S4): a sequential file, not KEYED; a record
+      its own length; REWRITE keeps a record's length (RECORD when the
+      variable's differs), DELETE is ERROR, WRITE in UPDATE appends */
+   DECLARE ONCODE BUILTIN;
+   DECLARE ES FILE RECORD ENVIRONMENT(VSAM);
+   DECLARE R CHARACTER(20), S CHARACTER(12), V CHARACTER(30) VARYING;
+   DECLARE EOF BIT(1);
+   DECLARE OC FIXED BINARY(15);
+   DECLARE N FIXED BINARY(15);
+   ON RECORD(ES) BEGIN;
+      OC = ONCODE;
+      PUT SKIP LIST('RECORD', OC);
+   END;
+   ON ENDFILE(ES) EOF = '1'B;
+   OPEN FILE(ES) OUTPUT;
+   R = 'FIRST TWENTY';   WRITE FILE(ES) FROM(R);
+   S = 'SECOND 12';      WRITE FILE(ES) FROM(S);
+   V = 'THIRD, VARYING'; WRITE FILE(ES) FROM(V);
+   CLOSE FILE(ES);
+   CALL LIST('WRITTEN');
+   OPEN FILE(ES) UPDATE;
+   EOF = '0'B;
+   N = 0;
+   READ FILE(ES) INTO(V);
+   DO WHILE(^EOF);
+      N = N + 1;
+      IF N = 1 THEN DO;
+         S = 'SHORTER';
+         REWRITE FILE(ES) FROM(S);
+      END;
+      IF N = 2 THEN DO;
+         V = 'SECOND, NEW';
+         REWRITE FILE(ES) FROM(V);
+      END;
+      READ FILE(ES) INTO(V);
+   END;
+   ON ERROR BEGIN;
+      PUT SKIP LIST('ERROR', ONCODE);
+      GO TO APPEND;
+   END;
+   DELETE FILE(ES);
+APPEND:
+   R = 'APPENDED';
+   WRITE FILE(ES) FROM(R);
+   CLOSE FILE(ES);
+   CALL LIST('UPDATED');
+
+LIST: PROCEDURE(WHAT);
+   DECLARE WHAT CHARACTER(*);
+   PUT SKIP LIST(WHAT);
+   OPEN FILE(ES) INPUT;
+   EOF = '0'B;
+   READ FILE(ES) INTO(V);
+   DO WHILE(^EOF);
+      PUT SKIP LIST('  [' || V || ']', LENGTH(V));
+      READ FILE(ES) INTO(V);
+   END;
+   CLOSE FILE(ES);
+END LIST;
+END VSAME;

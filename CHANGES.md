@@ -33,6 +33,14 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   lacks, rewrites and deletes as it goes.  (F)'s KEY ONCODEs
   (`tests/s370/regional.pli`, byte for byte (F)'s).  KEYED files on
   sequential data sets are still pli370's own form.
+- **VSAM.**  A RECORD file whose DD is a VSAM cluster is that cluster,
+  which (F) never had.  A KSDS is as an INDEXED data set: a load, a
+  scan, READ KEY, and by key READ, WRITE, REWRITE and DELETE, with the
+  same KEY ONCODEs.  An RRDS is as REGIONAL(1), its key a record's
+  number, from 1, and a slot without a record not found.  An ESDS is
+  a sequential file.  OUTPUT empties a REUSE cluster first
+  (`tests/s370/vsamk.pli`, `vsamr.pli`, `vsame.pli`; the clusters
+  from `tests/s370/vsamdef.jcl`).
 - **Margins.**  PLI370 reads columns 1 to 72 of each card, so that
   sequence numbers in 73-80 are passed by and decks written for PL/I
   (F) (from column 2) read as pli370's own do; PARM MARGINS(m,n)
@@ -43,9 +51,10 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 - **Faster decimal, strings and FLOAT.**  Against PL/I (F) now
   (`bench/results-2026-12-01.txt`): decimal 1.2 times slower, strings
   1.3 times faster, FLOAT with SQRT 1.5 times slower, an integer sieve
-  1.8 times faster (a DO with a BY of unknown sign branches on it).  A decimal result goes straight to its target, X = X + Y is
-  one AP, INDEX is assembler, SQRT (still correctly rounded) does less,
-  and a statement that can raise nothing stores no statement number.
+  1.8 times faster (a DO with a BY of unknown sign branches on it).
+  A decimal result goes straight to its target, X = X + Y is one AP,
+  INDEX is assembler, SQRT (still correctly rounded) does less, and a
+  statement that can raise nothing stores no statement number.
 
 Built with cc370 at e11b81c (1.6.4-dev; brazilofmux/cc370, a fork kept
 even with mvslovers') and its libc370:

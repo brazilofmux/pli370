@@ -397,14 +397,13 @@ So:
   is G's 8.7.1.2: any difference of size raises RECORD, a short V
   record into a longer variable too, where (F) is silent -- the
   variable's value is then undefined, and pli370 leaves it as it was.
-- The ONCODEs are (F)'s as measured, which pli's run time has the
-  other way round (21 for a record smaller than the variable): a fix
-  for the SLOW-32 side (`docs/FRONTEND-NOTES.md`).
-- A VARYING variable is a record of its whole storage, its length
-  halfword and its maximum length, as the compiler passes it; (F)
-  writes only its current characters and reads a record's length into
-  it.  Doing that needs the compiler to say a variable is VARYING: a
-  question for the SLOW-32 side, not taken yet.
+- The ONCODEs are (F)'s as measured, READ's too since pli `6c282594`
+  (it had them the other way round).
+- A scalar CHARACTER VARYING is a record of its current characters, as
+  in (F): pli's ruling at `6c282594`, which passes WRITE and REWRITE
+  the characters and their length and READ INTO a new entry,
+  `pli_read_into_var`; a record longer than the maximum raises RECORD
+  21, a shorter one does not.
 
 ## Rules from the SLOW-32 side
 

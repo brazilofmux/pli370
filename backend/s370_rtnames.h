@@ -219,6 +219,7 @@ static char *s370_rt_map[] = {
     "pli_rec_begin",     "PLIRBEG",
     "pli_read",          "PLIREAD",
     "pli_read_into",     "PLIRINTO",
+    "pli_read_into_var", "PLIRINTV",    /* pli370: a VARYING record (pli 6c282594) */
     "pli_read_set",      "PLIRSET",
     "pli_read_keyto",    "PLIRKEYT",
     "pli_write",         "PLIWRITE",

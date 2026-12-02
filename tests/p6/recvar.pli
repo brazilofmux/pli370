@@ -1,0 +1,39 @@
+ RECVAR: PROCEDURE OPTIONS(MAIN);
+    /* a CHARACTER VARYING record is its current characters: WRITE
+       writes them, READ INTO sets the length to the record's, and a
+       record longer than the maximum raises RECORD, the variable
+       left as it was */
+    DECLARE F FILE RECORD SEQUENTIAL;
+    DECLARE ONCODE BUILTIN;
+    DECLARE V CHARACTER(12) VARYING;
+    DECLARE S CHARACTER(4) VARYING;
+    DECLARE N FIXED BINARY(31);
+    DECLARE P POINTER;
+    DECLARE EOF BIT(1) INITIAL('0'B);
+    OPEN FILE(F) OUTPUT TITLE('VAR.SEQ');
+    V = 'ONE';
+    WRITE FILE(F) FROM(V);
+    V = '';
+    WRITE FILE(F) FROM(V);
+    V = 'TWELVE CHARS';
+    WRITE FILE(F) FROM(V);
+    V = 'AB';
+    WRITE FILE(F) FROM(V);
+    CLOSE FILE(F);
+    OPEN FILE(F) INPUT TITLE('VAR.SEQ');
+    READ FILE(F) SET(P) SIZETO(N);
+    PUT SKIP LIST('SIZE', N);
+    READ FILE(F) SET(P) SIZETO(N);
+    PUT SKIP LIST('SIZE', N);
+    CLOSE FILE(F);
+    ON ENDFILE(F) EOF = '1'B;
+    ON RECORD(F) PUT SKIP LIST('RECORD', ONCODE, '[' || S || ']');
+    OPEN FILE(F) INPUT TITLE('VAR.SEQ');
+    S = 'XY';
+    READ FILE(F) INTO(S);
+    DO WHILE(^EOF);
+       PUT SKIP LIST('[' || S || ']', LENGTH(S));
+       READ FILE(F) INTO(S);
+    END;
+    CLOSE FILE(F);
+ END RECVAR;

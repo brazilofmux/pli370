@@ -28,38 +28,3 @@ fort370's back end and its `f77_contract.h` were copied from SLOW-32 at
 pli; `s370/pli_s370_hir.h` supplies the first ones against fort370's
 fixed tables, and `backend/hir.h` has the two kinds (74 and 75 here,
 since fort370 gave 73 to `HI_FABS`).
-
-## A factored declaration loses FILE's attributes (2026-12-02, S4)
-
-`DECLARE (A, B) FILE RECORD SEQUENTIAL;` gives A and B no file
-attributes: the constant `pli_file_ref` is passed is 0, where
-`DECLARE A FILE RECORD SEQUENTIAL;` gives 66.  `merge_attr`
-(`src/pli_parse.h`, the factored attributes laid over each name's own)
-copies every field of the outer `Attr` but `fattrs`; the fix is
-`into->fattrs |= from->fattrs;` there.  A program so declared opens
-its files STREAM INPUT by G's defaults, and its first WRITE raises
-ERROR (ONCODE 1009, "a record statement on a file not open for
-RECORD").  Meanwhile `tests/s370/qsam.pli` declares its files one at
-a time.
-
-## RECORD's ONCODEs 21 and 22 are the wrong way round (2026-12-02, S4)
-
-PL/I (F), measured on TK5 (`tests/s370/qsam.pli` and a probe; the
-notes in `docs/PLAN.md`, S4): 21 when the record variable is smaller
-than the record, 22 when it is larger -- for READ INTO and for WRITE.
-`pli_read_into` (pli's `runtime/libpli.c`) raises 21 when the record
-is smaller than the variable and 22 when larger, and `impl.md`'s
-record I/O item says so; both want swapping.  pli370's own WRITE and
-REWRITE checks (runtime/port.py) give (F)'s already.  Meanwhile
-`tests/s370/qsam.pli` reads no record into a variable of another size.
-
-## A VARYING record variable (2026-12-02, S4; a question)
-
-`rec_target` (`src/pli_stmt.h`) passes a VARYING variable as its whole
-storage, the length halfword and the maximum length.  PL/I (F) writes
-only its current characters, and READ INTO one sets its length to the
-record's -- how a variable-length data set is read and written on MVS.
-To do the same the run time must know the variable is VARYING: a flag
-to `pli_write`, `pli_rewrite` and `pli_read_into`, or entries of their
-own.  G 8.7.1.2 holds a record to its variable's size, so this is a
-ruling for the SLOW-32 side to make, not taken here yet.

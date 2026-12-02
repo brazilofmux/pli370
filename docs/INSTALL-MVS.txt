@@ -205,12 +205,14 @@ of a variable the record cannot hold is written padded with blanks (F)
 or cut, and raises RECORD as (F) does: ONCODE 21 when the variable is
 smaller than the record, 22 when larger.  READ INTO a variable of
 another size than the record raises RECORD, as the standard has it --
-a short V record into a longer variable too, where (F) does not.
-INPUT and OUTPUT go a record at a time; an UPDATE file is held in
-storage while it is open, read at OPEN and written back at CLOSE (so
-give its DD DISP=OLD, not MOD).  A VARYING variable is a record of
-its whole storage, length halfword and all, not (F)'s current
-characters.
+a short V record into a longer variable too, where (F) does not --
+and leaves the variable as it was.  A CHARACTER VARYING variable (not
+in a structure or array) is a record of its current characters, as in
+(F): WRITE writes them, READ INTO sets its length to the record's, and
+only a record longer than its maximum raises RECORD (21).  INPUT and
+OUTPUT go a record at a time; an UPDATE file is held in storage while
+it is open, read at OPEN and written back at CLOSE (so give its DD
+DISP=OLD, not MOD).
 
 A KEYED file is not yet ISAM, BDAM or VSAM: its data set is pli370's
 own form, each record's key and data with their lengths, as a stream

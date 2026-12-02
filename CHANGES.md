@@ -14,8 +14,13 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   DD's or the label's; //DD * cards; data sets of any size, INPUT
   and OUTPUT a record at a time.  A WRITE or REWRITE the data set
   cannot hold raises RECORD with PL/I (F)'s ONCODEs
-  (`tests/s370/qsam.pli`, byte for byte (F)'s).  KEYED files are
-  still pli370's own form, until ISAM and BDAM.
+  (`tests/s370/qsam.pli`, byte for byte (F)'s), READ's as well.  A
+  CHARACTER VARYING variable is a record of its current characters,
+  as in (F).  KEYED files are still pli370's own form, until ISAM and
+  BDAM.
+- **The front end at pli `6c282594`**: a factored `DECLARE (A, B)
+  FILE ...` keeps its attributes; a structure's padding is zeroed, so
+  a record written from one is the same bytes each run.
 
 ## 2026-12-02 (built, not released)
 

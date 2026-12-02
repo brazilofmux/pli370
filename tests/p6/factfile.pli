@@ -1,0 +1,23 @@
+ FACTFILE: PROCEDURE OPTIONS(MAIN);
+    /* FILE's attributes factored over two names: RECORD reaches
+       both, so WRITE and READ need no OPEN attributes of their own */
+    DECLARE (A, B) FILE RECORD SEQUENTIAL;
+    DECLARE 1 R, 2 ID FIXED BINARY(31), 2 NAME CHARACTER(6);
+    DECLARE I FIXED BINARY(31);
+    DECLARE EOF BIT(1) INITIAL('0'B);
+    OPEN FILE(A) OUTPUT TITLE('FACT.SEQ');
+    DO I = 1 TO 3;
+       R.ID = I * 7;
+       R.NAME = 'REC' || SUBSTR('XYZ', I, 1);
+       WRITE FILE(A) FROM(R);
+    END;
+    CLOSE FILE(A);
+    ON ENDFILE(B) EOF = '1'B;
+    OPEN FILE(B) INPUT TITLE('FACT.SEQ');
+    READ FILE(B) INTO(R);
+    DO WHILE(^EOF);
+       PUT SKIP LIST(R.ID, R.NAME);
+       READ FILE(B) INTO(R);
+    END;
+    CLOSE FILE(B);
+ END FACTFILE;

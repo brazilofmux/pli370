@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `0d6d17b6` on 2026-12-01: its milestones P2
+the SLOW-32 tree's commit `6c282594` on 2026-12-02: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -28,8 +28,18 @@ run time (`pli_replicate`, here `PLIREPL`).  `tests/p7/beyond`,
 `tests/refuse.sh` checks the refusals here by pli's rule.  At
 `0d6d17b6`: ITERATE's block only in a loop with an ITERATE, so that a
 loop without one has its old shape (all 67 test sources an earlier
-compiler takes compile as they did before `64e02e7b`).
-`ref/slow32/libpli.c`, the run time's reference, is at `64e02e7b`
+compiler takes compile as they did before `64e02e7b`).  At `6c282594`
+(2026-12-02), what this side found with QSAM (S4): a factored FILE
+declaration keeps its attributes, RECORD's ONCODEs are (F)'s (21 the
+variable smaller than the record), and a scalar CHARACTER VARYING is a
+record of its current characters (READ INTO one is the new
+`pli_read_into_var`, here `PLIRINTV`); with them an AUTOMATIC
+structure's padding zeroed at block entry and ALLOCATE's storage by
+calloc, and a DEFINED base neither DEFINED nor BASED (G A14).
+`tests/p6/factfile`, `recvar` and `tests/refuse/defbased`, `defdef`
+came with it; the two p6 tests' DDs are this side's `.dd`.
+`ref/slow32/libpli.c`, the run time's reference, is at `6c282594`;
+before it at `64e02e7b`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
 for a decimal result past its precision), neither of which changed
 `pli/src/`; `tests/p2/power0.pli` and `tests/p4/fofl.pli` came with them.
@@ -132,7 +142,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `0d6d17b6`,
+The copied front end is byte-identical to its original at `6c282594`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -146,8 +156,8 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 4a0a734451be49b566c8500100e58b064c01ed3dab6af82dc8423132cf352ec9  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
 2e7f81db893804c1f53956c26ec15b26a9767822149677241bf9e64d0f34eecc  src/pli_lower.h
-31ac66f59d61f0d9439615f89524de08207c880df54a2cfe0ac74ed0041c1f64  src/pli_parse.h
-7c06d6cf383808c047fdbac58f8d7d8580ccae662c3d26daccefe9d354382315  src/pli_stmt.h
+2046755f32eec7499afd29a6454900908ccfe22b6e0c219cf4f75b8071017a29  src/pli_parse.h
+45b6f7d567d61d89679a8c2497fa906df77d9ad162ee54857edad3bc95c6286f  src/pli_stmt.h
 084de71d6668353087d49d0e90af8c40cdec94ee6204bc9d530a89f89c813b97  src/pli_walk.h
 33a04730828de10a9cc9b861595f3925ff1a49ec974a90e394f1e6ed9b0c59e4  src/pli.c
 ```

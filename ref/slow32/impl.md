@@ -7,14 +7,14 @@ is not decided yet.  "S/370" is pli370's answer where it differs.
 
 | G 1.5.2 | Item | SLOW-32 |
 |---|---|---|
-| 1 | Restrictions on the size of constructs | identifiers: no limit below 31; external names: 8 characters, the S/370 linkage editor's (checked on SLOW-32 too, so a program means the same on both); 15 dimensions |
+| 1 | Restrictions on the size of constructs | identifiers: no limit below 31; external names: no limit (pli370 maps one past 8 characters to `#` and seven base-36 digits of a hash of the name, the same in every compilation); 15 dimensions |
 | 2 | Case mapping of identifiers | identifiers are folded to upper case: `abc` and `ABC` are one name |
-| 3 | External names from identifiers | an external procedure, an exported one of a package and an EXTERNAL variable link by their names (8 characters at most); an internal procedure as `HOST.NAME`, a package's unexported one as `PACKAGE.NAME`, both local to the object; an EXTERNAL variable no INITIAL defines is a common symbol, the linker making one of all |
+| 3 | External names from identifiers | an external procedure, an exported one of a package and an EXTERNAL variable link by their names (on S/370, one past 8 characters by its hash); an internal procedure as `HOST.NAME`, a package's unexported one as `PACKAGE.NAME`, both local to the object; an EXTERNAL variable no INITIAL defines is a common symbol, the linker making one of all |
 | 10, 11 | UNSPEC | a variable's storage as it is in memory, from its first byte's high-order bit: on SLOW-32 a word's low-order byte first (little-endian); S/370's are big-endian |
 | 12 | Length of TIME and DATETIME | TIME is hhmmssttt, 9 characters; DATETIME yyyymmddhhmmssttt, 17 |
 | 13 | Extralingual characters | `$ @ #` are letters in identifiers (PL/I (F)'s); NOT is also `~` and `¬`, OR also `!` and `¦` |
 | 14 | Collating sequence | the target's character codes: ASCII on SLOW-32, EBCDIC on S/370 |
-| 17 | Default precisions | FIXED BINARY(15), FIXED DECIMAL(5,0), FLOAT BINARY(21), FLOAT DECIMAL(6) -- PL/I (F)'s |
+| 17 | Default precisions | FIXED BINARY(15), FIXED DECIMAL(5,0), FLOAT BINARY(21), FLOAT DECIMAL(6) -- PL/I (F)'s.  The base and scale are G's, not the implementation's: FIXED and BINARY where none of their kind is given (4.5.5.3 Step 2.1), so FIXED alone is FIXED BINARY(15) and DECIMAL(14) FIXED DECIMAL(14,0), where PL/I (F) and Iron Spring make FIXED alone FIXED DECIMAL(5,0) and DECIMAL(14) FLOAT |
 | 18 | Maximum precisions | FIXED BINARY 31, FIXED DECIMAL 15, FLOAT BINARY 53, FLOAT DECIMAL 16 -- PL/I (F)'s, so a program within them means the same there |
 | 19 | Precision of integer-type | FIXED BINARY(31): LENGTH, INDEX, SIGN and the like return it |
 | 20 | Accuracy and range of FLOAT | the machine's: IEEE single for FLOAT BINARY(p <= 21) and FLOAT DECIMAL(p <= 6), IEEE double past them (S/370: short and long hexadecimal); arithmetic at the result's size, the mathematical built-ins in double |
@@ -91,10 +91,12 @@ it.
 ## Conditions: choices within G
 
 - FIXEDOVERFLOW is optional in G (9.4.2 ARITHMETIC-RESULT Case 1.2,
-  9.6.1.2 Case 4.2: "optionally"); SLOW-32 does not raise it, and a
-  binary value past its precision wraps as the machine's word does.
-  pli370 raises it from S/370's fixed-point and decimal overflow
-  interrupts.
+  9.6.1.2 Case 4.2: "optionally").  A FIXED DECIMAL result past its
+  precision raises it (ONCODE 310) -- the classic (X/2)*(X/2) of a
+  FIXED DECIMAL(5), scale 20 in 15 digits -- as S/370's decimal
+  instructions do; a FIXED BINARY one does not on SLOW-32, and wraps
+  as the machine's word does.  pli370 raises both from S/370's
+  fixed-point and decimal overflow interrupts.
 - A CONVERSION ON-unit that returns normally with ONSOURCE as it was
   would, by G 9.6.1.7 Case 3.1.2, be entered again forever; pli raises
   ERROR, PL/I (F)'s ONCODE 3799, instead.
@@ -122,9 +124,15 @@ it.
 - A record dataset (G 1.5.2 items 38-40, 47) is, on the host, each
   record's length in four bytes (most significant first) and its bytes;
   a KEYED one has each record's key first, two bytes of length and the
-  characters.  A record's "size" (8.7.5.11) is its variable's storage;
+  characters.  A record's "size" (8.7.5.11) is its variable's storage,
+  but for a scalar CHARACTER VARYING, which is a record of its current
+  characters, as in PL/I (F): READ INTO one sets its length to the
+  record's, and RECORD (21) is raised only for a record longer than
+  its maximum (in a structure or array, a VARYING string is its whole
+  storage);
   READ INTO a variable of another size raises RECORD (ONCODE 21 when
-  the record is smaller, 22 when larger) and leaves the variable as it
+  the variable is smaller than the record, 22 when larger, as PL/I (F)
+  has them, measured on TK5 by pli370) and leaves the variable as it
   was.  Keys compare as characters, the shorter padded with blanks; a
   KEYED dataset is kept in key order, so KEYED SEQUENTIAL reads ascend.
   The dataset is held in memory while its file is open, read at OPEN
@@ -139,3 +147,28 @@ it.
   later token that is the name becomes the constant (a number, signed
   or not, or a string).
 
+
+## Beyond G
+
+pli takes some PL/I that is not Subset G (since P7, 2026-12-01).  The
+rule that keeps it one language: **another spelling of what G already
+has**, from full PL/I (X3.53-1976, G's parent) or IBM's compilers, and
+**nothing that changes what a G program means**.  G's own rules stay
+G's: a declaration's defaults are still 4.5.5.3's (FIXED BINARY, not
+IBM's DECIMAL), / between FIXED BINARY values is still refused, and a
+condition G does not have is not enabled by naming it.  `--strict`
+(pli and compile.sh) refuses all of it, each with the reason G gives;
+tests/refuse's `STRICT EXPECT:` tests hold both behaviours.
+
+| Taken | G's spelling | Meaning |
+|---|---|---|
+| `*PROCESS ...;` in column 1, `%PROCESS ...;` | none (a compiler's options) | ignored, the line kept for its number |
+| `DO FOREVER;` | `DO LOOP;` | the same |
+| `PUT (list);`, `GET (list);` | `PUT LIST (list);` | LIST understood when a data list follows PUT or GET at once; `PUT SKIP (n)` is still SKIP(n) |
+| `A, B, ... = e;` | one assignment each | full PL/I's: scalar targets' addresses, then e once, then each target its own conversion of it; an array or structure among them only with a constant e |
+| `ITERATE [label];` | a GO TO to a label on the group's END | to the END of the named iterative DO group, or the innermost one: its UNTIL, then its step; ITERATE of a non-iterative DO is refused |
+
+Not taken: what would be a feature rather than a spelling --
+SUBSCRIPTRANGE and the other conditions G lacks, PUT/GET DATA, a DO
+with several specifications, `+=` and its kin, built-ins G does not
+have.  Each needs its own ruling.

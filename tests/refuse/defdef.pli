@@ -1,0 +1,9 @@
+ /* EXPECT: the base is DEFINED, which a base may not be */
+ DEFDEF: PROCEDURE OPTIONS(MAIN);
+    /* G A14: a base-item is not DEFINED; three in a cycle once
+       sent the compiler round them until its stack ran out */
+    DECLARE A FIXED BINARY(15) DEFINED(C);
+    DECLARE B FIXED BINARY(15) DEFINED(A);
+    DECLARE C FIXED BINARY(15) DEFINED(B);
+    C = 0;
+ END DEFDEF;

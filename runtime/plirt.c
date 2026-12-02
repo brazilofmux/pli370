@@ -303,6 +303,7 @@ void pli_edit_char(char *dst, const char *ps, int n, const char *s, int sn, int 
 void pli_rec_begin(struct pli_file *f, int which, int line) __asm__("PLIRBEG");
 int pli_read(struct pli_file *f, const char *k, int kn, int haskey, int line) __asm__("PLIREAD");
 void pli_read_into(struct pli_file *f, void *dst, int n, int line) __asm__("PLIRINTO");
+void pli_read_into_var(struct pli_file *f, void *dst, int max, int line) __asm__("PLIRINTV");
 void *pli_read_set(struct pli_file *f) __asm__("PLIRSET");
 char *pli_read_keyto(struct pli_file *f, int *n) __asm__("PLIRKEYT");
 void pli_write(struct pli_file *f, const void *src, int n, const char *k, int kn, int haskey, int line) __asm__("PLIWRITE");
@@ -2464,7 +2465,8 @@ static void raise_error(const char *what, int line) {
  * STORAGE condition, whose standard action (P4) ends the program */
 void *pli_alloc(int n, int line) {
     void *p;
-    p = malloc((size_t)(n > 0 ? n : 1));
+    /* zeroed: a structure's padding is the same bytes each run */
+    p = calloc(1, (size_t)(n > 0 ? n : 1));
     if (!p) pli_raise(C_STORAGE, 454, line, NULL, "no storage for ALLOCATE");
     return p;
 }
@@ -3681,11 +3683,27 @@ void pli_read_into(struct pli_file *f, void *dst, int n, int line) {
     struct pli_rec *r;
     r = &f->rds->r[f->rpos];
     if (r->len != n) {
-        raise_io_key(f, IO_RECORD, r->len < n ? 21 : 22, line, r->key, r->klen,
+        raise_io_key(f, IO_RECORD, r->len > n ? 21 : 22, line, r->key, r->klen,
                      r->len < n ? "the record is smaller than the variable" : "the record is larger than the variable");
         return;
     }
     memcpy(dst, r->data, (size_t)n);
+}
+
+/* READ INTO a CHARACTER VARYING: the record is its new value, and its
+ * length the record's; one longer than the maximum length raises
+ * RECORD 21 (the variable smaller), the variable left as it was */
+void pli_read_into_var(struct pli_file *f, void *dst, int max, int line) {
+    struct pli_rec *r;
+    unsigned short n;
+    r = &f->rds->r[f->rpos];
+    if (r->len > max) {
+        raise_io_key(f, IO_RECORD, 21, line, r->key, r->klen, "the record is longer than the VARYING string's maximum");
+        return;
+    }
+    n = (unsigned short)r->len;
+    memcpy(dst, &n, 2);
+    memcpy((char *)dst + 2, r->data, (size_t)r->len);
 }
 
 /* READ SET: the record in an allocated buffer (Case 5.2) */

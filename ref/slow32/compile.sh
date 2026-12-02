@@ -5,6 +5,11 @@
 # .s -> slow32asm; then s32-ld with libpli and the MMIO libc.  The output
 # is named for the first source unless -o names it.
 # Run the result with tools/dbt/slow32-dbt or tools/emulator/slow32.
+# A block's AUTOMATIC storage is in its frame, arrays and all, so the
+# stack is 16 MB, not the linker's 64 KB: a sieve of 200,000 words is an
+# ordinary PL/I program (the DBT does not check the stack's lower bound,
+# and ran such programs over whatever lay below it; the interpreter
+# faults).
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -13,11 +18,13 @@ ROOT="$(cd "$HERE/.." && pwd)"
 : "${S32_AS:=$ROOT/tools/assembler/slow32asm}"
 : "${S32_LD:=$ROOT/tools/linker/s32-ld}"
 : "${S32_RT:=$ROOT/runtime}"
-USAGE="usage: compile.sh prog.pli [more.pli ...] [-o prog.s32x]"
-srcs=(); out=""
+USAGE="usage: compile.sh [--strict] prog.pli [more.pli ...] [-o prog.s32x]"
+# --strict: Subset G alone, refusing what pli takes beyond it
+srcs=(); out=""; strict=()
 while [ $# -gt 0 ]; do
     case "$1" in
         -o) [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }; out="$2"; shift ;;
+        --strict) strict=(--strict) ;;
         *.pli|*.pl1|*.PLI|*.PL1) srcs+=("$1") ;;
         *) echo "compile.sh: what is $1?" >&2; exit 2 ;;
     esac
@@ -31,10 +38,10 @@ trap 'rm -rf "${W:?}"' EXIT
 objs=(); i=0
 for src in "${srcs[@]}"; do
     o="$W/$i"; i=$((i + 1))
-    "$S32_PLI" "$src" "$o.s"
+    "$S32_PLI" ${strict[@]+"${strict[@]}"} "$src" "$o.s"
     "$S32_AS" "$o.s" "$o.s32o" >"$o.log" 2>&1 || { cat "$o.log" >&2; exit 1; }
     objs+=("$o.s32o")
 done
-"$S32_LD" -o "$out" --mmio 64K "$S32_RT/crt0.s32o" "${objs[@]}" "$S32_LIBPLI" \
+"$S32_LD" -o "$out" --mmio 64K --stack-size 16M "$S32_RT/crt0.s32o" "${objs[@]}" "$S32_LIBPLI" \
     "$S32_RT/libc_mmio.s32a" "$S32_RT/libs32.s32a" >"$W/ld.log" 2>&1 || { cat "$W/ld.log" >&2; exit 1; }
 echo "$out"

@@ -1,0 +1,7 @@
+ /* EXPECT: the base is BASED, which a base may not be */
+ DEFBASED: PROCEDURE OPTIONS(MAIN);
+    /* G A14: a base-item is not BASED */
+    DECLARE P POINTER, X FIXED BINARY(15) BASED(P);
+    DECLARE Y FIXED BINARY(15) DEFINED(X);
+    Y = 1;
+ END DEFBASED;

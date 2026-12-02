@@ -1256,6 +1256,17 @@ static void emit_return(int v) {
 
 static void init_auto_one(Sym *s, int idx, Ast *item, void *cx);
 
+/* the bytes of one element of a structure its members hold, padding
+ * between them left out */
+static int member_bytes(Sym *st) {
+    Sym *m;
+    int n;
+    n = 0;
+    for (m = st->members; m; m = m->sib)
+        n += (m->ty.k == TK_STRUCT ? member_bytes(m) : ty_bytes(m->ty)) * sym_nelem(m);
+    return n;
+}
+
 /* a structure's members' INITIAL (not in arrays of structures) */
 static void init_auto_members(Sym *st) {
     Sym *m;
@@ -1316,7 +1327,14 @@ static void block_init(Blk *b) {
         n = n - 1;
         s = v[n];
         if (s->kind != SK_VAR || s->sc != SC_AUTO) continue;
-        if (s->ty.k == TK_STRUCT) { init_auto_members(s); continue; }
+        if (s->ty.k == TK_STRUCT) {
+            /* padding zeroed, so a record or UNSPEC of the structure
+             * is the same bytes each run */
+            if (!s->dyn && member_bytes(s) < s->size)
+                call3("pli_fill", base_addr(s), iconst(sym_bytes(s)), iconst(0));
+            init_auto_members(s);
+            continue;
+        }
         if (s->dyn || s->dynlen) dyn_var(s);
         if (s->ty.k == TK_AREA) {
             /* an area begins empty (G 7.3) */
@@ -2542,9 +2560,16 @@ static void w_assign_many(Ast *s) {
 
 /* a record's variable: its address and bytes (8.7.5.11 EVALUATE-SIZE:
  * its storage) */
-static int rec_target(Ast *r, int *addr, int *size) {
+/* A record's variable: its address and size (G 8.7.5.11's size, which
+ * is ours to say).  A scalar CHARACTER VARYING is a record of its
+ * current characters, as PL/I (F)'s is -- how a variable-length dataset
+ * is read and written on MVS: *var is set, *addr is the variable (its
+ * length halfword) and *size its maximum length.  In a structure or an
+ * array a VARYING string is its whole storage, as the rest is. */
+static int rec_target(Ast *r, int *addr, int *size, int *var) {
     Sym *s;
     PTy t;
+    *var = 0;
     if ((s = whole_struct(r)) != NULL) { *addr = base_addr(s); *size = iconst(sym_bytes(s)); return 1; }
     if ((s = whole_array(r)) != NULL) {
         *addr = agg_begin(s);
@@ -2553,6 +2578,11 @@ static int rec_target(Ast *r, int *addr, int *size) {
         return 1;
     }
     if (!ref_addr(r, addr, &t, &s)) { w_error("a record's variable is a variable"); return 0; }
+    if (t.k == TK_CHAR && t.var) {
+        *var = 1;
+        *size = t.len < 0 ? s->lenv : iconst(t.len);
+        return 1;
+    }
     if (t.k == TK_CHAR && t.len < 0) *size = s->ty.var ? addi(s->lenv, 2) : s->lenv;
     else *size = iconst(ty_bytes(t));
     return 1;
@@ -2591,7 +2621,9 @@ static void w_record(Ast *s) {
         if (s->y) {
             int addr;
             int size;
-            if (rec_target(s->y, &addr, &size)) call4("pli_read_into", f, addr, size, iconst(s->line));
+            int var;
+            if (rec_target(s->y, &addr, &size, &var))
+                call4(var ? "pli_read_into_var" : "pli_read_into", f, addr, size, iconst(s->line));
         }
         if (s->z) {
             int addr;
@@ -2634,9 +2666,19 @@ static void w_record(Ast *s) {
     if (s->k == S_WRITE || s->k == S_REWRITE) {
         int addr;
         int size;
+        int var;
         addr = iconst(0);
         size = iconst(0);
-        if (s->y && !rec_target(s->y, &addr, &size)) return;
+        if (s->y && !rec_target(s->y, &addr, &size, &var)) return;
+        if (s->y && var) {
+            /* a VARYING string: its current characters */
+            Val cv;
+            PTy vt;
+            vt = ty_char(-1, 1);
+            cv = load_at(addr, vt, NULL);
+            addr = cv.v;
+            size = cv.len;
+        }
         a[0] = f; a[1] = addr; a[2] = size;
         if (s->k == S_WRITE) {
             a[3] = k.v; a[4] = k.len; a[5] = iconst(haskey); a[6] = iconst(s->line);
@@ -2925,6 +2967,16 @@ static int defined_addr(Sym *s) {
     if (!r) { w_error("DEFINED needs a base reference"); return iconst(0); }
     save = cur_env;
     cur_env = s->blk;
+    /* a <base-item> is neither DEFINED nor BASED (G A14), which also
+     * keeps a cycle of DEFINED names from being followed forever */
+    bs = resolve(r);
+    if (bs && (major_of(bs)->sc == SC_DEFINED || major_of(bs)->sc == SC_BASED)) {
+        cur_env = save;
+        sprintf(m, "%s DEFINED %s: the base is %s, which a base may not be (G A14)", s->name, bs->name,
+                major_of(bs)->sc == SC_DEFINED ? "DEFINED" : "BASED");
+        w_error(m);
+        return iconst(0);
+    }
     bs = NULL;
     addr = -1;
     if ((bs = whole_struct(r)) != NULL || (bs = whole_array(r)) != NULL) addr = base_addr(bs);

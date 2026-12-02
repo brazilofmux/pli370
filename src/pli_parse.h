@@ -883,6 +883,7 @@ static void merge_attr(Attr *into, Attr *from) {
     if (from->defref) into->defref = from->defref;
     if (from->value) into->value = from->value;
     if (from->offarea) into->offarea = from->offarea;
+    into->fattrs |= from->fattrs;
     if (from->pic) into->pic = from->pic;
     if (from->refer) { into->refer = from->refer; into->referx = from->referx; into->referk = from->referk; }
     if (from->hasdesc) { into->desc = from->desc; into->ndesc = from->ndesc; into->hasdesc = 1; }

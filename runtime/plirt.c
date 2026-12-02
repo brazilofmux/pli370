@@ -147,6 +147,10 @@ struct pli_file {
     char rec[256];
     int recn;
     int reccc;      /* its carriage control; 0 the file's first line */
+    /* pli370: a record file's data set (runtime/port.py) */
+    int qsam;       /* 1 INPUT, 2 OUTPUT, 3 UPDATE; 0 KEYED, or not RECORD */
+    char *qbuf;     /* a record as libc370 has it, its RDW and all */
+    int qcap;
 };
 
 /* a record dataset in memory: its records, in order (a keyed one in
@@ -441,8 +445,16 @@ static const char *dataset_path(const char *title) {
     return dd;
 }
 
+static int qsam_begin(struct pli_file *f, int a);
+static void qsam_next(struct pli_file *f, int line);
+static void qsam_write(struct pli_file *f, const char *src, int n, int line);
+static void qsam_check(struct pli_file *f, int n, int line);
+static int qsam_load(struct pli_file *f);
+static void qsam_save(struct pli_file *f);
+
 static void *open_dataset(const char *title, int attrs) {
     title = dataset_path(title);
+    if ((attrs & F_RECORD) && !(attrs & F_KEYED)) return fopen(title, (attrs & F_OUTPUT) ? "wb,record" : "rb,record");
     if (attrs & F_RECORD) return fopen(title, (attrs & F_INPUT) ? "rb" : (attrs & F_UPDATE) ? "r+b" : "wb");
     return fopen(title, (attrs & F_INPUT) ? "r" : "w");
 }
@@ -500,8 +512,9 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
         f->rds = calloc(1, sizeof(struct pli_recds));
         if (!f->rds) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
         f->rpos = -1;
-        f->rdirty = (a & F_OUTPUT) != 0;
-        if (!(a & F_OUTPUT) && !rec_load(f)) {
+        qsam_begin(f, a);
+        f->rdirty = (a & F_OUTPUT) != 0 && f->qsam != 2;
+        if (!(a & F_OUTPUT) && f->qsam != 1 && !rec_load(f)) {
             fclose((FILE *)f->fp);
             f->fp = NULL;
             return 0;
@@ -3390,9 +3403,136 @@ static void rec_add(struct pli_recds *d, int at, const char *key, int klen, cons
     d->n = d->n + 1;
 }
 
+/* pli370: a record file's data set as MVS has it (S4) */
+#define Q_TYPE(f) (((FILE *)(f)->fp)->recfm & _FILE_RECFM_TYPE)
+
+static int qsam_begin(struct pli_file *f, int a) {
+    FILE *fp;
+    fp = (FILE *)f->fp;
+    f->qsam = 0;
+    f->qbuf = NULL;
+    if ((a & F_KEYED) || fp == stdin || fp == stdout) return 1;
+    f->qsam = (a & F_INPUT) ? 1 : (a & F_OUTPUT) ? 2 : 3;
+    f->qcap = fp->lrecl > fp->blksize ? fp->lrecl : fp->blksize;
+    if (f->qcap < 8) f->qcap = 8;
+    f->qbuf = malloc((size_t)f->qcap + 8);
+    if (!f->qbuf) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
+    return 1;
+}
+
+/* the most data a record holds */
+static int qsam_max(struct pli_file *f) {
+    FILE *fp;
+    fp = (FILE *)f->fp;
+    if (Q_TYPE(f) == _FILE_RECFM_F) return fp->lrecl;
+    if (Q_TYPE(f) == _FILE_RECFM_V) return fp->lrecl - 4;
+    return fp->blksize ? fp->blksize : fp->lrecl;
+}
+
+/* RECORD's ONCODE for a record of n bytes, as PL/I (F) raises it: 21
+ * the variable smaller than the record, 22 larger; 0 when it fits */
+static int qsam_fit(struct pli_file *f, int n) {
+    int max;
+    max = qsam_max(f);
+    if (n > max) return 22;
+    if (Q_TYPE(f) == _FILE_RECFM_F && n < max) return 21;
+    return 0;
+}
+
+static void qsam_check(struct pli_file *f, int n, int line) {
+    int c;
+    c = qsam_fit(f, n);
+    if (c) raise_io(f, IO_RECORD, c, line, c == 21 ? "the variable is smaller than the record" : "the variable is larger than the record");
+}
+
+/* one record out, padded (F) or cut to what the data set holds; 0 when
+ * libc370 could not write it */
+static int qsam_emit(struct pli_file *f, const char *data, int n) {
+    int max;
+    int len;
+    int w;
+    max = qsam_max(f);
+    len = n < max ? n : max;
+    if (len < 0) len = 0;
+    if (Q_TYPE(f) == _FILE_RECFM_V) {
+        f->qbuf[0] = (char)((len + 4) >> 8);
+        f->qbuf[1] = (char)((len + 4) & 255);
+        f->qbuf[2] = 0;
+        f->qbuf[3] = 0;
+        memcpy(f->qbuf + 4, data, (size_t)len);
+        w = len + 4;
+    } else if (Q_TYPE(f) == _FILE_RECFM_F) {
+        memcpy(f->qbuf, data, (size_t)len);
+        memset(f->qbuf + len, ' ', (size_t)(max - len));
+        w = max;
+    } else if (len == 0) {
+        f->qbuf[0] = ' ';           /* libc370 writes no empty block */
+        w = 1;
+    } else {
+        memcpy(f->qbuf, data, (size_t)len);
+        w = len;
+    }
+    return fwrite(f->qbuf, 1, (size_t)w, (FILE *)f->fp) != 0;
+}
+
+/* WRITE to an OUTPUT file: the record written at once */
+static void qsam_write(struct pli_file *f, const char *src, int n, int line) {
+    f->rpos = -1;
+    if (!qsam_emit(f, src, n)) { raise_io(f, IO_TRANSMIT, 41, line, "the record cannot be written"); return; }
+    qsam_check(f, n, line);
+}
+
+/* one record in, its data appended to the file's records; 0 at the end */
+static int qsam_read1(struct pli_file *f) {
+    size_t r;
+    r = fread(f->qbuf, 1, (size_t)f->qcap, (FILE *)f->fp);
+    if (r == 0) return 0;
+    if (Q_TYPE(f) == _FILE_RECFM_V) {
+        if (r < 4) r = 4;
+        rec_add(f->rds, f->rds->n, NULL, 0, f->qbuf + 4, (int)r - 4);
+    } else rec_add(f->rds, f->rds->n, NULL, 0, f->qbuf, (int)r);
+    return 1;
+}
+
+/* READ of an INPUT file: the record before let go, the next one the
+ * file's only record (none at the end, and pli_read raises ENDFILE) */
+static void qsam_next(struct pli_file *f, int line) {
+    struct pli_recds *d;
+    int i;
+    d = f->rds;
+    for (i = 0; i < d->n; i++) { free(d->r[i].key); free(d->r[i].data); }
+    d->n = 0;
+    f->rpos = -1;
+    if (!qsam_read1(f) && ferror((FILE *)f->fp))
+        raise_io(f, IO_TRANSMIT, 40, line, "the record cannot be read");
+}
+
+/* UPDATE: every record, at OPEN */
+static int qsam_load(struct pli_file *f) {
+    while (qsam_read1(f)) ;
+    return !ferror((FILE *)f->fp);
+}
+
+/* UPDATE: written back whole at CLOSE (RECORD was raised as each
+ * statement left a record the data set cannot hold) */
+static void qsam_save(struct pli_file *f) {
+    struct pli_recds *d;
+    int i;
+    d = f->rds;
+    fclose((FILE *)f->fp);
+    f->fp = fopen(dataset_path(f->title), "wb,record");
+    if (!f->fp) { pli_raise(C_ERROR, 1011, io_line, NULL, "the dataset cannot be written back"); return; }
+    for (i = 0; i < d->n; i++)
+        if (!qsam_emit(f, d->r[i].data, d->r[i].len)) {
+            raise_io(f, IO_TRANSMIT, 41, io_line, "the record cannot be written");
+            return;
+        }
+}
+
 static int rec_load(struct pli_file *f) {
     FILE *fp;
     int keyed;
+    if (f->qsam) return qsam_load(f);
     fp = (FILE *)f->fp;
     keyed = (f->oattrs & F_KEYED) != 0;
     for (;;) {
@@ -3421,6 +3561,7 @@ static void rec_save(struct pli_file *f) {
     FILE *fp;
     int i;
     struct pli_recds *d;
+    if (f->qsam) { qsam_save(f); return; }
     d = f->rds;
     fp = (FILE *)f->fp;
     if (!fp || !d) return;
@@ -3443,6 +3584,8 @@ static void rec_save(struct pli_file *f) {
 
 static void rec_free(struct pli_file *f) {
     int i;
+    free(f->qbuf);
+    f->qbuf = NULL;
     if (!f->rds) return;
     for (i = 0; i < f->rds->n; i++) { free(f->rds->r[i].key); free(f->rds->r[i].data); }
     free(f->rds->r);
@@ -3525,6 +3668,7 @@ int pli_read(struct pli_file *f, const char *k, int kn, int haskey, int line) {
         f->rpos = at;
     } else {
         if (!(f->oattrs & F_SEQUENTIAL)) { pli_raise(C_ERROR, 1009, line, NULL, "READ without KEY on a DIRECT file"); return -1; }
+        if (f->qsam == 1) qsam_next(f, line);
         if (f->rpos + 1 >= d->n) { f->rpos = d->n; raise_io(f, IO_ENDFILE, 70, line, NULL); return -1; }
         f->rpos = f->rpos + 1;
     }
@@ -3581,10 +3725,12 @@ void pli_write(struct pli_file *f, const void *src, int n, const char *k, int kn
         rec_add(d, at, k, kn, (const char *)src, n);
         f->rpos = at;
     } else {
+        if (f->qsam == 2) { qsam_write(f, (const char *)src, n, line); return; }
         rec_add(d, d->n, NULL, 0, (const char *)src, n);
         f->rpos = d->n - 1;
     }
     f->rdirty = 1;
+    if (f->qsam == 3) qsam_check(f, n, line);
 }
 
 /* REWRITE (8.7.3.2): the key's record, or the one last read */
@@ -3612,6 +3758,7 @@ void pli_rewrite(struct pli_file *f, const void *src, int n, int hasfrom, const 
         memcpy(r->data, f->rbuf, (size_t)r->len);
     }
     f->rdirty = 1;
+    if (f->qsam == 3 && hasfrom) qsam_check(f, n, line);
 }
 
 /* DELETE (8.7.4.2): the key's record, or the one last read */

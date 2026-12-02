@@ -1,0 +1,113 @@
+ /* QSAM: record files are MVS's data sets, their DCBs the DD's */
+ QSAM: PROCEDURE OPTIONS(MAIN);
+    DECLARE ONCODE BUILTIN;
+    DECLARE FF FILE RECORD SEQUENTIAL;
+    DECLARE VV FILE RECORD SEQUENTIAL;
+    DECLARE BIG FILE RECORD SEQUENTIAL;
+    DECLARE CARDS FILE RECORD SEQUENTIAL;
+    DECLARE C40 CHARACTER(40), C80 CHARACTER(80), C90 CHARACTER(90);
+    DECLARE 1 R,
+              2 ID FIXED BINARY(31),
+              2 NAME CHARACTER(8);
+    DECLARE EOF BIT(1);
+    DECLARE (I, N, S) FIXED BINARY(31);
+    DECLARE OC FIXED BINARY(15);
+    /* ONCODE through a FIXED BINARY(15): (F)'s, so the lists agree */
+    ON RECORD(FF) BEGIN;
+       OC = ONCODE;
+       PUT SKIP LIST('RECORD FF', OC);
+    END;
+    ON RECORD(VV) BEGIN;
+       OC = ONCODE;
+       PUT SKIP LIST('RECORD VV', OC);
+    END;
+    /* FB 80: a short record padded, a long one cut, RECORD for both */
+    C80 = 'ONE';
+    C40 = 'TWO';
+    C90 = 'THREE';
+    C90 = SUBSTR(C90, 1, 70) || 'ABCDEFGHIJKLMNOPQRST';
+    OPEN FILE(FF) OUTPUT;
+    WRITE FILE(FF) FROM(C80);
+    WRITE FILE(FF) FROM(C40);
+    WRITE FILE(FF) FROM(C90);
+    C80 = 'FOUR';
+    WRITE FILE(FF) FROM(C80);
+    CLOSE FILE(FF);
+    OPEN FILE(FF) INPUT;
+    EOF = '0'B;
+    ON ENDFILE(FF) EOF = '1'B;
+    READ FILE(FF) INTO(C80);
+    DO WHILE(^EOF);
+       PUT SKIP LIST('FF [' || SUBSTR(C80, 1, 6) || '] ['
+          || SUBSTR(C80, 36, 10) || '] ['
+          || SUBSTR(C80, 71, 10) || ']');
+       READ FILE(FF) INTO(C80);
+    END;
+    CLOSE FILE(FF);
+    /* VB 84: each record its own length, one past 80 cut */
+    OPEN FILE(VV) OUTPUT;
+    DO I = 1 TO 3;
+       R.ID = I * 100;
+       R.NAME = 'ITEM' || SUBSTR('ABC', I, 1);
+       WRITE FILE(VV) FROM(R);
+    END;
+    WRITE FILE(VV) FROM(C90);
+    CLOSE FILE(VV);
+    OPEN FILE(VV) INPUT;
+    DO I = 1 TO 3;
+       READ FILE(VV) INTO(R);
+       PUT SKIP LIST(R.ID, R.NAME);
+    END;
+    READ FILE(VV) INTO(C80);
+    PUT SKIP LIST('VV [' || SUBSTR(C80, 1, 6) || '] ['
+       || SUBSTR(C80, 71, 10) || ']');
+    EOF = '0'B;
+    ON ENDFILE(VV) EOF = '1'B;
+    READ FILE(VV) INTO(R);
+    PUT SKIP LIST('VV ENDFILE', EOF);
+    CLOSE FILE(VV);
+    /* UPDATE: the second record rewritten */
+    OPEN FILE(VV) UPDATE;
+    READ FILE(VV) INTO(R);
+    READ FILE(VV) INTO(R);
+    R.NAME = 'CHANGED';
+    REWRITE FILE(VV) FROM(R);
+    CLOSE FILE(VV);
+    OPEN FILE(VV) INPUT;
+    DO I = 1 TO 3;
+       READ FILE(VV) INTO(R);
+       PUT SKIP LIST(R.ID, R.NAME);
+    END;
+    CLOSE FILE(VV);
+    /* many records, a block of a hundred at a time */
+    OPEN FILE(BIG) OUTPUT;
+    R.NAME = 'BIG';
+    DO I = 1 TO 5000;
+       R.ID = I;
+       WRITE FILE(BIG) FROM(R);
+    END;
+    CLOSE FILE(BIG);
+    OPEN FILE(BIG) INPUT;
+    N = 0;
+    S = 0;
+    EOF = '0'B;
+    ON ENDFILE(BIG) EOF = '1'B;
+    READ FILE(BIG) INTO(R);
+    DO WHILE(^EOF);
+       N = N + 1;
+       S = S + R.ID;
+       READ FILE(BIG) INTO(R);
+    END;
+    PUT SKIP LIST('BIG', N, S);
+    CLOSE FILE(BIG);
+    /* cards the job wrote: DD * */
+    OPEN FILE(CARDS) INPUT;
+    EOF = '0'B;
+    ON ENDFILE(CARDS) EOF = '1'B;
+    READ FILE(CARDS) INTO(C80);
+    DO WHILE(^EOF);
+       PUT SKIP LIST('CARD [' || SUBSTR(C80, 1, 24) || ']');
+       READ FILE(CARDS) INTO(C80);
+    END;
+    CLOSE FILE(CARDS);
+ END QSAM;

@@ -14,7 +14,8 @@ through jcl/PLICLG.jcl, with no host in the loop but to submit the job
    program -- its source //PLI.SYSIN DD *, the .inc files beside it a
    PDS at //PLI.SYSLIB if it has %INCLUDE, the sources its first line
    names (/* WITH: ... */, in lib/) compiled and assembled first and
-   linked after it, its INPUT //GO.SYSIN, the DD names its PROG.dd lists
+   linked after it, its INPUT //GO.SYSIN, the DDs its PROG.dd gives
+   (tools/run370.py's dd_specs)
    as scratch data sets, and GO's SYSPRINT and SYSTERM to data sets
    that marker steps print, as tools/run370.py prints them;
 3. DIR/NAME.out, .gout, .SYSTERM and .rc as tools/run370.py writes them,
@@ -132,8 +133,7 @@ def main():
             if os.path.exists(os.path.join(out, name + f)): os.remove(os.path.join(out, name + f))
         lines = open(src).read().splitlines()
         if any(len(l) > 80 for l in lines): sys.exit(f'clg370.py: {src}: a line past column 80')
-        ddf = os.path.splitext(src)[0] + '.dd'
-        dds = [d.upper() for d in open(ddf).read().split()] if os.path.exists(ddf) else []
+        dds = r3.dd_jcl(src, r3.dd_specs(src), k, 'GO.')
         runs.append((k, name, src))
         # %INCLUDE's texts: the .inc files beside the program, a PDS at
         # //PLI.SYSLIB, each a member named for its file (DEFS.inc DEFS)
@@ -185,9 +185,7 @@ def main():
         jcl += f"//GO.SYSTERM DD DSN=&&TRM{k},DISP=(OLD,PASS)\n"
         if inp:
             jcl += "//GO.SYSIN DD *\n" + ''.join(l[:80] + '\n' for l in open(inp).read().splitlines()) + "/*\n"
-        for j, dn in enumerate(dds):
-            jcl += (f"//GO.{dn} DD DSN=&&D{k}X{j},DISP=(NEW,DELETE),UNIT=SYSDA,\n"
-                    f"//            SPACE=(CYL,(1,1)),DCB=({vb})\n")
+        jcl += dds
         jcl += r3.mark_jcl(f'B{k}', f'{MARK} BEGIN {name}====')
         jcl += print_jcl(f'PO{k}', f'&&OUT{k}')
         jcl += r3.mark_jcl(f'E{k}', f'{MARK} END {name}====')

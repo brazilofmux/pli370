@@ -192,13 +192,30 @@ those; a call into PL/I from another compiler's code is not supported.
               most (TITLE('RECS.SEQ') is //GO.RECSSEQ).  Two files
               whose names agree in those eight characters share a DD.
 
-A STREAM file is text: each line a record.  A RECORD file's data set
-is pli370's own form, written at CLOSE: each record's length in four
-bytes and its bytes, and for a KEYED file the key before it, as a
-stream of bytes through the C library; the tests give such a data set
-RECFM=VB, LRECL=255, BLKSIZE=3120.  Only pli370 reads it back: it is
-not one MVS record a PL/I record, and it is not ISAM, BDAM or VSAM.
-The file is held in storage while it is open, read at OPEN.
+A STREAM file is text: each line a record.
+
+A RECORD file that is not KEYED is the DD's data set, sequential (QSAM,
+PL/I (F)'s CONSECUTIVE), a READ or WRITE one record of it: any data set
+another program wrote, //DD * cards among them, and data sets any
+program can read.  The DCB is the DD's or the data set's label; a new
+data set whose DD gives none is RECFM=VB, LRECL=136, BLKSIZE=32760.
+A record is its data: an F record LRECL bytes, a V record without its
+RDW (LRECL-4 bytes at most), a U record its block.  A WRITE or REWRITE
+of a variable the record cannot hold is written padded with blanks (F)
+or cut, and raises RECORD as (F) does: ONCODE 21 when the variable is
+smaller than the record, 22 when larger.  READ INTO a variable of
+another size than the record raises RECORD, as the standard has it --
+a short V record into a longer variable too, where (F) does not.
+INPUT and OUTPUT go a record at a time; an UPDATE file is held in
+storage while it is open, read at OPEN and written back at CLOSE (so
+give its DD DISP=OLD, not MOD).  A VARYING variable is a record of
+its whole storage, length halfword and all, not (F)'s current
+characters.
+
+A KEYED file is not yet ISAM, BDAM or VSAM: its data set is pli370's
+own form, each record's key and data with their lengths, as a stream
+of bytes through the C library (the tests give it RECFM=VB, LRECL=255,
+BLKSIZE=3120), held in storage while the file is open.
 
 Characters are EBCDIC, as Hercules' default code page gives them to the
 card reader and the printers.  NOT is X'5F' (¬ on a 3270 of code page

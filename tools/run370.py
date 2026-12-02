@@ -3,8 +3,12 @@
 
     python3 -I tools/run370.py [--out DIR] PROG.pli[:INPUT] ...
 
-A PROG.dd beside a program names DD names that get a scratch data set
-each (VB 255): a TITLE is a DD name on MVS.
+A PROG.dd beside a program gives its GO step DDs (dd_specs): a TITLE is
+a DD name on MVS.  A line of names gives each a scratch data set, VB
+255; a line `NAME RECFM=FB,LRECL=80,BLKSIZE=800` a scratch data set with
+that DCB; a line `NAME <FILE` the cards of FILE, beside the program, as
+//NAME DD *.  `run370.py --dd-cards PROG.pli` prints them as DD cards
+(PLFDD for tools/plfrun, so PL/I (F) runs with the same).
 
 Each program is compiled by out/pli (the S/370 build), assembled by
 as370 and linked by cc370 with the run time (out/rt, `make runtime`)
@@ -133,6 +137,38 @@ def hex_cards(data):
     h = data.hex().upper()
     return '\n'.join(h[i:i+64] for i in range(0, len(h), 64)) + '\n'
 
+def dd_specs(src):
+    """PROG.dd's DDs: (NAME, None) a scratch VB 255 data set, (NAME,
+    'RECFM=...') one with that DCB, (NAME, '<FILE') FILE's cards"""
+    ddf = os.path.splitext(src)[0] + '.dd'
+    specs = []
+    if not os.path.exists(ddf): return specs
+    for line in open(ddf).read().splitlines():
+        t = line.split()
+        if not t or t[0].startswith('#'): continue
+        if len(t) == 2 and (t[1].startswith('RECFM=') or t[1].startswith('<')):
+            specs.append((t[0].upper(), t[1]))
+        else:
+            specs += [(w.upper(), None) for w in t]
+    return specs
+
+
+def dd_jcl(src, specs, k, step=''):
+    """the DD cards of dd_specs, STEP. before each name (GO. in a
+    procedure); data set names &&T<k>X<i>"""
+    jcl = ''
+    for i, (dn, arg) in enumerate(specs):
+        name = step + dn
+        if arg and arg.startswith('<'):
+            cards = open(os.path.join(os.path.dirname(src), arg[1:])).read().splitlines()
+            jcl += f"//{name:<8} DD *\n" + ''.join(l[:80] + '\n' for l in cards) + "/*\n"
+        else:
+            jcl += (f"//{name:<8} DD DSN=&&T{k}X{i},DISP=(NEW,DELETE),UNIT=SYSDA,\n"
+                    f"//            SPACE=(CYL,(1,1)),\n"
+                    f"//            DCB=({arg or 'RECFM=VB,LRECL=255,BLKSIZE=3120'})\n")
+    return jcl
+
+
 def install_jcl(k, name, out):
     """steps that put work/NAME.xmit on the guest as load library
     HERC01.PLI370.L<k>"""
@@ -184,6 +220,10 @@ def main():
     while args:
         a = args.pop(0)
         if a == '--out': out = args.pop(0)
+        elif a == '--dd-cards':
+            src = args.pop(0)
+            sys.stdout.write(dd_jcl(src, dd_specs(src), 0))
+            return 0
         else: progs.append(a)
     if not progs: sys.exit(__doc__)
     os.makedirs(out, exist_ok=True)
@@ -199,11 +239,9 @@ def main():
             open(os.path.join(out, name + '.rc'), 'w').write(err + '\n')
             print(name, err.split('\n')[0])
             continue
-        # NAME.dd beside a test: DD names given a scratch data set each
-        # (a TITLE is a DD name on MVS: runtime/port.py)
-        ddf = os.path.splitext(src)[0] + '.dd'
-        dds = open(ddf).read().split() if os.path.exists(ddf) else []
-        jobs.append((k, name, inp, [d.upper() for d in dds]))
+        # NAME.dd beside a test: its DDs (a TITLE is a DD name on MVS:
+        # runtime/port.py)
+        jobs.append((k, name, inp, dd_jcl(src, dd_specs(src), k)))
     if not jobs: return 1
     jcl = JOBCARD
     for k, name, inp, dds in jobs:
@@ -225,10 +263,7 @@ def main():
                 f"//SYSPRINT DD SYSOUT=Z,DCB=(RECFM=VBA,LRECL=125,BLKSIZE=129)\n"
                 f"//SYSTERM  DD DSN=&&TRM{k},DISP=(OLD,PASS)\n"
                 f"//SYSUDUMP DD {os.environ.get('DUMP', 'DUMMY')}\n")
-        for i, dn in enumerate(dds):
-            jcl += (f"//{dn:<8} DD DSN=&&T{k}X{i},DISP=(NEW,PASS),UNIT=SYSDA,\n"
-                    f"//            SPACE=(CYL,(1,1)),\n"
-                    f"//            DCB=(RECFM=VB,LRECL=255,BLKSIZE=3120)\n")
+        jcl += dds
         if inp:
             jcl += "//SYSIN    DD *\n"
             # a card a line, and none for the newline that ends the file

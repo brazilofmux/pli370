@@ -61,6 +61,9 @@ cat <<J
 //GO     EXEC  PGM=*.LKED.SYSLMOD,COND=((9,LT,LKED),(9,LT,PL1L))
 //SYSPRINT DD  SYSOUT=Z
 J
+# pli370: PLFDD, a file of more DD cards for GO (tools/run370.py
+# --dd-cards PROG.pli makes them from PROG.dd)
+if [ -n "${PLFDD:-}" ]; then cat "$PLFDD"; fi
 if [ -n "$inp" ]; then echo "//SYSIN    DD  *"; cat "$inp"; echo "/*"; fi
 mark MARK2 END | sed "1s/\$/,COND=EVEN/"
 } > "$deck"

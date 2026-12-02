@@ -6,7 +6,18 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
-## 2026-12-02
+## Unreleased
+
+- **Record files are MVS's data sets.**  A RECORD file that is not
+  KEYED reads and writes its DD's data set, sequential (QSAM), one
+  record a READ or WRITE: F, V and U, blocked or not, the DCB the
+  DD's or the label's; //DD * cards; data sets of any size, INPUT
+  and OUTPUT a record at a time.  A WRITE or REWRITE the data set
+  cannot hold raises RECORD with PL/I (F)'s ONCODEs
+  (`tests/s370/qsam.pli`, byte for byte (F)'s).  KEYED files are
+  still pli370's own form, until ISAM and BDAM.
+
+## 2026-12-02 (built, not released)
 
 The first release: a PL/I compiler that runs on MVS 3.8j, for the
 language of ANSI X3.74-1987, PL/I's General-Purpose Subset (Subset G).

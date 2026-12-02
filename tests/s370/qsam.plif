@@ -1,0 +1,22 @@
+
+
+RECORD FF                      21
+RECORD FF                      22
+FF [ONE   ] [          ] [          ]
+FF [TWO   ] [          ] [          ]
+FF [THREE ] [          ] [ABCDEFGHIJ]
+FF [FOUR  ] [          ] [          ]
+RECORD VV                      22
+           100          ITEMA
+           200          ITEMB
+           300          ITEMC
+VV [THREE ] [ABCDEFGHIJ]
+VV ENDFILE              '1'B
+           100          ITEMA
+           200          CHANGED
+           300          ITEMC
+BIG                               5000                12502500
+CARD [THE FIRST CARD          ]
+CARD [THE SECOND CARD, LONGER ]
+CARD [THIRD                   ]
+

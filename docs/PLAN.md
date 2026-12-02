@@ -352,6 +352,60 @@ stream and record I/O, each held to PL/I (F) on the same machine, and
 the timings of GO steps against it, as fort370 has them against
 FORTRAN H.
 
+**S4 -- MVS's own data sets** (begun 2026-12-02, after the first
+package was built and held back): record files as MVS has them, so a
+program reads and writes what other programs on the system do.  First
+QSAM, the sequential files ((F)'s CONSECUTIVE); then ISAM and BDAM for
+KEYED files, as (F) has INDEXED and REGIONAL; VSAM only if the (F)
+manual shows (F) had it.  Until then a KEYED file stays pli370's own
+byte stream.
+
+*QSAM, the design.*  A RECORD file that is not KEYED is the DD's data
+set through libc370's record mode (`fopen(..., "rb,record")`: one
+`fread` or `fwrite` one record).  What libc370 does, measured on TK5
+with a C probe:
+
+- the DCB is the DD's, or the data set's label; a new data set whose
+  DD gives none is RECFM=VB, LRECL=136, BLKSIZE=32760, libc370's
+  default (where PL/I (F) raises UNDEFINEDFILE, ONCODE 83);
+- F: a shorter write is padded, a longer one refused, nothing written;
+  V: the caller gives the RDW, and a read returns it; U: a write is a
+  block, an empty one refused;
+- a missing DD is a NULL `fopen`, UNDEFINEDFILE;
+- `"r+b,record"` is refused: no update in place this way.
+
+And what PL/I (F) does with CONSECUTIVE files (a probe through plfrun
+with DDs, FB 80 and VB 84): WRITE of the wrong length to F is written,
+padded or cut, and raises RECORD -- **21 when the variable is smaller
+than the record, 22 when larger**; WRITE past a V file's LRECL is cut,
+RECORD 22; a shorter write to V is a shorter record.  READ INTO a
+variable smaller than the record raises 21 (its first bytes assigned),
+a larger one 22 on F, nothing on V.  REWRITE of a shorter record on V
+keeps the record's length.
+
+So:
+
+- INPUT and OUTPUT are streamed, a record at a time (any size of data
+  set): READ reads the next record, WRITE writes it at once.  UPDATE
+  is held in storage, as now -- read at OPEN, written back whole at
+  CLOSE -- so REWRITE, DELETE and WRITE keep G's meaning without
+  update in place.
+- A record is its data: an F record LRECL bytes, a V record without
+  its RDW, a U record its block.  WRITE and REWRITE of a length the
+  data set cannot hold write it padded with blanks (F) or cut, and
+  raise RECORD as (F) does (G 1.5.2 item 37 leaves it to us).  READ
+  is G's 8.7.1.2: any difference of size raises RECORD, a short V
+  record into a longer variable too, where (F) is silent -- the
+  variable's value is then undefined, and pli370 leaves it as it was.
+- The ONCODEs are (F)'s as measured, which pli's run time has the
+  other way round (21 for a record smaller than the variable): a fix
+  for the SLOW-32 side (`docs/FRONTEND-NOTES.md`).
+- A VARYING variable is a record of its whole storage, its length
+  halfword and its maximum length, as the compiler passes it; (F)
+  writes only its current characters and reads a record's length into
+  it.  Doing that needs the compiler to say a variable is VARYING: a
+  question for the SLOW-32 side, not taken yet.
+
 ## Rules from the SLOW-32 side
 
 - Subset G (X3.74-1987) is the authority; PL/I (F) and Iron Spring are

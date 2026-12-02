@@ -43,7 +43,7 @@ here by hand; each pull updates the commit and the table below.
 | `src/pli.c`, `src/pli_*.h`, `src/pli_lexer.rl`, `src/gen_lexer.sh` | `pli/src/` -- the front end, unchanged; `pli_pic.h` is the run time's too (`runtime/plirt.c` includes it as pli's `libpli.c` does) |
 | `src/pli_lexer_gen.c` | `pli/src/`, generated there from the `.rl`; regenerate with `src/gen_lexer.sh` |
 | `tests/p1`, `tests/p2`, `tests/p3`, `tests/refuse`, `tests/run-tests.sh` | `pli/tests/`: the programs, their SLOW-32 output (`.expected`), what PL/I (F) (`.plif`) and Iron Spring (`.iron`) printed for them, and `ORACLE-NOTES` |
-| `tools/plfrun`, `tools/isrun`, `tools/ironspring.Containerfile`, `tools/README.md` | `pli/tools/`: the oracle runners |
+| `tools/plfrun`, `tools/isrun`, `tools/ironspring.Containerfile`, `tools/README.md` | `pli/tools/`: the oracle runners; `plfrun` here adds `PLFDD`, a file of DD cards for GO (`tools/run370.py --dd-cards`) |
 | `ref/slow32/` | `pli/runtime/libpli.c`, `pli/runtime/build.sh`, `pli/build.sh`, `pli/compile.sh`, `pli/README.md`, `pli/docs/impl.md`, as they were: the reference for `runtime/` and the build here |
 
 `pli.c` includes the HIR optimizer and the SLOW-32 back end from

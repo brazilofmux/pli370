@@ -1,0 +1,5 @@
+ /* EXPECT: no %END for the preprocessor procedure F */
+ %F: PROC RETURNS(CHAR);
+    RETURN('1');
+ R: PROCEDURE OPTIONS(MAIN);
+ END R;

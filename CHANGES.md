@@ -6,6 +6,21 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
+## Unreleased
+
+- **The preprocessor.**  The front end is pli at `415b9617`, its P9a:
+  IBM's compile-time facilities, PL/I (F)'s and the Optimizer's --
+  %DECLARE, %IF, %DO, %GO TO, %ACTIVATE, %PROCEDURE and the rest --
+  beyond Subset G, for the CBT tape's programs (`--strict` takes
+  %INCLUDE alone).  It works on characters as IBM's does: PL/I (F)'s
+  MACDCK decks, made on TK5, are its oracle, character for character
+  (`tests/p9`).  `HALT;` is a null statement.
+- **Margins.**  PARM MARGINS(m,n) is now pli's reading of card images:
+  a string or a name that reaches column n runs on into the next card,
+  as in IBM's compilers.  The default, 1 to 72, is unchanged for every
+  deck that worked before (`tools/mvscc.py --seq` and `--f`, every
+  test).
+
 ## 2026-12-02
 
 The first release: a PL/I compiler that runs on MVS 3.8j, for the

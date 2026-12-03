@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: %DCL is IBM's preprocessor, not Subset G */
+ %DCL N FIXED;
+ %N = 2;
+ R: PROCEDURE OPTIONS(MAIN);
+    PUT LIST(N);
+ END R;

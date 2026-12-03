@@ -65,3 +65,38 @@ The fix is to take each such argument into a local first, in order.
 To find the rest: build with gcc on x86_64 and with clang, and compare
 the assembler of every test program.  Meanwhile pli370's CI and
 release builds use clang everywhere.
+
+## The preprocessor and margins on MVS (2026-12-02, pli's P9a)
+
+Three things found at the pull of P9a (pli's `src/pli_pp.h`), all
+fixed in pli first:
+
+- `--margins` joined a card that ended early with a name to the next
+  card's name in column L (`IF X = 1 THEN` / `PUT ...` became
+  `THENPUT`): the card's trailing blanks were gone before the run-on
+  test.  On MVS every source is read with margins (1,72 by default),
+  so every program was at risk.  Fixed in pli at `2b6d8568`, with
+  `tests/p9/cards2`.
+- The preprocessor's scanner compared the source's bytes with C's
+  character constants.  On MVS the source is EBCDIC in TK5's code
+  page (the bar X'6A' or X'4F', the NOT sign X'5F') and cc370's
+  constants are its own ('|' X'4F', '^' X'B0'), so `||` and `^=`
+  were not taken.  pli's lexer already reads each byte through
+  `PLI_LEX_KEY` (pli370's table in `s370/pli_s370.h`); the
+  preprocessor now classifies through it too (`d8e5158c`), comparing
+  the keys with ASCII codes, not C's constants, which on MVS are
+  EBCDIC (`ad6c8f39`: `d8e5158c` alone broke every % statement there,
+  which only the compiler on MVS shows; pli's `run-tests.sh` now
+  refuses a keyed value compared with a character constant).
+- Margins counted a UTF-8 sequence as one column (the NOT sign).  In
+  EBCDIC every capital and digit looks like a lead byte and every
+  small letter like a continuation, so `DCBs` was one column, and a
+  card with sequence numbers had its column 73 read
+  (`tests/s370/qsam.pli` under `tools/mvscc.py --seq`).  pli counts
+  UTF-8 only where 'A' is 0x41 (`415b9617`).
+
+The last two were seen only on MVS: a host build, its constants
+ASCII, cannot show them.  After a pull that touches the
+reading of the source, the checks are `CLG=1 tests/run370.sh` and
+`tools/mvscc.py --seq` and `--seq --f`, twenty programs a job (a job's
+255 steps); all three pass here at `415b9617`, every program.

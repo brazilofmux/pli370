@@ -173,7 +173,11 @@ def main():
                     f"//SYSIN    DD DSN=&&WP{k}X{j},DISP=(OLD,DELETE)\n")
         jcl += init_jcl(f'IO{k}', f'&&OUT{k}', vba)
         jcl += init_jcl(f'IT{k}', f'&&TRM{k}', vb)
-        jcl += f"//P{k:<7} EXEC PLICLG\n//PLI.SYSIN DD *\n"
+        # card images (/* MARGINS: 2,72 */ on the first line): PARM's
+        # MARGINS(2,72), as PL/I (F) reads them
+        mg = re.search(r'MARGINS: (\d+,\d+) ', lines[0] if lines else '')
+        parm = f",PARM.PLI='MARGINS({mg.group(1)})'" if mg else ''
+        jcl += f"//P{k:<7} EXEC PLICLG{parm}\n//PLI.SYSIN DD *\n"
         jcl += ''.join(l + '\n' for l in lines) + "/*\n"
         if uses_inc and incs:
             jcl += f"//PLI.SYSLIB DD DSN=&&INC{k},DISP=(OLD,PASS)\n"

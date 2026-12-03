@@ -1,0 +1,10 @@
+ /* EXPECT: preprocessor procedure F ended without RETURN */
+ %DCL F ENTRY;
+ %F: PROC RETURNS(CHAR);
+    DCL X CHAR;
+    X = '1';
+ %END F;
+ %ACTIVATE F;
+ R: PROCEDURE OPTIONS(MAIN);
+    PUT LIST(F);
+ END R;

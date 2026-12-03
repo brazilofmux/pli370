@@ -79,7 +79,10 @@ def build(src, name, work):
         stem = name if k == 0 else f'{name}.{k}'
         asm = os.path.join(work, stem + '.asm')
         if os.path.exists(asm): os.remove(asm)
-        r = sh([PLI, f, asm])
+        # a test of card images says so on its first line, as pli's
+        # run-tests.sh reads it: /* MARGINS: 2,72 */
+        m = re.search(r'MARGINS: (\d+,\d+) ', open(f).readline())
+        r = sh([PLI] + (['--margins=' + m.group(1)] if m else []) + [f, asm])
         if r.returncode != 0 or not os.path.exists(asm):
             return 'compile: ' + os.path.basename(f) + ': ' + r.stdout + r.stderr
         r = sh(['as370', '-o', os.path.join(work, stem + '.o'), asm])

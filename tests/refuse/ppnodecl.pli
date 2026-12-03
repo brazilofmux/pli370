@@ -1,0 +1,4 @@
+ /* EXPECT: N is not a preprocessor variable (declare it */
+ %N = 2;
+ R: PROCEDURE OPTIONS(MAIN);
+ END R;

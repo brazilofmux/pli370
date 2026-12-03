@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `6c282594` on 2026-12-02: its milestones P2
+the SLOW-32 tree's commit `415b9617` on 2026-12-02: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -46,6 +46,23 @@ fails a longer line.  At `55371a5b` (`src/pli_stmt.h` alone): a DO
 whose BY has no known sign branches on the sign rather than testing
 both comparisons as a value (asked from here, S5:
 `bench/sieve.pli` 1.13 seconds to 0.70), and `tests/p7/dobysign`.
+At `415b9617` (2026-12-02), pli's P9a: IBM's preprocessor, on
+characters, before the lexer (`src/pli_pp.h`, new; the old token pass
+over %INCLUDE and %REPLACE went from `pli.c`), taken beyond Subset G
+for the CBT tape's programs and refused under `--strict` but for
+%INCLUDE; card images (`--margins=L,R`, the records running on as
+IBM's do), which on MVS PARM MARGINS(m,n) now gives (`s370/select.py`,
+1,72 by default, where pli370's own reading of the margins was);
+`--pp`, the preprocessed text; and `HALT;` a null statement
+(`ab19659d`).  Three things this side found on MVS were fixed there
+first: a short card's last name joined to the next (`2b6d8568`), the
+preprocessor's punctuation classed through `PLI_LEX_KEY` against ASCII
+codes (`ad6c8f39`), and its UTF-8 column count kept off EBCDIC
+(`415b9617`) -- `docs/FRONTEND-NOTES.md`.  `tests/p9`, with PL/I (F)'s
+runs (`cards`, `ppf`, `ppref` `.plif`) made here for pli, and
+`tests/refuse/pp*` and `halt` came with it; a card-image test says so
+on its first line (`/* MARGINS: 2,72 */`), and `tools/run370.py`,
+`clg370.py` and `check-asm.py` pass that on.
 `ref/slow32/libpli.c`, the run time's reference, is at `6c282594`;
 before it at `64e02e7b`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
@@ -60,7 +77,7 @@ here by hand; each pull updates the commit and the table below.
 |---|---|
 | `src/pli.c`, `src/pli_*.h`, `src/pli_lexer.rl`, `src/gen_lexer.sh` | `pli/src/` -- the front end, unchanged; `pli_pic.h` is the run time's too (`runtime/plirt.c` includes it as pli's `libpli.c` does) |
 | `src/pli_lexer_gen.c` | `pli/src/`, generated there from the `.rl`; regenerate with `src/gen_lexer.sh` |
-| `tests/p1`, `tests/p2`, `tests/p3`, `tests/refuse`, `tests/run-tests.sh` | `pli/tests/`: the programs, their SLOW-32 output (`.expected`), what PL/I (F) (`.plif`) and Iron Spring (`.iron`) printed for them, and `ORACLE-NOTES` |
+| `tests/p1` ... `tests/p9`, `tests/refuse`, `tests/run-tests.sh` | `pli/tests/`: the programs, their SLOW-32 output (`.expected`), what PL/I (F) (`.plif`) and Iron Spring (`.iron`) printed for them, and `ORACLE-NOTES` |
 | `tools/plfrun`, `tools/isrun`, `tools/ironspring.Containerfile`, `tools/README.md` | `pli/tools/`: the oracle runners; `plfrun` here adds `PLFDD`, a file of DD cards for GO (`tools/run370.py --dd-cards`) |
 | `ref/slow32/` | `pli/runtime/libpli.c`, `pli/runtime/build.sh`, `pli/build.sh`, `pli/compile.sh`, `pli/README.md`, `pli/docs/impl.md`, as they were: the reference for `runtime/` and the build here |
 
@@ -151,8 +168,8 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `6c282594`
-(`src/pli_stmt.h` at `55371a5b`), but for `src/pli.c`, which is pli's with the S/370 back-end selection
+The copied front end is byte-identical to its original at `415b9617`,
+but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
 Its SHA-256 at the copy (`src/pli.c`'s before that change):
@@ -165,10 +182,11 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 4a0a734451be49b566c8500100e58b064c01ed3dab6af82dc8423132cf352ec9  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
 2e7f81db893804c1f53956c26ec15b26a9767822149677241bf9e64d0f34eecc  src/pli_lower.h
-2046755f32eec7499afd29a6454900908ccfe22b6e0c219cf4f75b8071017a29  src/pli_parse.h
+a68a09fe6673a73d7b9bf41c9d6fb458a3e1ed256dc563095a54748085d8bc18  src/pli_parse.h
+548cf848142647485ac314b12871175a163ff07da13059d6015b3599d16c9a3b  src/pli_pp.h
 79254aa51e453cf37d2f92a54879d269512b3c614fc4cafba3f358e63985ef43  src/pli_stmt.h
 084de71d6668353087d49d0e90af8c40cdec94ee6204bc9d530a89f89c813b97  src/pli_walk.h
-33a04730828de10a9cc9b861595f3925ff1a49ec974a90e394f1e6ed9b0c59e4  src/pli.c
+efe032208af872177611f0483e2c2cbce6341c84d33c9d8b07838dbbdf7358c3  src/pli.c
 ```
 
 To see what pli has changed since:

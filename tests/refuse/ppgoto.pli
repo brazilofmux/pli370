@@ -1,0 +1,4 @@
+ /* EXPECT: %GO TO NOWHERE: no such preprocessor label here */
+ %GO TO NOWHERE;
+ R: PROCEDURE OPTIONS(MAIN);
+ END R;

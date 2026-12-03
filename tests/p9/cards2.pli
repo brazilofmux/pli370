@@ -1,0 +1,13 @@
+ /* MARGINS: 2,72 */                                                    00000010
+ /* A CARD THAT ENDS IN A NAME SHORT OF COLUMN 72 ENDS THE NAME: THE    00000020
+    NEXT CARD'S TEXT, EVEN IN COLUMN 2, IS A NEW TOKEN */               00000030
+ CARDS2: PROC OPTIONS(MAIN);                                            00000040
+   DCL (X, Y) FIXED BIN(15) INIT(1);                                    00000050
+   IF X = 1 THEN                                                        00000060
+ PUT SKIP LIST('THEN');                                                 00000070
+   Y = X                                                                00000080
+ + 1;                                                                   00000090
+   DO WHILE(Y < 4); Y = Y + 1; END                                      00000100
+ ;                                                                      00000110
+   PUT SKIP LIST(Y);                                                    00000120
+ END CARDS2;                                                            00000130

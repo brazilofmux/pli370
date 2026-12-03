@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: HALT is the Checkout compiler's, not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    HALT;
+ END R;

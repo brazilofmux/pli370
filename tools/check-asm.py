@@ -10,7 +10,7 @@ CI runs it on every platform a release ships for, so a host compiler
 built there writes what the one that wrote the file does -- what
 PLI370 on MVS writes too (tools/mvscc.py).  --update rewrites the file
 after a deliberate change.  Exit status 0 when every one holds."""
-import glob, hashlib, os, subprocess, sys, tempfile
+import glob, hashlib, os, re, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUMS = os.path.join(REPO, 'tests', 'asm.sha256')
@@ -29,7 +29,12 @@ def main():
         for src in srcs:
             name = os.path.relpath(src, REPO).replace(os.sep, '/')
             if os.path.exists(out): os.remove(out)
-            r = subprocess.run([pli, src, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            # card images: /* MARGINS: L,R */ on the first line, as the
+            # runners and pli's run-tests.sh read it
+            with open(src) as f:
+                m = re.search(r'MARGINS: (\d+,\d+) ', f.readline())
+            mg = ['--margins=' + m.group(1)] if m else []
+            r = subprocess.run([pli] + mg + [src, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if r.returncode != 0 or not os.path.exists(out):
                 print(f'FAIL {name}: did not compile: {r.stdout.decode(errors="replace").strip()[:200]}')
                 bad += 1

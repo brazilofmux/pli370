@@ -518,11 +518,18 @@ answers MVS's (`.exp370`), checked by reading; their clusters are
 *Margins.*  A card's columns 73-80 are sequence numbers on MVS, and
 PL/I (F) reads 2-72 (its MARGINS(2,72)).  PLI370 on MVS reads columns
 1 to 72 of each card unless PARM MARGINS(m,n) says otherwise, of the
-program and of its %INCLUDE members alike (`s370/select.py`, where the
-MVS reading is): a deck written from column 1, as pli370's, and one
-written for (F), column 1 blank, are read the same, and MARGINS(2,72)
-is (F)'s exactly, a *PROCESS line keeping its column 1.  The host
-compiler reads its files' lines whole.  `tools/mvscc.py --seq` and
+program and of its %INCLUDE members alike: a deck written from column
+1, as pli370's, and one written for (F), column 1 blank, are read the
+same, and MARGINS(2,72) is (F)'s exactly, a *PROCESS line keeping its
+column 1.  Since pli's P9a (2026-12-02) the reading is pli's own
+(`--margins=L,R`, `src/pli_pp.h`): the records run on as IBM's do, a
+string or a name that reaches column R going on in the next card's
+column L, and a line map keeps the error lines the cards'.
+`s370/select.py` makes PARM MARGINS(m,n) that option, 1,72 when
+there is none.  The host compiler reads its files' lines whole unless
+`--margins` is given; a test of card images says so on its first line
+(`/* MARGINS: 2,72 */`, `tests/p9/cards.pli`), and the runners and
+`tools/check-asm.py` pass it on, as PARM.PLI='MARGINS(2,72)' on MVS.  `tools/mvscc.py --seq` and
 `--f` prove it: the decks with sequence numbers, and shifted a column
 with X in column 1 under MARGINS(2,72), compile on MVS to what the
 host writes from the clean source.

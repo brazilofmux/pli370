@@ -51,7 +51,10 @@ for dn in "${names[@]}"; do
     # in its directory's lib/: /* WITH: a.pli b.pli */
     with=$(sed -n '1s/.*WITH: \(.*\) \*\//\1/p' "$src")
     more=(); for w in $with; do more+=("$HERE/$d/lib/$w"); done
-    if ! "$PDIR/compile.sh" "$src" ${more[@]+"${more[@]}"} -o "$W/$n.s32x" >/dev/null 2>"$W/$n.cerr"; then
+    # or that it is card images: /* MARGINS: 2,72 */ (columns 73-80
+    # sequence numbers, a token running on from 72 into column 2)
+    mg=$(sed -n '1s/.*MARGINS: \([0-9]*,[0-9]*\) .*/--margins=\1/p' "$src")
+    if ! "$PDIR/compile.sh" $mg "$src" ${more[@]+"${more[@]}"} -o "$W/$n.s32x" >/dev/null 2>"$W/$n.cerr"; then
         report "$dn" 1 "compile: $(head -1 "$W/$n.cerr")"
         continue
     fi
@@ -98,12 +101,26 @@ if [ $# -eq 0 ]; then
     done
 fi
 
+# PLI_LEX_KEY's values are ASCII (on MVS it maps EBCDIC to them), and
+# a C character constant there is EBCDIC: in pli_pp.h a keyed value is
+# compared with a PK_ code, never with 'x' -- a host build cannot tell
+if [ $# -eq 0 ]; then
+    echo "keyed compares:"
+    bad=$(awk '/switch \(PLI_LEX_KEY/ { on = 1 } /^static int pt_peek/ { on = 0 }
+               on && /case '"'"'|PT_KEY\([^)]*\) *[!=]= *'"'"'/ { print FNR }
+               !on && /(PLI_LEX_KEY|PT_KEY)\([^)]*\)\)? *[!=]= *'"'"'/ { print FNR }' "$PDIR/src/pli_pp.h")
+    if [ -n "$bad" ]; then report "pli_pp.h PK_ codes" 1 "a character constant at line $(echo $bad)"
+    else report "pli_pp.h PK_ codes" 0; fi
+fi
+
 # every test source fits columns 1-71: PL/I (F) reads 2-72 and pli370
-# on MVS 1-72, and a longer line loses its end there
+# on MVS 1-72, and a longer line loses its end there -- but a test of
+# card images (MARGINS: on its first line) is 80 columns already
 if [ $# -eq 0 ]; then
     echo "margins:"
     long=$(find "$HERE" \( -name '*.pli' -o -name '*.inc' -o -name '*.INC' \) -print0 |
-           xargs -0 awk 'length($0) > 71 { print FILENAME ":" FNR }' | sed "s|$HERE/||")
+           xargs -0 awk 'FNR == 1 { cards = index($0, "MARGINS:") > 0 }
+                         !cards && length($0) > 71 { print FILENAME ":" FNR }' | sed "s|$HERE/||")
     if [ -n "$long" ]; then report "columns 1-71" 1 "past column 71: $(echo $long)"
     else report "columns 1-71" 0; fi
 fi

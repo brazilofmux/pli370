@@ -225,7 +225,7 @@ struct Attr {
     Attr **gdesc;        /* ... and its WHEN descriptors */
     int  *gnd;
     char *bad;           /* an attribute P1 does not take yet: its name */
-    char *badwhen;       /* ... and the milestone that takes it */
+    char *badwhen;       /* ... and the milestone that takes it; NULL: bad is the whole reason */
 };
 
 struct Decl {
@@ -1081,7 +1081,7 @@ static void p_attrs(Attr *a) {
             /* ENTRY ... OPTIONS(ASM, INTER, RETCODE): MVS's linkage to
              * assembler routines and its services -- pli370's, never
              * SLOW-32's (the user's ruling, 2026-12-02) */
-            p_error("OPTIONS on a declaration (ASSEMBLER, INTER, RETCODE) is MVS's linkage: pli370 takes it, not SLOW-32");
+            at_bad(a, "OPTIONS on a declaration (ASSEMBLER, INTER, RETCODE) is MVS's linkage: pli370 takes it, not SLOW-32", NULL);
             adv();
             if (tk() == T_LP) tp = match_paren(tp);
         }

@@ -135,6 +135,7 @@ static char *s370_rt_map[] = {
     "pli_bitcmp",        "PLIBCMP",
     "pli_bitmove",       "PLIBMOVE",
     "pli_bitsub",        "PLIBSUB",
+    "pli_bitput",        "PLIBPUT",
     "pli_bit2int",       "PLIB2I",
     "pli_int2bit",       "PLII2B",
     "pli_bit2char",      "PLIB2C",

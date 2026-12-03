@@ -465,7 +465,18 @@ static int const_dec(Ast *e, long long *kv, int *q) {
 #ifdef PLI_TARGET_S370
 static void pli_s370_float_image(unsigned char *o, double d, const char *text, int n);
 static int pli_s370_char_image(int c);
+static int pli_s370_isochar(int code);   /* the target's code for ISO 8859-1 byte code */
 #endif
+
+/* ISOCHAR's character (G 9.5.4.38): the ISO 8859-1 byte code, or on
+ * S/370 the system's code for that control character */
+static int iso_char(int code) {
+#ifdef PLI_TARGET_S370
+    return pli_s370_isochar(code);
+#else
+    return code;
+#endif
+}
 
 static unsigned char image_char(int c) {
 #ifdef PLI_TARGET_S370

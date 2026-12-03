@@ -1276,6 +1276,8 @@ void pli_put_flt(struct pli_file *f, int p, double x) {
 #define MF_MAX  29
 #define MF_MIN  30
 #define MF_SIGN 31
+#define MF_EXPONENT 32
+#define MF_SETEXP 33
 
 static const double pli_pi = 3.14159265358979323846;
 
@@ -1284,6 +1286,11 @@ double pli_math(int fn, double x, double y, int line) {
     switch (fn) {
     case MF_SQRT:  if (x < 0) pli_raise(C_ERROR, 1501, line, NULL, "SQRT of a negative value"); return sqrt(x);
     case MF_EXP:   return exp(x);
+    /* EXPONENT (G 9.5.4.29): e with 2**(e-1) <= |x| < 2**e, the
+     * model's base being 2 here; as a pseudo-variable (G 7.6.4.1) the
+     * fraction kept and that exponent set to y */
+    case MF_EXPONENT: { int e; if (x == 0) return 0; frexp(x, &e); return e; }
+    case MF_SETEXP:   { int e; double m; if (x == 0) return 0; m = frexp(x, &e); return ldexp(m, (int)y); }
     case MF_LOG:   if (x <= 0) pli_raise(C_ERROR, 1505, line, NULL, "LOG of a value not positive"); return log(x);
     case MF_LOG2:  if (x <= 0) pli_raise(C_ERROR, 1505, line, NULL, "LOG2 of a value not positive"); return log(x) / log(2.0);
     case MF_LOG10: if (x <= 0) pli_raise(C_ERROR, 1505, line, NULL, "LOG10 of a value not positive"); return log10(x);
@@ -1535,6 +1542,18 @@ void pli_bitmove(unsigned char *d, int dl, const unsigned char *s, int sl) {
 void pli_bitsub(unsigned char *r, const unsigned char *a, int i, int n) {
     int k;
     for (k = 0; k < n; k++) bit_set(r, k, bit_get(a, i + k));
+}
+
+/* SUBSTR as a pseudo-variable (G 7.6.4.5): n bits of d from bit i
+ * (from 0) set from s, cut or padded with zero bits */
+void pli_bitput(unsigned char *d, int i, int n, const unsigned char *s, int sl) {
+    int k;
+    unsigned char t[512];
+    unsigned char *u;
+    u = sl / 8 + 1 <= (int)sizeof(t) ? t : malloc((size_t)(sl / 8 + 1));
+    for (k = 0; k < sl; k++) bit_set(u, k, bit_get(s, k));
+    for (k = 0; k < n; k++) bit_set(d, i + k, k < sl ? bit_get(u, k) : 0);
+    if (u != t) free(u);
 }
 
 /* CONVERT-TO-ARITHMETIC of a bit string (G 9.6.1.7 Case 2): FIXED

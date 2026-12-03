@@ -100,3 +100,15 @@ ASCII, cannot show them.  After a pull that touches the
 reading of the source, the checks are `CLG=1 tests/run370.sh` and
 `tools/mvscc.py --seq` and `--seq --f`, twenty programs a job (a job's
 255 steps); all three pass here at `415b9617`, every program.
+
+## ISOCHAR's character, a target hook (2026-12-03, pli's `c47b9018`)
+
+ISOCHAR(c, r) (G 9.5.4.38) made the byte c*16+r, ISO 8859-1's control
+character -- the wrong code on S/370, where line feed is X'25'.
+`image_char` would not do: it maps printable ASCII alone, and is the
+identity when the compiler runs on MVS.  Asked of pli, which now has
+`iso_char` in `pli_lower.h`, under `PLI_TARGET_S370`
+`pli_s370_isochar`, defined here (`s370/pli_s370_main.h`) by the
+mapping of ISO 8859-1 to code page 1047.  EXPONENT, whose model base
+is the machine's, needed nothing of the front end: it is the run
+time's `pli_math` (`runtime/port.py`, base 16).

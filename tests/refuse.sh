@@ -4,16 +4,20 @@
 # here): each refuse/NAME.pli must not compile, and must say what its
 # first line's EXPECT: names; one whose first line is STRICT EXPECT: is
 # what pli takes beyond Subset G, compiled without --strict and refused
-# with it.  Exit status 0 when every one holds.
+# with it.  Exit status 0 when every one holds.  SLOW32ONLY: refusals
+# of what pli370 takes and SLOW-32 never will, skipped here: entopts,
+# ENTRY OPTIONS(ASM, INTER, RETCODE), MVS's linkage.
 set -u
 T="$(cd "$(dirname "$0")" && pwd)"
 P="$(dirname "$T")"
 W="$(mktemp -d)"
 trap 'rm -f "$W/r.s" "$W/r.err"; rmdir "$W"' EXIT
-bad=0; n=0
+SLOW32ONLY=" entopts "
+bad=0; n=0; skip=0
 for f in "$T"/refuse/*.pli; do
-    n=$((n + 1))
     name=$(basename "$f" .pli)
+    case "$SLOW32ONLY" in *" $name "*) skip=$((skip + 1)); continue ;; esac
+    n=$((n + 1))
     want=$(sed -n '1s/.*EXPECT: \(.*\) \*\//\1/p' "$f")
     st=()
     if head -1 "$f" | grep -q "STRICT EXPECT:"; then
@@ -28,5 +32,6 @@ for f in "$T"/refuse/*.pli; do
         echo "FAIL refuse/$name: said: $(head -1 "$W/r.err")"; bad=$((bad + 1))
     fi
 done
-echo "refuse: $((n - bad)) of $n"
+s=""; [ $skip -gt 0 ] && s=", $skip SLOW-32 only"
+echo "refuse: $((n - bad)) of $n$s"
 [ $bad -eq 0 ]

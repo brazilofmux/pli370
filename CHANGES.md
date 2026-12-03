@@ -16,6 +16,10 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   LABEL INITIAL and subscripted label prefixes; DEFINED POSITION;
   messages in %INCLUDEd text with its own line numbers.
 - **BIT(*) parameters** carry their length, as CHARACTER(*) ones do.
+- **Subset G's last built-ins** (pli at `c47b9018`): SUBSTR, UNSPEC,
+  STRING and EXPONENT as pseudo-variables; STRING, EXPONENT,
+  IDENTICAL, ISOCHAR and CURRENTSIZE.  EXPONENT is in S/370's base,
+  16; ISOCHAR gives the system's code (ISOCHAR(0, 10) is X'25').
 
 ## 2026-12-02.1
 

@@ -17,3 +17,4 @@ aggr.plif SUM of FIXED is FLOAT there (5.5E+01); G 9.5.4.72 gives FIXED (N,q).  
 aggr.iron the repetitive item (I, I*10 DO I = 1 TO 3) prints nothing there; '1.5E2' converts to 0 there; and CONVERSION is raised with no comment on SYSPRINT
 structs.plif E.RATE * E.HOURS (DECIMAL(5,2) by BINARY(15)) is binary there, 500.000; decimal by G App. D.8, (12,2): 500.00
 structs.iron E.RATE * E.HOURS in the procedure given the structure prints 0.000 there (a fault with the structure parameter)
+strbif.plif LENGTH(STRING(V)) of a structure with a VARYING member is 3 there though it prints HIJKL; G 9.5.4.69 joins the members' current values, 5.  STRING(BB) = '110011'B leaves the unaligned BIT(3) array '000'B there; G 7.6.4.4 shares the bits out, '110'B '011'B '000'B.  R's PICTURE member draws IEM1075I, a warning

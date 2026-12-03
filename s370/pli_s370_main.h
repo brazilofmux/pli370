@@ -136,6 +136,30 @@ static int pli_s370_char_image(int c) {
 #endif
 }
 
+/* ISOCHAR(c, r)'s character (G 9.5.4.38; pli_lower.h, iso_char): the
+ * system's code for ISO 8859-1's byte c*16+r -- the control
+ * characters of columns 0, 1, 8 and 9, DEL (7/15) and 15/15 -- by the
+ * standard mapping of ISO 8859-1 (CCSID 819) to code page 1047 (037
+ * agrees for these): line feed X'25', new line X'15', DEL X'07'.  On
+ * MVS too: the code is a number, not the compiler's own character. */
+static const unsigned char pli_s370_iso_c0[32] = {
+    0x00, 0x01, 0x02, 0x03, 0x37, 0x2D, 0x2E, 0x2F, 0x16, 0x05, 0x25, 0x0B,
+    0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x3C, 0x3D, 0x32, 0x26,
+    0x18, 0x19, 0x3F, 0x27, 0x1C, 0x1D, 0x1E, 0x1F,
+};
+static const unsigned char pli_s370_iso_c1[32] = {
+    0x20, 0x21, 0x22, 0x23, 0x24, 0x15, 0x06, 0x17, 0x28, 0x29, 0x2A, 0x2B,
+    0x2C, 0x09, 0x0A, 0x1B, 0x30, 0x31, 0x1A, 0x33, 0x34, 0x35, 0x36, 0x08,
+    0x38, 0x39, 0x3A, 0x3B, 0x04, 0x14, 0x3E, 0xFF,
+};
+static int pli_s370_isochar(int code) {
+    if (code < 0x20) return pli_s370_iso_c0[code];
+    if (code >= 0x80 && code < 0xA0) return pli_s370_iso_c1[code - 0x80];
+    if (code == 0x7F) return 0x07;
+    if (code == 0xFF) return 0xDF;
+    return 0x6F;   /* not an ISOCHAR the front end takes */
+}
+
 /* A unit's storage is on the PL/I stack, a frame an activation, when
  * the procedure is RECURSIVE (G 6.3.1: only such a procedure may be
  * active twice at once); otherwise it is a static area, as fort370's

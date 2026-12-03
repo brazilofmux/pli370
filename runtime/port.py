@@ -327,6 +327,46 @@ double pli_math(int fn, double x, double y, int line) {
 }
 """
 
+# EXPONENT and its pseudo-variable (G 9.5.4.29, 7.6.4.1): the model's
+# base is S/370's, 16 (impl.md item 25), where pli's frexp and ldexp
+# are base 2.  x = f * 16**e with 1/16 <= |f| < 1: e is the
+# characteristic less 64 (an unnormalized x normalized first), and
+# the pseudo-variable keeps f, setting e -- OVERFLOW past 16**63,
+# UNDERFLOW below 16**-64.
+rep('''    case MF_EXPONENT: { int e; if (x == 0) return 0; frexp(x, &e); return e; }
+    case MF_SETEXP:   { int e; double m; if (x == 0) return 0; m = frexp(x, &e); return ldexp(m, (int)y); }
+''', '''    case MF_EXPONENT: { int e; if (x == 0) return 0; hfp_norm(&x, &e); return e; }
+    case MF_SETEXP: {
+        union { double d; unsigned int w[2]; } u;
+        int e;
+        if (x == 0) return 0;
+        hfp_norm(&x, &e);
+        if (y > 63) { pli_raise(3, 300, line, 0, 0); return x; }         /* OVERFLOW */
+        if (y < -64) { pli_raise(5, 330, line, 0, 0); return 0; }        /* UNDERFLOW */
+        u.d = x;
+        u.w[0] = (u.w[0] & 0x80FFFFFFu) | ((unsigned int)((int)y + 64) << 24);
+        return u.d;
+    }
+''')
+rep('static double pli_math_hfp(int fn, double x, double y, int line) {',
+    '''/* x normalized (its fraction's first hex digit not 0), and its
+ * exponent: x is f * 16**e, 1/16 <= |f| < 1 (runtime/port.py) */
+static void hfp_norm(double *x, int *e) {
+    union { double d; unsigned int w[2]; } u;
+    u.d = *x;
+    *e = (int)((u.w[0] >> 24) & 0x7F) - 64;
+    if ((u.w[0] & 0x00FFFFFFu) == 0 && u.w[1] == 0) return;
+    while (!(u.w[0] & 0x00F00000u)) {
+        u.w[0] = (u.w[0] & 0xFF000000u) | ((u.w[0] << 4) & 0x00FFFFFFu) | (u.w[1] >> 28);
+        u.w[1] <<= 4;
+        *e = *e - 1;
+    }
+    u.w[0] = (u.w[0] & 0x80FFFFFFu) | ((unsigned int)(*e + 64 & 0x7F) << 24);
+    *x = u.d;
+}
+
+static double pli_math_hfp(int fn, double x, double y, int line) {''')
+
 # DATE and TIME: seconds from time()
 rep('#include <sys/time.h>\n', '')
 rep('''    struct timeval tv;

@@ -168,6 +168,7 @@ struct Sym {
     int   anyarg;        /* a parameter of a null descriptor: any argument */
     int   gname;         /* SC_STATIC: index into ps_g* */
     char *link;          /* SK_PROC, SC_STATIC: the name it links by */
+    char *bad;           /* SK_PROC: an ENTRY declared with an attribute refused, why (when it is called) */
     /* per function being lowered */
     int   addr;          /* HIR value of its address (-1: not yet) */
     int   lenv;          /* CHARACTER(*) parameter: HIR value of its length */
@@ -1428,6 +1429,14 @@ static void entry_decl(Blk *b, Decl *d) {
     Sym *p;
     p = new_sym(b, d->name, SK_PROC, d->line);
     p->ty.k = TK_ENTRY;
+    if (d->a.bad) {
+        /* an attribute refused: when the entry is called, as a shared
+         * include declares entries a program need not use */
+        char m[300];
+        if (d->a.badwhen) snprintf(m, sizeof(m), "%s: %s is not yet taken (%s)", d->name, d->a.bad, d->a.badwhen);
+        else snprintf(m, sizeof(m), "%s: %s", d->name, d->a.bad);
+        p->bad = pl_save(m, (int)strlen(m));
+    }
     p->proc = entry_shape(d, b);
     p->link = d->name;
 }

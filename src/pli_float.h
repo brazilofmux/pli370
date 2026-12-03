@@ -495,6 +495,8 @@ static int flt_compare(int op, Val x, Val y) {
 #define MF_MAX  29
 #define MF_MIN  30
 #define MF_SIGN 31
+#define MF_EXPONENT 32   /* the run time's: libpli.c */
+#define MF_SETEXP 33
 
 static Val flt_math(int fn, Val x, Val *y, PTy rt) {
     int args[6];

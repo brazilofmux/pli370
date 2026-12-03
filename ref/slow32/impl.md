@@ -13,12 +13,13 @@ is not decided yet.  "S/370" is pli370's answer where it differs.
 | 10, 11 | UNSPEC | a variable's storage as it is in memory, from its first byte's high-order bit: on SLOW-32 a word's low-order byte first (little-endian); S/370's are big-endian |
 | 12 | Length of TIME and DATETIME | TIME is hhmmssttt, 9 characters; DATETIME yyyymmddhhmmssttt, 17 |
 | 13 | Extralingual characters | `$ @ #` are letters in identifiers (PL/I (F)'s); NOT is also `~` and `¬`, OR also `!` and `¦` |
-| 14 | Collating sequence | the target's character codes: ASCII on SLOW-32, EBCDIC on S/370 |
+| 14 | Collating sequence | the target's character codes: ASCII on SLOW-32, EBCDIC on S/370.  ISOCHAR(c, r) is the byte c*16+r, ISO 8859-1's control character at that place (ISOCHAR(0, 10) line feed) |
 | 17 | Default precisions | FIXED BINARY(15), FIXED DECIMAL(5,0), FLOAT BINARY(21), FLOAT DECIMAL(6) -- PL/I (F)'s.  The base and scale are G's, not the implementation's: FIXED and BINARY where none of their kind is given (4.5.5.3 Step 2.1), so FIXED alone is FIXED BINARY(15) and DECIMAL(14) FIXED DECIMAL(14,0), where PL/I (F) and Iron Spring make FIXED alone FIXED DECIMAL(5,0) and DECIMAL(14) FLOAT |
 | 18 | Maximum precisions | FIXED BINARY 31, FIXED DECIMAL 15, FLOAT BINARY 53, FLOAT DECIMAL 16 -- PL/I (F)'s, so a program within them means the same there |
 | 19 | Precision of integer-type | FIXED BINARY(31): LENGTH, INDEX, SIGN and the like return it |
 | 20 | Accuracy and range of FLOAT | the machine's: IEEE single for FLOAT BINARY(p <= 21) and FLOAT DECIMAL(p <= 6), IEEE double past them (S/370: short and long hexadecimal); arithmetic at the result's size, the mathematical built-ins in double |
 | 23 | Digits in a float's exponent, edited | two, three when the exponent needs it (an IEEE double's reaches 308) |
+| 25 | EXPONENT | the model's base is 2 (IEEE binary): EXPONENT(x) is e with 2**(e-1) <= ABS(x) < 2**e, 0 for 0; as a pseudo-variable it keeps x's fraction and sets that exponent, OVERFLOW or UNDERFLOW past what x's precision holds.  S/370's base is 16 |
 | 26 | Default AREA size | 1000 bytes, PL/I (F)'s |
 | 28 | Use of AREA size | an AREA(n) is a word of n, a word of bytes in use and n bytes; ALLOCATE IN takes word-aligned bytes in turn, FREE IN gives back only the last; AREA is raised when the bytes are gone |
 | 29 | Information output with SNAP | a comment line before the ON-unit is entered: `pli: COND SNAP at line N (ONCODE c)` |
@@ -84,9 +85,23 @@ call through one passes the link where a call to an internal procedure
 does.  An external procedure, which takes no link, is reached through
 a thunk the compilation taking its value adds (`pli.thunk.NAME`).
 
-The program's source has no margins: a line is read whole.  PL/I (F)
-reads columns 2-72; tools/plfrun shifts a source right one column for
-it.
+The program's source has no margins by default: a line is read whole.
+PL/I (F) reads columns 2-72; tools/plfrun shifts a source right one
+column for it.  `--margins=L,R` (pli and compile.sh) reads card images
+as IBM does: columns L-R of each record are the text, and the records
+run on without a break -- a string or an identifier may go on from
+column 72 into column 2 of the next card, and a string's blanks to
+column 72 are its own.  `--margins=2,72` for F-format sources,
+`--margins=10,100` for V-format (eight-digit numbers in columns 1-8).
+Included text is read the same way; `*PROCESS` is then looked for in
+the column before L too.  A column is a character (the not sign in
+UTF-8 is one).  Errors name the record a line began in.
+
+## Built-ins: choices within G
+
+CURRENTSIZE (9.5.4.19), whose units G leaves to the implementation,
+counts bytes: what ALLOCATE took for the generation, a VARYING
+string's two-byte length included.
 
 ## Conditions: choices within G
 
@@ -148,6 +163,84 @@ it.
   or not, or a string).
 
 
+## The preprocessor (P9a): beyond G
+
+The user's ruling of 2026-12-02, for the CBT tape's programs
+(docs/plans/pli.md, P9): IBM's compile-time facilities, which G leaves
+out but for %INCLUDE.  Not a spelling of something G has -- a feature,
+taken because a G program, having no % statements but %INCLUDE, means
+what it meant.  `--strict` refuses every % statement but %INCLUDE.  The
+texts: PL/I (F)'s (GC28-8201-4 ch. 16), the Optimizer's (GC33-0009
+ch. 16), and the STATEMENT option and keyword arguments (SC26-3114
+ch. 18).  The oracle: PL/I (F)'s MACDCK deck on TK5, the preprocessed
+text itself (`pli --pp` writes ours); tests/p9 holds pli370's probes.
+
+- It works on characters, as IBM's does.  A replaced name comes out
+  with a blank before and after; a FIXED value as eight characters,
+  right-aligned (FIXED DECIMAL(5,0) to CHARACTER); an argument written
+  in text is that text, its own replacements made -- TWICE(D), D being
+  'Q', passes ' Q ', whose LENGTH is 3.  Strings and comments are not
+  scanned.
+- %DECLARE (CHARACTER, FIXED, ENTRY, BUILTIN; factored lists) activates
+  a name with RESCAN; %ACTIVATE name [RESCAN|NORESCAN] and %DEACTIVATE.
+  % assignment, %IF/%THEN/%ELSE (each unit a % statement or a %DO
+  group), %DO; and %DO i = m1 [TO m2] [BY m3];, %END, %GO TO and %
+  labels, %null.  A %PROCEDURE's statements have no %: DECLARE,
+  assignment, IF, DO, GO TO (to a label in the procedure), RETURN(e).
+- A procedure is invoked in text only when its name is active; with
+  STATEMENT, by keyword too -- GEN TYPE(X) NAME(Y); -- the reference
+  ending at a ; that is not kept.  More arguments than parameters are
+  ignored; fewer leave the rest null or 0.  From a % statement, a
+  variable passed alone, its type the parameter's, is passed itself: an
+  assignment to the parameter assigns the caller's variable (the CBT
+  tape's command parsers move their cursors so; PL/I (F) does the same,
+  tests/p9/ppref.plif).  tests/p9/ppf is the preprocessor F has, its
+  deck the same as `pli --pp`'s character for character.
+- Built-ins SUBSTR, INDEX, LENGTH, COUNTER ('00001' and on),
+  COMPILETIME (DD MMM YY HH.MM.SS, the compile's), PARMSET ('0'B:
+  there is no compile-time PARM).  FIXED arithmetic is in a C long, not
+  held to five digits.
+- %INCLUDE takes IBM's list of names and ddname(member), the member
+  the name looked for; %PAGE, %SKIP, %PRINT, %NOPRINT, %CONTROL, %NOTE
+  and %PROCESS do nothing.  %REPLACE is a name always replaced, without
+  rescanning, by its constant.
+- An error in included text names the %INCLUDE's line and, after it,
+  the member and its own line.
+
+## DEFAULT (P9b): beyond G
+
+Full PL/I's DEFAULT statement, which G leaves out (App. D), as the
+Optimizer and PL/I for MVS & VM have it (GC33-0009-3, 81-83; SC26-3114,
+151-156): taken for the CBT tape, where 259 programs begin with
+`DFT RANGE(*) FIXED BIN VALUE(FIXED BIN(31,0));` or the like.
+`--strict` refuses it, and SYSTEM.
+
+- `DEFAULT spec, ...;` -- a spec `RANGE(*)`, `RANGE(A:J)`, `RANGE(ABC)`
+  (names that begin so), several in one RANGE, or `DESCRIPTORS`; or
+  `(spec, ...) attributes`, those factored onto each.  The attributes,
+  and `VALUE(FIXED BIN(31), CHAR(10), AREA(2000), ...)`.
+- A rule only completes: what a declaration gives is never changed, and
+  SYSTEM in a declaration takes no rule at all.  The data type of a
+  variable, a parameter, a member or a parameter descriptor with at
+  least one attribute (DESCRIPTORS); the storage class (AUTOMATIC,
+  STATIC, BASED(p)), scope and alignment of a level-1 variable that is
+  no parameter; then VALUE's precision, string length or area size for
+  a type that has none.  A rule with BUILTIN makes a name declared
+  without attributes a built-in.
+- A block's rules hold for it and the blocks within, wherever in it
+  they stand; a block with a rule that takes a name holds that name
+  alone -- its container's rules are not added (SC26-3114's "the range
+  ... is reduced").  Within one block every rule that takes a name
+  applies; where two give one attribute differently the first listed
+  wins (neither manual says).
+- What a declaration still lacks after the rules is completed as
+  without DEFAULT: G's base BINARY (4.5.5.3 Step 2.1), not IBM's
+  DECIMAL, so `DFT RANGE(*) VALUE(FIXED BIN(31))` makes `DCL I FIXED;`
+  FIXED BINARY(31) here and FIXED DECIMAL(5) under IBM's compilers.
+- Not taken: INITIAL in a rule, RETURNS by DEFAULT, names declared by
+  no DECLARE (G declares every name).  A label on DEFAULT is a null
+  statement's.
+
 ## Beyond G
 
 pli takes some PL/I that is not Subset G (since P7, 2026-12-01).  The
@@ -162,8 +255,19 @@ tests/refuse's `STRICT EXPECT:` tests hold both behaviours.
 
 | Taken | G's spelling | Meaning |
 |---|---|---|
-| `*PROCESS ...;` in column 1, `%PROCESS ...;` | none (a compiler's options) | ignored, the line kept for its number |
+| `*PROCESS ...;` in column 1, `%PROCESS ...;` (blanks after the `*` or `%` allowed) | none (a compiler's options) | ignored, the line kept for its number |
+| `REORDER`, `ORDER` after a PROCEDURE's parameters | none (the Optimizer's hints) | ignored |
+| `HALT;` (the Checkout compiler's) | `;` | a null statement, as in batch and under the Optimizer (GC33-0009-3, 446) |
+| `%INCLUDE A, B;`, `%INCLUDE SYSLIB(A);` | `%INCLUDE A; %INCLUDE B;` | the same; the member is the name |
 | `DO FOREVER;` | `DO LOOP;` | the same |
+| `(n)'AB'`, `(n)'01'B`, n an integer constant (IBM's string repetition factor) | `'ABAB...'` written out | the string n times, as one constant; only the factor next to the string, so in `INIT((18)(1)' ')` the 18 is an iteration factor (G CH52 refuses `(n)'...'`, wanting `(n)('...')`) |
+| `101B` (IBM's binary constant) | `5` | FIXED BINARY, a bit of precision to a digit |
+| `ENTRY(PTR, , FIXED BIN(31))`, a null descriptor (full PL/I's) | a descriptor written | the argument as it is: a variable by reference, whatever its type, a whole array or structure by its address, an expression as a dummy of its own type; DEFAULT gives it nothing |
+| REFER on more than one member, or not the last (IBM's) | one REFER, the structure's last (G 4.7.3 Step 2) | a member after a REFER member is where its generation's REFER values put it, laid out at run time as struct_layout lays it out; ALLOCATE sets every REFER member; a whole structure with REFER is not assigned, PUT or GET (by its members); READ INTO and WRITE FROM move the generation's bytes |
+| `GENERIC(E1 WHEN(FIXED), E2 WHEN(*, CHAR))` (the Optimizer's form) | a call to the entry wanted | the first entry whose WHEN descriptors match the arguments: every attribute written the argument's, a precision or length written equal, dimensions alike, `*` any; an argument is a variable, member, element or constant (its type known before it is evaluated) |
+| `L(3): stmt`, a subscripted label prefix (IBM's) | `L(3) = X; ... X: stmt` | sets element 3 of the block's AUTOMATIC LABEL array L as the block is entered: the prefixes are L's INITIAL, `*` where none is |
+| `%N = 2;` with no `%DECLARE N` (an error in IBM's compilers, which recover) | `%DECLARE N CHARACTER;` | a warning; N is CHARACTER and not activated, so it is not replaced in the text until an `%ACTIVATE` names it (GC33-0009-3 p. 232) |
+| `DEF L POS(n)`, IBM's POSITION | `DEF L` on a SUBSTR-sized base | string overlay from the n-th character (or bit, a constant at a byte's first bit), n evaluated at each reference; outside the base: refused if constant, ERROR (ONCODE 3) at run time; a structure of character strings may overlay a string |
 | `PUT (list);`, `GET (list);` | `PUT LIST (list);` | LIST understood when a data list follows PUT or GET at once; `PUT SKIP (n)` is still SKIP(n) |
 | `A, B, ... = e;` | one assignment each | full PL/I's: scalar targets' addresses, then e once, then each target its own conversion of it; an array or structure among them only with a constant e |
 | `ITERATE [label];` | a GO TO to a label on the group's END | to the END of the named iterative DO group, or the innermost one: its UNTIL, then its step; ITERATE of a non-iterative DO is refused |

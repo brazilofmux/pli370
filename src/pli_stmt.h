@@ -253,6 +253,291 @@ static Val bif_flt(int fn, PTy rt, Val x, Val *y) {
     return flt_math(fn, x, y, rt);
 }
 
+/* --- an aggregate's scalar elements, in order -------------------------- */
+
+typedef void (*ScalFn)(int addr, Sym *el, void *cx);
+typedef struct { Sym *m; int base; ScalFn fn; void *cx; } ScalCx;
+
+static void scal_one(Sym *s, int addr, ScalFn fn, void *cx);
+
+static void scal_elem(int i, void *p) {
+    ScalCx *c;
+    int sz;
+    c = p;
+    sz = c->m->ty.k == TK_STRUCT ? c->m->size : ty_bytes(c->m->ty);
+    scal_one(c->m, bin(HI_ADD, c->base, bin(HI_MUL, i, iconst(sz))), c->fn, c->cx);
+}
+
+/* the elements of one of s (an element of it, if s is an array) */
+static void scal_one(Sym *s, int addr, ScalFn fn, void *cx) {
+    Sym *m;
+    if (s->ty.k != TK_STRUCT) { fn(addr, s, cx); return; }
+    for (m = s->members; m; m = m->sib) {
+        int a;
+        a = addi(addr, m->off);
+        if (m->ndim > 0) {
+            ScalCx c;
+            c.m = m; c.base = a; c.fn = fn; c.cx = cx;
+            elem_loop(iconst(own_nelem(m)), scal_elem, &c);
+        } else scal_one(m, a, fn, cx);
+    }
+}
+
+/* every scalar element of the variable s, from addr */
+static void scal_walk(Sym *s, int addr, ScalFn fn, void *cx) {
+    if (s->ndim > 0) {
+        ScalCx c;
+        c.m = s; c.base = addr; c.fn = fn; c.cx = cx;
+        elem_loop(iconst(own_nelem(s)), scal_elem, &c);
+    } else scal_one(s, addr, fn, cx);
+}
+
+/* a string aggregate (G TEST-STRING-CLASS): 1 bit, 2 character
+ * (CHARACTER or PICTURE), 0 neither or mixed; *var if any element is
+ * VARYING; *maxl the sum of the elements' maximum lengths */
+static int agg_class(Sym *s, int *var, int *maxl) {
+    int c;
+    int n;
+    int l;
+    Sym *m;
+    n = own_nelem(s);
+    if (s->ty.k == TK_STRUCT) {
+        if (s->isunion || !s->members) return 0;
+        c = -1;
+        l = 0;
+        for (m = s->members; m; m = m->sib) {
+            int cm;
+            int lm;
+            cm = agg_class(m, var, &lm);
+            if (!cm || (c >= 0 && cm != c)) return 0;
+            c = cm;
+            l += lm;
+        }
+        *maxl = n * l;
+        return c;
+    }
+    if (s->ty.len < 0 && s->ty.k != TK_PIC) return 0;
+    if (s->ty.k == TK_BIT) { *maxl = n * s->ty.len; return 1; }
+    if (s->ty.k == TK_PIC) { *maxl = n * ty_bytes(s->ty); return 2; }
+    if (s->ty.k == TK_CHAR) { if (s->ty.var) *var = 1; *maxl = n * s->ty.len; return 2; }
+    return 0;
+}
+
+/* STRING's operand (G 9.5.4.69, 7.6.4.4): a variable of a string
+ * class, connected, its extents known here; 0 with an error if not */
+static Sym *string_operand(Ast *x, int *addr, int *cls, int *var, int *maxl) {
+    Sym *s;
+    PTy t;
+    *var = 0;
+    if ((s = whole_struct(x)) != NULL || (s = whole_array(x)) != NULL) {
+        if (s->refm || s->dyn || s->dynlen || len_dyn(s)) { w_error("STRING of an aggregate with extents known at run time is not yet taken"); return NULL; }
+        *addr = base_addr(s);
+    } else if (!ref_addr(x, addr, &t, &s) || !s) {
+        w_error("STRING's argument is a variable (G 9.5.4.69)");
+        return NULL;
+    } else if (s->ty.k == TK_STRUCT || s->ndim) {
+        w_error("STRING of a part of an aggregate is not yet taken");
+        return NULL;
+    }
+    if (s->ty.k != TK_STRUCT && s->ndim == 0) {
+        /* a scalar: its own class and length */
+        if (s->ty.k == TK_BIT) *cls = 1;
+        else if (s->ty.k == TK_CHAR || s->ty.k == TK_PIC) *cls = 2;
+        else *cls = 0;
+        *var = s->ty.var;
+        *maxl = s->ty.k == TK_PIC ? ty_bytes(s->ty) : s->ty.len;
+    } else *cls = agg_class(s, var, maxl);
+    if (!*cls) { w_error("STRING's argument is all bit strings or all characters and pictures (G 9.5.4.69)"); return NULL; }
+    return s;
+}
+
+typedef struct { int buf; int pos; int src; } StrCx;
+
+/* STRING's value: the elements' values concatenated */
+static void str_get(int addr, Sym *el, void *p) {
+    StrCx *c;
+    Val x;
+    int pos;
+    c = p;
+    pos = hi_emit(HI_LOAD, TY_INT, c->pos, -1, 0, NULL);
+    if (el->ty.k == TK_BIT) {
+        x = bit_mem(load_at(addr, el->ty, el));
+        {
+            int a[5];
+            a[0] = c->buf; a[1] = pos; a[2] = x.len; a[3] = x.v; a[4] = x.len;
+            call_n("pli_bitput", 5, a);
+        }
+    } else {
+        if (el->ty.k == TK_PIC) { x.v = addr; x.len = iconst(ty_bytes(el->ty)); }
+        else x = load_at(addr, el->ty, el);
+        call3("memmove", bin(HI_ADD, c->buf, pos), x.v, x.len);
+    }
+    hi_emit(HI_STORE, TY_INT, c->pos, bin(HI_ADD, pos, x.len), 0, NULL);
+}
+
+/* STRING as a target: each element its maximum length's share */
+static void str_put(int addr, Sym *el, void *p) {
+    StrCx *c;
+    int pos;
+    int k;
+    c = p;
+    pos = hi_emit(HI_LOAD, TY_INT, c->pos, -1, 0, NULL);
+    k = el->ty.k == TK_PIC ? ty_bytes(el->ty) : el->ty.len;
+    if (el->ty.k == TK_BIT) {
+        call4("pli_bitsub", addr, c->src, pos, iconst(k));      /* BIT VARYING is not G's */
+    } else if (el->ty.k == TK_PIC) call3("memmove", addr, bin(HI_ADD, c->src, pos), iconst(k));
+    else if (el->ty.var) call4("pli_vmove", addr, iconst(k), bin(HI_ADD, c->src, pos), iconst(k));
+    else call4("pli_cmove", addr, iconst(k), bin(HI_ADD, c->src, pos), iconst(k));
+    hi_emit(HI_STORE, TY_INT, c->pos, addi(pos, k), 0, NULL);
+}
+
+/* STRING(x) (G 9.5.4.69): x's elements as one string, in place when
+ * they are nonvarying characters, which lie together */
+static int string_of(Ast *x, Val *r) {
+    Sym *s;
+    int addr;
+    int cls;
+    int var;
+    int maxl;
+    StrCx c;
+    s = string_operand(x, &addr, &cls, &var, &maxl);
+    if (!s) return 0;
+    memset(r, 0, sizeof(*r));
+    if (cls == 2 && !var) {
+        r->v = addr; r->len = iconst(maxl); r->t = ty_char(maxl, 0);
+        return 1;
+    }
+    if (s->ty.k != TK_STRUCT && s->ndim == 0) { *r = load_at(addr, s->ty, s); return 1; }
+    c.pos = frame_alloc(4, 4);
+    hi_emit(HI_STORE, TY_INT, c.pos, iconst(0), 0, NULL);
+    c.buf = cls == 1 ? bit_place(maxl, iconst(maxl)) : char_temp(maxl > 0 ? maxl : 1);
+    c.src = -1;
+    scal_walk(s, addr, str_get, &c);
+    if (cls == 1) {
+        *r = v_bitmem(c.buf, var ? hi_emit(HI_LOAD, TY_INT, c.pos, -1, 0, NULL) : iconst(maxl), var ? -1 : maxl);
+        return 1;
+    }
+    r->v = c.buf;
+    r->len = hi_emit(HI_LOAD, TY_INT, c.pos, -1, 0, NULL);
+    r->t = ty_char(maxl, 1);
+    return 1;
+}
+
+/* IDENTICAL (G 9.5.4.36): '1'B if x and y, described alike, hold the
+ * same values -- strings the same characters and length, not equal
+ * after padding as = has it; arithmetic by comparison */
+typedef struct { int delta; int acc; } IdCx;
+
+static int same_scalar(Val x, Val y) {
+    switch (x.t.k) {
+    case TK_CHAR:
+        return bin(HI_AND, bin(HI_SEQ, x.len, y.len),
+                   bin(HI_SEQ, call4("pli_ccmp", x.v, x.len, y.v, y.len), iconst(0)));
+    case TK_BIT:
+        x = bit_mem(x);
+        y = bit_mem(y);
+        return bin(HI_AND, bin(HI_SEQ, x.len, y.len), bit_compare(T_EQ, x, y));
+    case TK_FILE:
+    case TK_PTR:
+    case TK_OFFSET:
+        return bin(HI_SEQ, x.v, y.v);
+    default:
+        return ex_compare(T_EQ, x, y).v;
+    }
+}
+
+static Val id_load(int addr, Sym *el) {
+    Val v;
+    if (el->ty.k != TK_PIC) return load_at(addr, el->ty, el);
+    /* a picture: its characters (G Case 8.2.1) */
+    memset(&v, 0, sizeof(v));
+    v.v = addr;
+    v.len = iconst(ty_bytes(el->ty));
+    v.t = ty_char(ty_bytes(el->ty), 0);
+    return v;
+}
+
+static void id_elem(int addr, Sym *el, void *p) {
+    IdCx *c;
+    int eq;
+    c = p;
+    if (el->ty.k == TK_AREA) { w_error("IDENTICAL of an AREA is not yet taken"); return; }
+    eq = same_scalar(id_load(addr, el), id_load(bin(HI_ADD, addr, c->delta), el));
+    hi_emit(HI_STORE, TY_INT, c->acc, bin(HI_AND, hi_emit(HI_LOAD, TY_INT, c->acc, -1, 0, NULL), eq), 0, NULL);
+}
+
+/* x and y described alike, extents aside (G 9.5.4.36 Step 3); *ext
+ * cleared where an extent differs (Step 5: then '0'B) */
+static int desc_alike(Sym *a, Sym *b, int *ext) {
+    Sym *x;
+    Sym *y;
+    int d;
+    if (a->ty.k != b->ty.k || a->ndim != b->ndim || a->isunion != b->isunion) return 0;
+    for (d = 0; d < a->ndim; d++)
+        if (a->lo[d] != b->lo[d] || a->ext[d] != b->ext[d]) *ext = 0;
+    if (a->ty.k == TK_STRUCT) {
+        for (x = a->members, y = b->members; x && y; x = x->sib, y = y->sib)
+            if (!desc_alike(x, y, ext)) return 0;
+        return !x && !y;
+    }
+    if (a->ty.k == TK_CHAR || a->ty.k == TK_BIT) {
+        if (a->ty.var != b->ty.var) return 0;
+        if (a->ty.len != b->ty.len) *ext = 0;
+        return 1;
+    }
+    return same_type(a->ty, b->ty) && same_type(b->ty, a->ty);
+}
+
+static int identical(Ast *xa, Ast *ya, Val *r) {
+    Sym *xs;
+    Sym *ys;
+    int xaddr;
+    int yaddr;
+    PTy xt;
+    PTy yt;
+    char m[200];
+    if (((xs = whole_struct(xa)) != NULL || (xs = whole_array(xa)) != NULL) &&
+        ((ys = whole_struct(ya)) != NULL || (ys = whole_array(ya)) != NULL)) {
+        IdCx c;
+        if (xs->refm || ys->refm || xs->dyn || ys->dyn || len_dyn(xs) || len_dyn(ys)) {
+            w_error("IDENTICAL of aggregates with extents known at run time is not yet taken");
+            return 0;
+        }
+        {
+            int ext;
+            ext = 1;
+            if (xs->isunion || ys->isunion || !desc_alike(xs, ys, &ext)) {
+                sprintf(m, "IDENTICAL's %s and %s are described alike, extents aside (G 9.5.4.36)", xs->name, ys->name);
+                w_error(m);
+                return 0;
+            }
+            if (!ext) { *r = v_bit(iconst(0)); return 1; }
+        }
+        xaddr = base_addr(xs);
+        c.delta = bin(HI_SUB, base_addr(ys), xaddr);
+        c.acc = frame_alloc(4, 4);
+        hi_emit(HI_STORE, TY_INT, c.acc, iconst(1), 0, NULL);
+        scal_walk(xs, xaddr, id_elem, &c);
+        *r = v_bit(hi_emit(HI_LOAD, TY_INT, c.acc, -1, 0, NULL));
+        return 1;
+    }
+    if (!ref_addr(xa, &xaddr, &xt, &xs) || !ref_addr(ya, &yaddr, &yt, &ys) || !xs || !ys ||
+        xt.k == TK_STRUCT || yt.k == TK_STRUCT) {
+        w_error("IDENTICAL's arguments are two variables described alike (G 9.5.4.36)");
+        return 0;
+    }
+    /* extents aside (G Step 3): strings of a kind, compared with their
+     * lengths below */
+    if ((xt.k == TK_CHAR || xt.k == TK_BIT) ? (xt.k != yt.k || xt.var != yt.var)
+                                            : (!same_type(xt, yt) || !same_type(yt, xt))) {
+        w_error("IDENTICAL's arguments are two variables described alike (G 9.5.4.36)");
+        return 0;
+    }
+    if (xt.k == TK_AREA) { w_error("IDENTICAL of an AREA is not yet taken"); return 0; }
+    *r = v_bit(same_scalar(id_load(xaddr, xs), id_load(yaddr, ys)));
+    return 1;
+}
+
 static Val builtin(Ast *e, int *done) {
     Val a[4];
     char *n;
@@ -262,6 +547,20 @@ static Val builtin(Ast *e, int *done) {
     {
         Val r;
         if (aggregate_bif(e, &r)) return r;
+    }
+    if (strcmp(n, "STRING") == 0) {
+        Val r;
+        if (!e->hasargs || nargs_of(e) != 1) { w_error("STRING takes one argument"); return v_bad(); }
+        if (!string_of(e->args, &r)) return v_bad();
+        return r;
+    }
+    if (strcmp(n, "EXPONENT") == 0) {
+        /* G 9.5.4.29: of a float, FIXED BINARY(31) */
+        Val x;
+        if (!bif_args(e, 1, 1, a)) return v_bad();
+        if (!ty_float(a[0].t)) { w_error("EXPONENT takes a FLOAT value (G 9.5.4.29)"); return v_bad(); }
+        x = flt_math(MF_EXPONENT, a[0], NULL, ty_flt(TK_FLTBIN, N_FLTBIN));
+        return v_arith(flt_to_int(x), ty_fixbin(INT_P));
     }
     for (i = 0; math_bifs[i].name; i++)
         if (strcmp(n, math_bifs[i].name) == 0) {
@@ -701,6 +1000,53 @@ static Val builtin(Ast *e, int *done) {
         r.t = ty_char(sl, sl < 0);
         return r;
     }
+    if (strcmp(n, "ISOCHAR") == 0) {
+        /* G 9.5.4.38: the control character at column c, row r of the
+         * ISO tables -- the byte c*16+r in SLOW-32's ISO 8859-1, the
+         * target's code for it on S/370 (iso_char) */
+        Val r;
+        int c;
+        int w;
+        if (!bif_args(e, 2, 2, a) || !need_arith(a[0], n) || !need_arith(a[1], n)) return v_bad();
+        c = to_int(a[0]);
+        w = to_int(a[1]);
+        if (h_kind[c] != HI_ICONST || h_kind[w] != HI_ICONST) { w_error("ISOCHAR's arguments are integer constants (G 9.5.4.38)"); return v_bad(); }
+        c = h_val[c];
+        w = h_val[w];
+        if (!(((c == 0 || c == 1 || c == 8 || c == 9) && w >= 0 && w <= 15) || (c == 7 && w == 15) || (c == 15 && w == 15))) {
+            w_error("ISOCHAR(c, r): c is 0, 1, 8 or 9 and r 0 to 15, or c and r 7 and 15 or 15 and 15 (G 9.5.4.38)");
+            return v_bad();
+        }
+        memset(&r, 0, sizeof(r));
+        r.t = ty_char(1, 0);
+        r.v = char_temp(1);
+        r.len = iconst(1);
+        call3("pli_fill", r.v, iconst(1), iconst(iso_char(c * 16 + w)));
+        return r;
+    }
+    if (strcmp(n, "CURRENTSIZE") == 0) {
+        /* G 9.5.4.19: the bytes x's generation occupies, FIXED
+         * BINARY(31) -- what ALLOCATE took for it */
+        Sym *s;
+        int addr;
+        PTy ty;
+        if (!e->hasargs || nargs_of(e) != 1) { w_error("CURRENTSIZE takes one argument"); return v_bad(); }
+        if ((s = whole_struct(e->args)) != NULL) {
+            if (s->dynlay && !s->parent) return v_arith(lay_size(s, base_addr(s)), ty_fixbin(INT_P));
+            if (s->refm) { w_error("CURRENTSIZE of a structure with REFER is of its major structure here"); return v_bad(); }
+            return v_arith(vmul(nelem_v(s), iconst(s->size)), ty_fixbin(INT_P));
+        }
+        if ((s = whole_array(e->args)) != NULL) return v_arith(vmul(nelem_v(s), elem_bytes_v(s)), ty_fixbin(INT_P));
+        if (!ref_addr(e->args, &addr, &ty, &s) || !s) { w_error("CURRENTSIZE's argument is a variable (G 9.5.4.19)"); return v_bad(); }
+        if (s->hasref) { w_error("CURRENTSIZE of a structure with REFER is of its major structure here"); return v_bad(); }
+        return v_arith(elem_bytes_v(s), ty_fixbin(INT_P));
+    }
+    if (strcmp(n, "IDENTICAL") == 0) {
+        Val r;
+        if (!e->hasargs || nargs_of(e) != 2) { w_error("IDENTICAL takes two arguments"); return v_bad(); }
+        if (!identical(e->args, e->args->next, &r)) return v_bad();
+        return r;
+    }
     if (strcmp(n, "HIGH") == 0 || strcmp(n, "LOW") == 0) {
         Val r;
         int k;
@@ -796,6 +1142,172 @@ static Val builtin(Ast *e, int *done) {
     return v_bad();
 }
 
+/* --- pseudo-variables (G 7.6.4) ------------------------------------ */
+
+/* SUBSTR, UNSPEC, STRING or EXPONENT written with arguments as an
+ * assignment's target, not declared otherwise: the pseudo-variable
+ * (G 4.5.4 Case 2.2.2 makes it BUILTIN); PAGENO and ONSOURCE are
+ * taken in S_ASSIGN itself */
+static int pseudo_target(Ast *x) {
+    Sym *b;
+    if (x->k != E_REF || !x->hasargs || x->z || x->cv) return 0;
+    if (strcmp(x->s, "SUBSTR") != 0 && strcmp(x->s, "UNSPEC") != 0 &&
+        strcmp(x->s, "STRING") != 0 && strcmp(x->s, "EXPONENT") != 0) return 0;
+    b = lookup(cur_env, x->s);
+    return !b || b->kind == SK_BUILTIN;
+}
+
+/* the run time's ERROR (ONCODE 3) unless 0 <= i-1 <= i-1+n <= k: what
+ * G 7.6.4.5 Case 3.2 says MUST NOT occur, which would write outside
+ * the string */
+static void substr_range(int i, int n, int k) {
+    int bad;
+    bad = bin(HI_OR, bin(HI_SLT, addi(i, -1), iconst(0)),
+              bin(HI_OR, bin(HI_SLT, n, iconst(0)),
+                  bin(HI_SGT, bin(HI_ADD, addi(i, -1), n), k)));
+    raise_if(bad, C_ERROR, 3);
+}
+
+/* SUBSTR(t, i[, j]) = v (G 7.6.4.5): v converted to t's string type,
+ * j long, set into t from its i-th character or bit; t keeps its
+ * length */
+static void assign_substr(Ast *s) {
+    Ast *pv;
+    int addr;
+    PTy t;
+    Sym *ts;
+    Val iv;
+    Val jv;
+    Val x;
+    Val str;
+    int i;
+    int n;
+    int k;
+    int na;
+    pv = s->x;
+    na = nargs_of(pv);
+    if (na < 2 || na > 3) { w_error("SUBSTR takes two or three arguments"); return; }
+    if (!ref_addr(pv->args, &addr, &t, &ts)) {
+        w_error("SUBSTR as a target is of a string variable (G 7.6.4.5)");
+        return;
+    }
+    if (t.k != TK_CHAR && t.k != TK_BIT) { w_error("SUBSTR as a target is of a string variable (G 7.6.4.5)"); return; }
+    iv = ex(pv->args->next);
+    jv = na == 3 ? ex(pv->args->next->next) : iv;
+    if (!need_arith(iv, "SUBSTR") || (na == 3 && !need_arith(jv, "SUBSTR"))) return;
+    x = ex(s->y);
+    wl_line = s->line;
+    i = to_int(iv);
+    if (t.k == TK_CHAR) {
+        str = load_at(addr, t, ts);
+        k = str.len;
+        n = na == 3 ? to_int(jv) : bin(HI_ADD, bin(HI_SUB, k, i), iconst(1));
+        substr_range(i, n, k);
+        if (x.t.k != TK_CHAR) {
+            if (ty_arith(x.t) || x.t.k == TK_BIT) x = to_char_val(x);
+            else { w_error("SUBSTR of a character string is assigned a value convertible to characters"); return; }
+        }
+        call4("pli_cmove", bin(HI_ADD, str.v, addi(i, -1)), n, x.v, x.len);
+        return;
+    }
+    if (t.var) { w_error("SUBSTR of a BIT VARYING target is not yet taken"); return; }
+    k = t.len < 0 ? (ts ? ts->lenv : iconst(0)) : iconst(t.len);
+    n = na == 3 ? to_int(jv) : bin(HI_ADD, bin(HI_SUB, k, i), iconst(1));
+    substr_range(i, n, k);
+    if (x.t.k != TK_BIT) x = to_bits(x);
+    x = bit_mem(x);
+    {
+        int a[5];
+        a[0] = addr; a[1] = addi(i, -1); a[2] = n; a[3] = x.v; a[4] = x.len;
+        call_n("pli_bitput", 5, a);
+    }
+}
+
+/* STRING(x) = v (G 7.6.4.4): v converted to x's string class, as
+ * long as all x's elements' maximum lengths, and shared out to them
+ * in order -- a VARYING one takes its maximum */
+static void assign_string(Ast *s) {
+    Sym *sy;
+    int addr;
+    int cls;
+    int var;
+    int maxl;
+    Val x;
+    StrCx c;
+    if (nargs_of(s->x) != 1) { w_error("STRING takes one argument"); return; }
+    sy = string_operand(s->x->args, &addr, &cls, &var, &maxl);
+    if (!sy) return;
+    x = ex(s->y);
+    wl_line = s->line;
+    if (cls == 1) {
+        if (x.t.k != TK_BIT) x = to_bits(x);
+        x = bit_mem(x);
+        c.src = bit_place(maxl, iconst(maxl));
+        call4("pli_bitmove", c.src, iconst(maxl), x.v, x.len);
+    } else {
+        if (x.t.k != TK_CHAR) {
+            if (ty_arith(x.t) || x.t.k == TK_BIT) x = to_char_val(x);
+            else { w_error("STRING of characters is assigned a value convertible to characters"); return; }
+        }
+        if (!var) { call4("pli_cmove", addr, iconst(maxl), x.v, x.len); return; }
+        c.src = char_temp(maxl > 0 ? maxl : 1);
+        call4("pli_cmove", c.src, iconst(maxl), x.v, x.len);
+    }
+    c.pos = frame_alloc(4, 4);
+    hi_emit(HI_STORE, TY_INT, c.pos, iconst(0), 0, NULL);
+    c.buf = -1;
+    scal_walk(sy, addr, str_put, &c);
+}
+
+/* EXPONENT(x) = n (G 7.6.4.1): x's fraction kept, its exponent n --
+ * OVERFLOW or UNDERFLOW past what x's precision holds */
+static void assign_exponent(Ast *s) {
+    int addr;
+    PTy t;
+    Sym *ts;
+    Val n;
+    Val r;
+    if (nargs_of(s->x) != 1) { w_error("EXPONENT takes one argument"); return; }
+    if (!ref_addr(s->x->args, &addr, &t, &ts) || !ty_float(t)) {
+        w_error("EXPONENT as a target is of a FLOAT variable (G 7.6.4.1)");
+        return;
+    }
+    n = ex(s->y);
+    wl_line = s->line;
+    if (!need_arith(n, "EXPONENT")) return;
+    n = to_flt(v_arith(to_int(n), ty_fixbin(INT_P)), ty_flt(TK_FLTBIN, N_FLTBIN));
+    r = flt_math(MF_SETEXP, load_at(addr, t, ts), &n, t);
+    store_at(addr, t, r, ts);
+}
+
+/* UNSPEC(x) = v (G 7.6.4.6): v converted to a bit string as long as
+ * x's storage, which it becomes -- the bits UNSPEC(x) gives */
+static void assign_unspec(Ast *s) {
+    Ast *pv;
+    int addr;
+    PTy t;
+    Sym *ts;
+    Sym *agg;
+    int nb;
+    Val x;
+    pv = s->x;
+    if (nargs_of(pv) != 1) { w_error("UNSPEC takes one argument"); return; }
+    if ((agg = whole_struct(pv->args)) != NULL || (agg = whole_array(pv->args)) != NULL) {
+        if (agg->refm || agg->dyn || len_dyn(agg)) { w_error("UNSPEC of this aggregate as a target is not yet taken"); return; }
+        addr = base_addr(agg);
+        nb = sym_bytes(agg) * 8;
+    } else {
+        if (!ref_addr(pv->args, &addr, &t, &ts)) { w_error("UNSPEC as a target is of a variable (G 7.6.4.6)"); return; }
+        if (len_dyn(ts)) { w_error("UNSPEC of a CHARACTER(*) or BIT(*) parameter is not yet taken"); return; }
+        nb = ty_bytes(t) * 8;
+    }
+    x = ex(s->y);
+    wl_line = s->line;
+    if (x.t.k != TK_BIT) x = to_bits(x);
+    x = bit_mem(x);
+    call4("pli_bitmove", addr, iconst(nb), x.v, x.len);
+}
+
 /* --- procedure calls ------------------------------------------------ */
 
 /* the type a RETURNS (or any attribute set) gives */
@@ -838,6 +1350,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
     int np;
     char m[200];
     Val r;
+    if (p->bad) { w_error(p->bad); return v_bad(); }
     callee = p->proc;
     cb = callee->blk;
     np = 0;
@@ -2892,6 +3405,13 @@ static void w_stmt1(Ast *s) {
                 else { w_error("ONSOURCE is assigned a value convertible to characters"); return; }
             }
             call3("pli_onsource_set", x.v, x.len, iconst(pl_rtline(s->line)));
+            return;
+        }
+        if (pseudo_target(s->x)) {
+            if (strcmp(s->x->s, "SUBSTR") == 0) assign_substr(s);
+            else if (strcmp(s->x->s, "STRING") == 0) assign_string(s);
+            else if (strcmp(s->x->s, "EXPONENT") == 0) assign_exponent(s);
+            else assign_unspec(s);
             return;
         }
         if (!ref_addr(s->x, &addr, &t, &ts)) {

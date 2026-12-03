@@ -6,7 +6,10 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
-## Unreleased
+## 2026-12-02.1
+
+The preprocessor, the same day: PLI370 takes the CBT tape's programs'
+% statements, not only %INCLUDE.
 
 - **The preprocessor.**  The front end is pli at `415b9617`, its P9a:
   IBM's compile-time facilities, PL/I (F)'s and the Optimizer's --

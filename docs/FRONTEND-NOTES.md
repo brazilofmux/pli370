@@ -112,3 +112,15 @@ identity when the compiler runs on MVS.  Asked of pli, which now has
 mapping of ISO 8859-1 to code page 1047.  EXPONENT, whose model base
 is the machine's, needed nothing of the front end: it is the run
 time's `pli_math` (`runtime/port.py`, base 16).
+
+## Hooks for MVS's linkage, and PLIRETC (2026-12-03, pli's `913839c5`, `37c68781`)
+
+ENTRY OPTIONS(ASSEMBLER, INTER, RETCODE) is pli370's (the user's
+ruling), but its parse and its calls are the front end's business, so
+pli has hooks under `PLI_TARGET_S370`: `p_attrs` hands OPTIONS to
+`pli_s370_options`, which sets `Attr.s370opts`; `entry_decl` copies
+that to the entry's `Sym`; `call_proc` hands a call to such an entry to
+`pli_s370_call`.  Both are defined here (`s370/pli_s370_main.h`, docs/
+PLAN.md S6) with the front end's own helpers.  PLIRETC and PLIRETV
+are pli's on both targets; the main stub now returns `pli_retv()`,
+which on MVS needed the back end to put the C main's result in R15.

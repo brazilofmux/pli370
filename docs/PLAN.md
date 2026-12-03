@@ -583,6 +583,40 @@ here (it was at 130,442), which that as370 cut short without a word;
 pli370 is built with cc370 at e11b81c (1.6.4-dev), whose as370 takes a
 million (cc370#955).
 
+**S6 -- MVS's linkage** (2026-12-03): ENTRY OPTIONS(ASSEMBLER, INTER,
+RETCODE), the Optimizer's way to call assembler routines and system
+services, which the CBT tape's programs use (61 members declare one,
+ISPLINK the commonest); the user ruled it pli370's, not SLOW-32's.
+The front end has hooks for it (`913839c5`), the rest is here
+(`s370/pli_s370_main.h`):
+
+- *The declaration* (`pli_s370_options`): ASM or ASSEMBLER, INTER,
+  RETCODE, and NOMAP, NOMAPIN, NOMAPOUT, which change nothing (an
+  aggregate is mapped as an assembler routine reads it already);
+  anything else, or no ASSEMBLER, is refused when the entry is
+  called; `--strict` refuses all of it.
+- *The call* (`pli_s370_call`): OS linkage, which PL/I calls are here
+  already, R1 on a list of words, the last X'80'; but each word an
+  argument's address alone -- no hidden CHARACTER(*) length, no link,
+  no result word.  With descriptors an argument is by reference when
+  a variable of the descriptor's type (any string of the kind for a
+  (*) one), else a dummy converted to it; with none, a variable's own
+  storage, else a dummy of the expression's type.  A VARYING string's
+  address is its length's, as the Optimizer passes it.  An ASSEMBLER
+  entry is called by CALL only.
+- *RETCODE*: the routine's R15 is kept as the PL/I return code
+  (`pli_retc`, pli's PLIRETC); the back end takes an external's
+  result from R15, not R0, when the name is a RETCODE entry's
+  (`s370_r15_result`).  At the program's end the return code is R15
+  at the C main's return, the step's completion code.  INTER means
+  nothing here: the run time's SPIE takes a program interrupt in the
+  routine as in PL/I.
+- *Tests*: `tests/s370/asmcall` and `asmrc` call
+  `tests/s370/lib/asmsub.asm` (its routines count their arguments by
+  the last word's bit, read a VARYING length, write a string); a
+  `.asm` named on a test's `/* WITH: */` line is assembled -- as370
+  on the host, IFOX00 in the CLG job -- and linked with it.
+
 ## Rules from the SLOW-32 side
 
 - Subset G (X3.74-1987) is the authority; PL/I (F) and Iron Spring are

@@ -1801,8 +1801,31 @@ static int s370_cl_find(char *text, int n, int vl, int dw) {
     return s370_cl_lbl[i];
 }
 
+/* pli370: externals whose result is R15, not R0 -- the assembler
+ * routines an ENTRY OPTIONS(ASM, RETCODE) names, whose return code
+ * the PL/I return code keeps (s370/pli_s370_main.h, pli_s370_call) */
+#define S370_MAX_R15 256
+static char *s370_r15_name[S370_MAX_R15];
+static int s370_nr15;
+static void s370_r15_add(char *nm) {
+    int k;
+    for (k = 0; k < s370_nr15; k++) if (strcmp(s370_r15_name[k], nm) == 0) return;
+    if (s370_nr15 < S370_MAX_R15) s370_r15_name[s370_nr15++] = nm;
+}
+static int s370_r15_result(int i) {
+    int k;
+    if (h_kind[i] != HI_CALL || !h_name[i]) return 0;
+    for (k = 0; k < s370_nr15; k++) if (strcmp(s370_r15_name[k], h_name[i]) == 0) return 1;
+    return 0;
+}
+
 static void s370_call_result(int i) {
     if (bg_uses[i] == 0) return;
+    if (s370_r15_result(i)) {
+        if (ra_reg[i] >= 0) { f_reset(); f_s(s370_r(ra_reg[i])); f_s(",15"); asm_ins("LR", s370_line, 2); }
+        else if (ra_spill_off[i] != 0) { f_reset(); f_s("15,"); f_s(s370_slot(i)); asm_ins("ST", s370_line, 4); }
+        return;
+    }
     if (ra_is_fpv(i)) {
         int dbl;
         dbl = ty_is_double(h_ty[i]);
@@ -4936,7 +4959,10 @@ static void s370_emit_code(Node *fn, char *csect) {
     asm_ins("L", "13,4(,13)", 4);
     asm_ins("L", "14,12(,13)", 4);
     asm_ins("LM", "2,12,28(13)", 4);
-    asm_ins("SR", "15,15", 2);
+    /* pli370: the C main's result, the PL/I return code (PLIRETC), is
+     * the program's: R15, the step's completion code */
+    if (s370_unit_is_cmain) asm_ins("LR", "15,0", 2);
+    else asm_ins("SR", "15,15", 2);
     asm_ins("BR", "14", 2);
 }
 

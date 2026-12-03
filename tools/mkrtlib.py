@@ -224,6 +224,12 @@ def test_objects(work):
         if subprocess.run([os.path.join(REPO, 'out', 'pli'), src, a], capture_output=True, cwd=os.path.dirname(src)).returncode != 0: continue
         if subprocess.run(['as370', '-o', o, a], capture_output=True).returncode > 4: continue
         progs.append((os.path.relpath(src, REPO), open(o, 'rb').read()))
+    # the assembler routines tests call (ENTRY OPTIONS(ASM), lib/*.asm):
+    # theirs, as a separately compiled procedure's are
+    for src in sorted(glob.glob(os.path.join(REPO, 'tests', '*', 'lib', '*.asm'))):
+        o = os.path.join(work, 'chk.o')
+        if subprocess.run(['as370', '-o', o, src], capture_output=True).returncode > 4: continue
+        progs.append((os.path.relpath(src, REPO), open(o, 'rb').read()))
     return progs
 
 

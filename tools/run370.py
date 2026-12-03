@@ -68,7 +68,8 @@ def build(src, name, work):
             return 'cc370: ' + r.stdout[-2000:] + r.stderr[-2000:]
         return None
     # the sources a test is linked with, from its first line, in its
-    # directory's lib/: /* WITH: a.pli b.pli */ (as pli's run-tests.sh)
+    # directory's lib/: /* WITH: a.pli b.pli */ (as pli's run-tests.sh);
+    # here a .asm too, an assembler routine
     srcs = [src]
     first = open(src).readline()
     m = re.search(r'WITH: (.*) \*/', first)
@@ -77,6 +78,14 @@ def build(src, name, work):
     objs = []
     for k, f in enumerate(srcs):
         stem = name if k == 0 else f'{name}.{k}'
+        if f.endswith('.asm'):
+            # an assembler routine a test calls (ENTRY OPTIONS(ASM)):
+            # assembled as it is
+            r = sh(['as370', '-o', os.path.join(work, stem + '.o'), f])
+            if r.returncode > 4:
+                return 'assemble: ' + os.path.basename(f) + ': ' + r.stdout[-2000:] + r.stderr[-2000:]
+            objs.append(stem + '.o')
+            continue
         asm = os.path.join(work, stem + '.asm')
         if os.path.exists(asm): os.remove(asm)
         # a test of card images says so on its first line, as pli's

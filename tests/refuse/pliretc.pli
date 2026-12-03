@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: PLIRETC is IBM's, not Subset G's */
+ R: PROCEDURE OPTIONS(MAIN);
+    CALL PLIRETC(4);
+ END R;

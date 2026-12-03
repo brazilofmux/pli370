@@ -271,6 +271,7 @@ tests/refuse's `STRICT EXPECT:` tests hold both behaviours.
 | `PUT (list);`, `GET (list);` | `PUT LIST (list);` | LIST understood when a data list follows PUT or GET at once; `PUT SKIP (n)` is still SKIP(n) |
 | `A, B, ... = e;` | one assignment each | full PL/I's: scalar targets' addresses, then e once, then each target its own conversion of it; an array or structure among them only with a constant e |
 | `ITERATE [label];` | a GO TO to a label on the group's END | to the END of the named iterative DO group, or the innermost one: its UNTIL, then its step; ITERATE of a non-iterative DO is refused |
+| `CALL PLIRETC(n);`, `PLIRETV()` (IBM's return code; the user's ruling, 2026-12-03: both targets) | none: G has no return code | not a spelling but a feature, taken by ruling: PLIRETC sets the return code (n converted to FIXED BINARY(31)), PLIRETV returns it, 0 until set; the program's END, RETURN or STOP makes it the exit status (SLOW-32's exit status keeps what the host keeps, commonly the low eight bits); an end by a condition has its own.  pli370's RETCODE entries set it from R15 |
 
 Not taken: what would be a feature rather than a spelling --
 SUBSCRIPTRANGE and the other conditions G lacks, PUT/GET DATA, a DO

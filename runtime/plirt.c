@@ -280,6 +280,8 @@ void pli_onsource_set(const char *s, int n, int line) __asm__("PLIONSST");
 void pli_start(void) __asm__("PLISTART");
 void pli_finish(void) __asm__("PLIFINSH");
 void pli_end_main(int line) __asm__("PLIENDM");
+void pli_retc(int n) __asm__("PLIRETC");
+int pli_retv(void) __asm__("PLIRETV");
 void pli_stop(int line) __asm__("PLISTOP");
 void *pli_alloc(int n, int line) __asm__("PLIALLOC");
 void pli_free(void *p, int line) __asm__("PLIFREE");
@@ -2514,9 +2516,18 @@ void pli_end_main(int line) {
     }
 }
 
+/* IBM's return code, beyond G: PLIRETC sets it, PLIRETV reads it, and
+ * the program's END, RETURN or STOP makes it the exit status (an end
+ * by a condition has its own) */
+static int pli_rc;
+
+void pli_retc(int n) { pli_rc = n; }
+
+int pli_retv(void) { return pli_rc; }
+
 /* STOP (G 6.2.1.1) */
 void pli_stop(int line) {
-    terminate(0, line, 4);
+    terminate(pli_rc, line, 4);
 }
 
 /* errors the language makes ERROR conditions, with an ONCODE of the

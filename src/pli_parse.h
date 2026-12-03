@@ -226,6 +226,7 @@ struct Attr {
     int  *gnd;
     char *bad;           /* an attribute P1 does not take yet: its name */
     char *badwhen;       /* ... and the milestone that takes it; NULL: bad is the whole reason */
+    int   s370opts;      /* ENTRY OPTIONS(ASM, INTER, RETCODE ...): pli370's, 0 on SLOW-32 */
 };
 
 struct Decl {
@@ -773,6 +774,11 @@ static void p_precision(Attr *a) {
 }
 
 static void p_attrs(Attr *a);
+#ifdef PLI_TARGET_S370
+/* pli370's (s370/pli_s370_main.h): OPTIONS(...) on a declaration, MVS's
+ * linkage to assembler routines, into a->s370opts */
+static void pli_s370_options(Attr *a);
+#endif
 
 /* ENTRY(descriptors) and RETURNS(descriptor): P1 takes RETURNS */
 static Attr *p_returns(void) {
@@ -1085,6 +1091,8 @@ static void p_attrs(Attr *a) {
             adv();
             if (tk() == T_LP) tp = match_paren(tp);
         }
+#else
+        else if (is_kw("OPTIONS")) pli_s370_options(a);
 #endif
         else if (is_kw("FORMAT") || is_kw("RESERVED") || is_kw("VALUE") || is_kw("OPTIONS")) {
             at_bad(a, tk_s[tp], "a later milestone");
@@ -1122,6 +1130,7 @@ static void merge_attr(Attr *into, Attr *from) {
         }
     }
     if (from->bad && !into->bad) { into->bad = from->bad; into->badwhen = from->badwhen; }
+    if (from->s370opts) into->s370opts = from->s370opts;
 }
 
 static Decl *p_declaration(Decl **tail) {

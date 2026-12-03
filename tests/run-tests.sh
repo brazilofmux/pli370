@@ -68,6 +68,12 @@ for dn in "${names[@]}"; do
     # scratch directory, where the datasets it makes are left
     inp=/dev/null; [ -f "$HERE/$d/$n.in" ] && inp="$HERE/$d/$n.in"
     (cd "$W" && "$EMU" "$W/$n.s32x" < "$inp" > "$W/$n.out" 2>&1)
+    rc=$?
+    # NAME.rc, if there is one, is the exit status the program must end with
+    if [ -f "$HERE/$d/$n.rc" ] && [ "$rc" != "$(cat "$HERE/$d/$n.rc")" ]; then
+        report "$dn" 1 "exit status $rc, not $(cat "$HERE/$d/$n.rc")"
+        continue
+    fi
     if [ ! -f "$HERE/$d/$n.expected" ]; then
         report "$dn" 1 "no $n.expected"
         continue

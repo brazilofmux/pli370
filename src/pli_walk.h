@@ -169,6 +169,7 @@ struct Sym {
     int   gname;         /* SC_STATIC: index into ps_g* */
     char *link;          /* SK_PROC, SC_STATIC: the name it links by */
     char *bad;           /* SK_PROC: an ENTRY declared with an attribute refused, why (when it is called) */
+    int   s370opts;      /* SK_PROC: ENTRY OPTIONS(ASM ...), pli370's; 0 on SLOW-32 */
     /* per function being lowered */
     int   addr;          /* HIR value of its address (-1: not yet) */
     int   lenv;          /* CHARACTER(*) parameter: HIR value of its length */
@@ -1437,6 +1438,7 @@ static void entry_decl(Blk *b, Decl *d) {
         else snprintf(m, sizeof(m), "%s: %s", d->name, d->a.bad);
         p->bad = pl_save(m, (int)strlen(m));
     }
+    p->s370opts = d->a.s370opts;
     p->proc = entry_shape(d, b);
     p->link = d->name;
 }

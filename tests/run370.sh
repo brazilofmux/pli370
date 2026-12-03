@@ -79,6 +79,9 @@ for arg in "${run[@]}"; do
     # SYSTERM's, and the step ends with 0 or, after ERROR, 1 -- the
     # comments say which, and pli's own runner does not look
     wantrc="cond 0000"
+    # NAME.rc: the exit status pli's run-tests.sh holds it to (PLIRETC's
+    # return code), here the GO step's completion code
+    [ -f "$d/$n.rc" ] && wantrc="cond $(printf '%04d' "$(cat "$d/$n.rc")")"
     if [ -f "$d/$n.expected" ] && grep -q '^pli: ' "$d/$n.expected"; then
         case "$rc" in "cond 0000"|"cond 0001") wantrc="$rc" ;; esac
         grep '^pli: ' "$d/$n.expected" > "$OUT/$n.terr"

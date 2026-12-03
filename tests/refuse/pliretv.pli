@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: PLIRETV is IBM's, not Subset G's */
+ R: PROCEDURE OPTIONS(MAIN);
+    PUT LIST(PLIRETV());
+ END R;

@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `c47b9018` on 2026-12-03: its milestones P2
+the SLOW-32 tree's commit `37c68781` on 2026-12-03: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -93,8 +93,23 @@ character, line feed X'25'.  `tests/p2/expon` and `identic` have
 is PL/I (F)'s run, made here (`8e7d5dbb`).  `tests/refuse/entopts`,
 ENTRY OPTIONS(ASM, INTER, RETCODE) refused on SLOW-32, is that side's
 only: pli370 is to take it, and `tests/refuse.sh` skips it.
-`ref/slow32/libpli.c`, the run time's reference, is at `cfdc90ed`
-(`pli_bitput`, EXPONENT's `MF_` codes); before it at `6c282594`, and at `64e02e7b`
+At `37c68781` (2026-12-03): the hooks this side asked for to take
+ENTRY OPTIONS(ASSEMBLER, INTER, RETCODE), MVS's linkage, which the
+user ruled pli370's (`913839c5`: `s370opts` on an attribute list and
+an entry, `pli_s370_options` from `p_attrs` and `pli_s370_call` from
+`call_proc`, both defined here in `s370/pli_s370_main.h`); and IBM's
+return code on both targets, PLIRETC and PLIRETV (`pli_retc`,
+`pli_retv`, here `PLIRETC`, `PLIRETV`), the main stub's result now
+the program's -- on MVS the step's completion code, R15 at the C
+main's return (`backend/hir_codegen_s370.h`).  `tests/p9/pliretc`,
+`pliretc2` (with a `.rc`, the completion code `tests/run370.sh` holds
+the step to) and `tests/refuse/pliretc`, `pliretv` came with it.
+`tests/s370/asmcall`, `asmrc`, their routines in
+`tests/s370/lib/asmsub.asm`, and `tests/refuse/asmfunc`, `asmonly`,
+`asmopts` are this side's own.
+`ref/slow32/libpli.c`, the run time's reference, is at `37c68781`
+(`pli_retc`, `pli_retv`; at `cfdc90ed` `pli_bitput` and EXPONENT's
+`MF_` codes); before it at `6c282594`, and at `64e02e7b`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
 for a decimal result past its precision), neither of which changed
 `pli/src/`; `tests/p2/power0.pli` and `tests/p4/fofl.pli` came with them.
@@ -198,7 +213,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `c47b9018`,
+The copied front end is byte-identical to its original at `37c68781`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -212,10 +227,10 @@ ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.
 446119b6a8d8a8fe196111e68964034f3443dd8c6fe7d8e20185d3466fbfabde  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
 7c95581712041237ec54e176aedb3c85534ca4457ea7c687d91a9d8b11231e4e  src/pli_lower.h
-8a37ee960b79cefed0fafd526fa2253b476a38fe77ba98d6dd00d65c3c08eaf5  src/pli_parse.h
+ee3b569a5023179cf6442afaa8903b36cb4fcdea311cde0d6dd08befcebc2379  src/pli_parse.h
 5d3aae70fcdbd0b8fbef894182b5c7990965eeb5963306c7aeb07a871bde9241  src/pli_pp.h
-9e0a64cdb280231acdaa1f3b707aa4c8f3eef10cfa96929cb7e24fca26424787  src/pli_stmt.h
-ecec0e3e60943218beef59cdc14025bc3ecd015cd14640a347c568295b399621  src/pli_walk.h
+4f7cc43e2f5c4394ec606ecefd53695b076a6a22742699cfd2a7e1c9e665cbe6  src/pli_stmt.h
+d78ffc38c4f8f15f9ac08f56f759f629b157ab499fa543becd1dc1a7b479881b  src/pli_walk.h
 d09a99837c7c47bc45067aee5064abbea2662aa9e458106c82168463121b8137  src/pli.c
 ```
 

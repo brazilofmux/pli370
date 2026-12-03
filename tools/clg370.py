@@ -155,6 +155,18 @@ def main():
         m = re.search(r'WITH: (.*) \*/', open(src).readline())
         withs = [os.path.join(os.path.dirname(src), 'lib', w) for w in m.group(1).split()] if m else []
         for j, w in enumerate(withs):
+            if w.endswith('.asm'):
+                # an assembler routine (ENTRY OPTIONS(ASM)): IFOX00 alone
+                jcl += (f"//WA{k}X{j:<4} EXEC PGM=IFOX00,PARM='OBJ,NODECK',REGION=2048K,COND=EVEN\n"
+                        "//SYSLIB   DD DSN=SYS1.MACLIB,DISP=SHR\n"
+                        f"//SYSGO    DD DSN=&&WO{k},DISP=(MOD,PASS),UNIT=SYSDA,\n"
+                        "//            SPACE=(CYL,(1,1)),DCB=(RECFM=FB,LRECL=80,BLKSIZE=3120)\n"
+                        "//SYSUT1   DD UNIT=SYSDA,SPACE=(CYL,(5,5))\n"
+                        "//SYSUT2   DD UNIT=SYSDA,SPACE=(CYL,(5,5))\n"
+                        "//SYSUT3   DD UNIT=SYSDA,SPACE=(CYL,(5,5))\n"
+                        "//SYSPRINT DD DUMMY\n"
+                        "//SYSIN    DD *\n" + ''.join(l + '\n' for l in open(w).read().splitlines()) + "/*\n")
+                continue
             jcl += init_jcl(f'WI{k}X{j}', f'&&WP{k}X{j}', 'RECFM=FB,LRECL=80,BLKSIZE=3120')
             jcl += (f"//WC{k}X{j:<4} EXEC PGM=PLI370,REGION=8192K,COND=EVEN\n"
                     "//STEPLIB  DD DSN=HERC01.PLI370.LOAD,DISP=SHR\n"

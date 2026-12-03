@@ -20,6 +20,14 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   STRING and EXPONENT as pseudo-variables; STRING, EXPONENT,
   IDENTICAL, ISOCHAR and CURRENTSIZE.  EXPONENT is in S/370's base,
   16; ISOCHAR gives the system's code (ISOCHAR(0, 10) is X'25').
+- **ENTRY OPTIONS(ASSEMBLER, INTER, RETCODE).**  Calls to assembler
+  routines and system services (ISPLINK and the like) by MVS's
+  linkage: R1 on a list of the arguments' addresses, the last marked;
+  a constant or a converted argument as a dummy, a VARYING string at
+  its length.  RETCODE keeps the routine's R15 as the PL/I return
+  code.  Beyond Subset G (`--strict` refuses it).
+- **PLIRETC and PLIRETV**, IBM's return code: the program's END,
+  RETURN or STOP makes it the step's completion code.
 
 ## 2026-12-02.1
 

@@ -1,0 +1,5 @@
+ /* STRICT EXPECT: is MVS's linkage, not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+   DECLARE E ENTRY OPTIONS(ASM, INTER);
+   CALL E;
+ END R;

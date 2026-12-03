@@ -191,3 +191,166 @@ static int pli_s370_emit(Node *prog, char *path) {
 }
 
 #endif
+
+/* --- ENTRY OPTIONS(ASSEMBLER, INTER, RETCODE): MVS's linkage ---------
+ *
+ * The Optimizer's way to call an assembler routine or a system
+ * service (ISPLINK and the like): OS linkage, R1 on a list of the
+ * arguments' addresses alone -- no hidden lengths, no link, no result
+ * word -- the last marked X'80' (the back end marks every list so).
+ * A constant, an expression, or an argument whose type is not the
+ * descriptor's goes as a dummy; with no descriptors each argument goes
+ * as it is, a variable its own storage.  A VARYING string's address
+ * is its length's.  RETCODE keeps R15 as the PL/I return code
+ * (PLIRETV); INTER, and NOMAP, NOMAPIN, NOMAPOUT, change nothing here
+ * (no interrupts are trapped for the routine, and aggregates are
+ * mapped as an assembler routine sees them).  Beyond Subset G:
+ * refused under --strict.  The front end calls these through its
+ * hooks (pli_parse.h p_attrs, pli_stmt.h call_proc). */
+#define S370_OPT_ASM     1
+#define S370_OPT_INTER   2
+#define S370_OPT_RETCODE 4
+
+static void pli_s370_options(Attr *a) {
+    int o;
+    adv();      /* OPTIONS */
+    p_beyond("ENTRY OPTIONS(ASSEMBLER ...) is MVS's linkage, not Subset G (G App. D)");
+    if (!accept(T_LP)) { at_bad(a, "OPTIONS without its list", NULL); return; }
+    o = 0;
+    while (tk() != T_RP && tk() != T_EOF && tk() != T_SEMI) {
+        if (is_kw("ASM") || is_kw("ASSEMBLER")) o |= S370_OPT_ASM;
+        else if (is_kw("INTER")) o |= S370_OPT_INTER;
+        else if (is_kw("RETCODE")) o |= S370_OPT_RETCODE;
+        else if (is_kw("NOMAP") || is_kw("NOMAPIN") || is_kw("NOMAPOUT")) {
+            adv();
+            if (tk() == T_LP) tp = match_paren(tp);
+            accept(T_COMMA);
+            continue;
+        } else if (tk() == T_ID) {
+            char m[200];
+            snprintf(m, sizeof(m), "OPTIONS(%s) on an ENTRY is not taken: ASSEMBLER, INTER, RETCODE and NOMAP are", tk_s[tp]);
+            at_bad(a, pl_save(m, (int)strlen(m)), NULL);
+        }
+        adv();
+        accept(T_COMMA);
+    }
+    expect(T_RP, ")");
+    if (!(o & S370_OPT_ASM)) { at_bad(a, "OPTIONS on an ENTRY without ASSEMBLER is not taken", NULL); return; }
+    a->s370opts |= o;
+}
+
+/* an argument with no descriptor (or a null one): a variable's own
+ * storage, else a dummy of the expression's own type */
+static int s370_asm_arg_any(Ast *a) {
+    Sym *s;
+    Sym *as;
+    int addr;
+    PTy at;
+    Val x;
+    int t;
+    if (a->k == E_REF && !(a->flags & 4)) {
+        s = whole_struct(a);
+        if (!s) s = whole_array(a);
+        if (s) return base_addr(s);
+        as = lookup(cur_env, a->s);
+        if (as && as->kind == SK_VAR && ref_addr(a, &addr, &at, &as)) return addr;
+    }
+    x = ex(a);
+    wl_line = a->line;
+    if (x.t.k == TK_CHAR && x.t.len < 0) return x.v;     /* a temporary already */
+    if (x.t.k == TK_BIT) x = bit_mem(x);
+    if (x.t.k == TK_BIT && x.t.len < 0) {
+        w_error("a bit string expression of no fixed length to an ASSEMBLER entry is not yet taken");
+        return iconst(0);
+    }
+    t = frame_alloc(ty_bytes(x.t), ty_align(x.t));
+    store_at(t, x.t, x, NULL);
+    return t;
+}
+
+/* an argument to descriptor ps: by reference when a variable of its
+ * type (a CHARACTER(*) or BIT(*) one any string of the kind), else a
+ * dummy of the descriptor's type */
+static int s370_asm_arg(Ast *a, Sym *ps) {
+    Sym *as;
+    Sym *s;
+    int addr;
+    PTy at;
+    Val x;
+    int t;
+    if (ps->anyarg) return s370_asm_arg_any(a);
+    if (ps->ty.k == TK_STRUCT || ps->ndim > 0) {
+        s = ps->ty.k == TK_STRUCT ? whole_struct(a) : whole_array(a);
+        if (!s) { w_error("an aggregate parameter of an ASSEMBLER entry takes an aggregate"); return iconst(0); }
+        return base_addr(s);
+    }
+    if (a->k == E_REF && !(a->flags & 4)) {
+        as = lookup(cur_env, a->s);
+        if (as && as->kind == SK_VAR && (as->ndim == 0 || a->hasargs) &&
+            (same_type(as->ty, ps->ty) ||
+             ((ps->ty.k == TK_CHAR || ps->ty.k == TK_BIT) && ps->ty.len < 0 && as->ty.k == ps->ty.k)) &&
+            ref_addr(a, &addr, &at, &as)) return addr;
+    }
+    x = ex(a);
+    wl_line = a->line;
+    if (ps->ty.len < 0 && ps->ty.k == TK_CHAR) {
+        if (x.t.k != TK_CHAR) x = to_char_val(x);
+        return x.v;
+    }
+    if (ps->ty.len < 0 && ps->ty.k == TK_BIT) {
+        if (x.t.k != TK_BIT) x = to_bits(x);
+        x = bit_mem(x);
+        t = bit_place(x.t.len, x.len);
+        call4("pli_bitmove", t, x.len, x.v, x.len);
+        return t;
+    }
+    t = frame_alloc(ty_bytes(ps->ty), ty_align(ps->ty));
+    store_at(t, ps->ty, x, NULL);
+    return t;
+}
+
+static Val pli_s370_call(Sym *p, Ast *ref, int want_value) {
+    Ast *a;
+    int np;
+    int i;
+    int ns;
+    int slots[64];
+    int c;
+    char m[200];
+    Val r;
+    memset(&r, 0, sizeof(r));
+    if (want_value) {
+        snprintf(m, sizeof(m), "%s is an ASSEMBLER entry: it is called by CALL", p->name);
+        w_error(m);
+        return v_bad();
+    }
+    np = 0;
+    for (a = p->proc->args; a; a = a->next) np = np + 1;
+    if (np > 0 && nargs_of(ref) != np) {
+        snprintf(m, sizeof(m), "%s takes %d argument%s; %d given", p->name, np, np == 1 ? "" : "s", nargs_of(ref));
+        w_error(m);
+        return v_bad();
+    }
+    ns = 0;
+    i = 0;
+    for (a = ref->args; a; a = a->next, i++) {
+        if (ns >= 64) { w_error("too many arguments"); return v_bad(); }
+        wl_line = a->line;
+        if (np > 0) {
+            Sym *ps;
+            ps = param_sym(p->proc->blk, i);
+            if (!ps) return v_bad();
+            slots[ns++] = s370_asm_arg(a, ps);
+        } else slots[ns++] = s370_asm_arg_any(a);
+    }
+    wl_line = ref->line;
+    c = call_n(p->link, ns, slots);
+    if (p->s370opts & S370_OPT_RETCODE) {
+        s370_r15_add(p->link);      /* its result is R15 (hir_codegen_s370.h) */
+        call1("pli_retc", c);
+    }
+    r.v = c;
+    r.t = ty_fixbin(INT_P);
+    r.len = iconst(0);
+    return r;
+}

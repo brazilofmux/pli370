@@ -22,6 +22,19 @@ OUT="$P/out/tests"
 mkdir -p "$OUT"
 pass=0; fail=0; skip=0; asg=0
 run=()
+# On MVS a program's job steps, data sets and output files are named
+# for it (its basename, upper case, letters and digits, eight at most),
+# so two tests with one name would run as one: refuse that outright.
+dup=$(python3 -I -c '
+import os, re, sys
+seen = {}
+for p in sys.argv[1:]:
+    n = re.sub(r"[^A-Z0-9]", "", os.path.splitext(os.path.basename(p))[0].upper())[:8] or "P"
+    if n[0].isdigit(): n = "P" + n[:7]
+    seen.setdefault(n, []).append(os.path.relpath(p))
+print(" ".join(n + " (" + ", ".join(v) + ")" for n, v in seen.items() if len(v) > 1))
+' "$T"/p[0-9]*/*.pli "$T"/s370/*.pli)
+[ -z "$dup" ] || { echo "run370.sh: tests with one name on MVS: $dup"; exit 1; }
 for src in "$T"/p[0-9]*/*.pli "$T"/s370/*.pli; do
     n="$(basename "${src%.pli}")"
     if [ $# -gt 0 ]; then

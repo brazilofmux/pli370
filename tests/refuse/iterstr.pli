@@ -1,4 +1,4 @@
- /* EXPECT: a string after an iteration factor is parenthesized */
+ /* STRICT EXPECT: an iteration factor before a string is (n)('...') */
  IS: PROCEDURE OPTIONS(MAIN);
     DECLARE A(3) CHARACTER(2) INITIAL((3) 'AB');
     PUT LIST(A);

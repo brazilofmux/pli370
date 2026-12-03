@@ -135,7 +135,7 @@ static Val to_bits(Val x) {
     if (x.t.k == TK_CHAR) {
         int place;
         place = x.t.len >= 0 ? bit_place(x.t.len, x.len) : bit_place(-1, x.len);
-        call4("pli_char2bit", place, x.v, x.len, iconst(wl_line));
+        call4("pli_char2bit", place, x.v, x.len, iconst(pl_rtline(wl_line)));
         return v_bitmem(place, x.len, x.t.len);
     }
     if (ty_arith(x.t)) {

@@ -192,6 +192,7 @@ struct Ast {
 #define AT_OFFSET  0x8000000
 #define AT_CONDITION 0x10000000
 #define AT_SYSTEM  0x20000000   /* SYSTEM: no DEFAULT rule applies */
+#define AT_GENERIC 0x40000000   /* GENERIC(...): gname, gdesc, gnd */
 
 struct Attr {
     int   has;
@@ -207,6 +208,7 @@ struct Attr {
     Attr *ret;           /* ENTRY ... RETURNS */
     Ast  *based;         /* BASED(p): the pointer reference, or NULL */
     Ast  *defref;        /* DEFINED(ref): the base reference */
+    Ast  *pos;           /* POSITION(e), IBM's: where in the base it begins */
     Ast  *value;         /* VALUE(e): a named constant's (DEFINE CONSTANT) */
     Ast  *offarea;       /* OFFSET(area): the area reference */
     int   fattrs;        /* FILE: its attributes, FA_* */
@@ -217,6 +219,11 @@ struct Attr {
     Attr *desc;          /* ENTRY(descriptors): an array of them */
     int   ndesc;
     int   hasdesc;       /* ENTRY was given a list */
+    int   nulldesc;      /* a descriptor: none written, ENTRY(,X); in WHEN, also * */
+    int   ngen;          /* GENERIC: its members, each an entry's name */
+    char **gname;
+    Attr **gdesc;        /* ... and its WHEN descriptors */
+    int  *gnd;
     char *bad;           /* an attribute P1 does not take yet: its name */
     char *badwhen;       /* ... and the milestone that takes it */
 };
@@ -286,15 +293,74 @@ struct Dft {
 static int pl_nerr;
 static char *pl_inname;
 
+/* A line of %INCLUDEd text is PL_INCL + its index here: the text's
+ * name, its own line, and the line of the %INCLUDE (itself such a line
+ * when the %INCLUDE was included).  A message names the text and its
+ * line; the generated code, which tells the run time where it is, has
+ * the main source's line (pl_rtline). */
+#define PL_INCL 0x40000000
+typedef struct { char *name; int line; int at; } PlIncl;
+static PlIncl *pl_incl;
+static int pl_nincl;
+static int pl_cincl;
+
+/* n lines of text `name', its line i being lines[i] (or i + 1), included
+ * at `at': the first's number, the rest following it */
+static int pl_incl_lines(char *name, int *lines, int n, int at) {
+    int i;
+    int base;
+    if (pl_nincl + n > pl_cincl) {
+        while (pl_nincl + n > pl_cincl) pl_cincl = pl_cincl ? pl_cincl * 2 : 4096;
+        pl_incl = realloc(pl_incl, (size_t)pl_cincl * sizeof(PlIncl));
+        if (!pl_incl) { fdputs("pli: out of memory\n", 2); exit(1); }
+    }
+    base = pl_nincl;
+    for (i = 0; i < n; i++) {
+        pl_incl[base + i].name = name;
+        pl_incl[base + i].line = lines ? lines[i] : i + 1;
+        pl_incl[base + i].at = at;
+    }
+    pl_nincl += n;
+    return PL_INCL + base;
+}
+
+static int pl_rtline(int line) {
+    while (line >= PL_INCL) line = pl_incl[line - PL_INCL].at;
+    return line;
+}
+
+/* "12", or "CPINIT line 12" for included text */
+static char *pl_linestr(int line, char *b) {
+    char *s;
+    if (line < PL_INCL) { sprintf(b, "%d", line); return b; }
+    s = strrchr(pl_incl[line - PL_INCL].name, '/');
+    snprintf(b, 160, "%s line %d", s ? s + 1 : pl_incl[line - PL_INCL].name, pl_incl[line - PL_INCL].line);
+    return b;
+}
+
 static void pl_msg_at(int line, char *kind, char *msg) {
     char b[32];
-    fdputs(pl_inname, 2);
+    int at;
+    at = 0;
+    if (line >= PL_INCL) {
+        at = pl_rtline(line);
+        fdputs(pl_incl[line - PL_INCL].name, 2);
+        line = pl_incl[line - PL_INCL].line;
+    } else fdputs(pl_inname, 2);
     fdputc(':', 2);
     sprintf(b, "%d", line);
     fdputs(b, 2);
     fdputs(": ", 2);
     fdputs(kind, 2);
     fdputs(msg, 2);
+    if (at) {
+        sprintf(b, "%d", at);
+        fdputs(" (included at ", 2);
+        fdputs(pl_inname, 2);
+        fdputc(':', 2);
+        fdputs(b, 2);
+        fdputc(')', 2);
+    }
     fdputc('\n', 2);
 }
 
@@ -309,6 +375,56 @@ static void pl_lex_error(int line, char *msg) { pl_error_at(line, msg); }
 
 static int tp;   /* the current token's index */
 
+/* IBM's string repetition factor, beyond G: (n)'...' or (n)'...'B, n
+ * an integer constant, is one string, the constant n times (GC33-0009
+ * "String constants"; G CH52 has (n)('...') for an iteration factor
+ * and no repetition).  Only the factor next to the string: in
+ * INITIAL((18)(1)' ') the 18 is an iteration factor.  tk_rep marks
+ * such a string, which INITIAL then takes after an iteration factor. */
+static int pl_strict;
+static unsigned char *tk_rep;
+
+static void pl_strrep(void) {
+    int i;
+    int o;
+    tk_rep = calloc((size_t)tk_n + 1, 1);
+    if (!tk_rep) { fdputs("pli: out of memory\n", 2); exit(1); }
+    o = 0;
+    for (i = 0; i < tk_n; i++) {
+        if (tk_kind[i] == T_LP && i + 3 < tk_n && tk_kind[i + 1] == T_NUM && tk_kind[i + 2] == T_RP &&
+            (tk_kind[i + 3] == T_STR || tk_kind[i + 3] == T_BSTR) &&
+            strspn(tk_s[i + 1], "0123456789") == strlen(tk_s[i + 1]) &&
+            !(o > 0 && tk_kind[o - 1] == T_ID)) {
+            long k;
+            long j;
+            int len;
+            char *s;
+            k = atol(tk_s[i + 1]);
+            len = tk_len[i + 3];
+            if (pl_strict) pl_error_at(tk_line[i], "a string repetition factor, (n)'...', is IBM's, not Subset G: an iteration factor before a string is (n)('...') (G CH52)");
+            if (k * len > 32767) { pl_error_at(tk_line[i], "a string repetition factor makes more than 32767 characters"); k = 0; }
+            s = malloc((size_t)(k * len) + 1);
+            if (!s) { fdputs("pli: out of memory\n", 2); exit(1); }
+            for (j = 0; j < k; j++) memcpy(s + j * len, tk_s[i + 3], (size_t)len);
+            s[k * len] = 0;
+            tk_kind[o] = tk_kind[i + 3];
+            tk_line[o] = tk_line[i];
+            tk_s[o] = s;
+            tk_len[o] = (int)(k * len);
+            tk_rep[o] = 1;
+            o++;
+            i += 3;
+            continue;
+        }
+        tk_kind[o] = tk_kind[i];
+        tk_line[o] = tk_line[i];
+        tk_s[o] = tk_s[i];
+        tk_len[o] = tk_len[i];
+        o++;
+    }
+    tk_n = o;
+}
+
 static int tk(void) { return tk_kind[tp]; }
 static int tk_at(int i) { return i < tk_n ? tk_kind[i] : T_EOF; }
 static int tline(void) { return tk_line[tp]; }
@@ -320,7 +436,6 @@ static void p_error(char *msg) { pl_error_at(tline(), msg); }
  * PUT (list), A, B = e, ITERATE, *PROCESS -- and nothing that changes
  * a G program's meaning.  --strict refuses them with G's reasons
  * (docs/impl.md, "Beyond G"). */
-static int pl_strict;
 static void p_beyond(char *msg) { if (pl_strict) p_error(msg); }
 
 /* the current token is the identifier w (or its abbreviation a) */
@@ -460,6 +575,21 @@ static Ast *p_primary(void) {
     if (tk() == T_NUM) {
         e = new_ast(E_NUM, line);
         e->s = tk_s[tp];
+        if (e->s[strlen(e->s) - 1] == 'B' || e->s[strlen(e->s) - 1] == 'b') {
+            /* IBM's binary constant, beyond G: FIXED BINARY, a digit to
+             * a bit of precision; the text kept as the decimal value */
+            char *c;
+            long v;
+            char b[32];
+            p_beyond("a binary constant (101B) is IBM's, not Subset G (G App. D)");
+            v = 0;
+            for (c = e->s; *c == '0' || *c == '1'; c++) v = v * 2 + (*c - '0');
+            e->len = (int)(c - e->s);
+            if (e->len > 31) p_error("a binary constant has at most 31 digits");
+            sprintf(b, "%ld", v);
+            e->s = pl_save(b, (int)strlen(b));
+            e->flags |= 0x100;
+        }
         adv();
         return e;
     }
@@ -655,6 +785,40 @@ static Attr *p_returns(void) {
     return r;
 }
 
+static void p_dims(Attr *a);
+
+/* descriptors, after ENTRY( or WHEN(, to their ), each a dimension
+ * suffix and attributes as a parameter's declaration (G CH38, CH44):
+ * how many, the array of them in *out.  None written is full PL/I's
+ * null descriptor: in ENTRY the argument passed as it is (X3.53
+ * 4.3.6.1; GC33-0009 "ENTRY attribute"), in WHEN, as * is, any. */
+static int p_descs(Attr **out, int when) {
+    int n;
+    n = 0;
+    *out = NULL;
+    if (accept(T_RP)) return 0;
+    for (;;) {
+        Attr *d;
+        *out = realloc(*out, (size_t)(n + 1) * sizeof(Attr));
+        if (!*out) { fdputs("pli: out of memory\n", 2); exit(1); }
+        d = &(*out)[n];
+        memset(d, 0, sizeof(Attr));
+        if (when && tk() == T_STAR) { adv(); d->nulldesc = 1; }
+        else if (tk() == T_COMMA || tk() == T_RP) {
+            if (!when) p_beyond("a null descriptor, ENTRY(,X), is full PL/I's, not Subset G (G App. D)");
+            d->nulldesc = 1;
+        } else {
+            if (tk() == T_NUM) { adv(); p_error("structure descriptors are not yet taken"); }
+            if (tk() == T_LP) p_dims(d);
+            p_attrs(d);
+        }
+        n++;
+        if (accept(T_COMMA)) continue;
+        expect(T_RP, ")");
+        return n;
+    }
+}
+
 /* INITIAL (G CH50-CH55): items, iteration factors, (*) */
 static Ast *p_init_items(void) {
     Ast *first;
@@ -678,6 +842,7 @@ static Ast *p_init_items(void) {
                 expect(T_RP, ")");
                 if (accept(T_LP)) e->args = p_init_items();
                 else if (tk() == T_STAR) { adv(); e->args = NULL; }
+                else if ((tk() == T_STR || tk() == T_BSTR) && tk_rep && tk_rep[tp]) e->args = p_e2();
                 else if (tk() == T_STR || tk() == T_BSTR) {
                     /* G CH52: after an iteration factor a string is in
                      * parentheses, (n)('..'), so it cannot be read as
@@ -788,21 +953,33 @@ static void p_attrs(Attr *a) {
             a->has |= AT_ENTRY;
             if (accept(T_LP)) {
                 a->hasdesc = 1;
-                if (!accept(T_RP)) {
-                    for (;;) {
-                        Attr *d;
-                        a->desc = realloc(a->desc, (size_t)(a->ndesc + 1) * sizeof(Attr));
-                        d = &a->desc[a->ndesc];
-                        memset(d, 0, sizeof(Attr));
-                        if (tk() == T_NUM) { adv(); p_error("structure descriptors are not yet taken"); }
-                        if (tk() == T_LP) p_dims(d);
-                        p_attrs(d);
-                        a->ndesc = a->ndesc + 1;
-                        if (accept(T_COMMA)) continue;
-                        expect(T_RP, ")");
-                        break;
-                    }
-                }
+                a->ndesc = p_descs(&a->desc, 0);
+            }
+        }
+        else if (is_kw("GENERIC")) {
+            /* full PL/I's GENERIC (the Optimizer's form): entries, each
+             * chosen WHEN its descriptors match the arguments */
+            adv();
+            p_beyond("GENERIC is full PL/I's, not Subset G (G App. D)");
+            a->has |= AT_GENERIC;
+            expect(T_LP, "(");
+            for (;;) {
+                if (tk() != T_ID) { p_error("GENERIC lists entries: name WHEN(descriptors)"); break; }
+                a->gname = realloc(a->gname, (size_t)(a->ngen + 1) * sizeof(char *));
+                a->gdesc = realloc(a->gdesc, (size_t)(a->ngen + 1) * sizeof(Attr *));
+                a->gnd = realloc(a->gnd, (size_t)(a->ngen + 1) * sizeof(int));
+                if (!a->gname || !a->gdesc || !a->gnd) { fdputs("pli: out of memory\n", 2); exit(1); }
+                a->gname[a->ngen] = tk_s[tp];
+                a->gdesc[a->ngen] = NULL;
+                adv();
+                if (!is_kw("WHEN")) { p_error("a GENERIC member is name WHEN(descriptors)"); break; }
+                adv();
+                expect(T_LP, "(");
+                a->gnd[a->ngen] = p_descs(&a->gdesc[a->ngen], 1);
+                a->ngen++;
+                if (accept(T_COMMA)) continue;
+                expect(T_RP, ")");
+                break;
             }
         }
         else if (is_kw("RETURNS")) { adv(); a->has |= AT_RETURNS; a->ret = p_returns(); }
@@ -839,6 +1016,14 @@ static void p_attrs(Attr *a) {
             if (accept(T_LP)) { if (tk() == T_ID) a->defref = p_ref(); else p_error("expected a reference"); expect(T_RP, ")"); }
             else if (tk() == T_ID) a->defref = p_ref();
             else p_error("expected a reference after DEFINED");
+        }
+        else if (is_kw2("POSITION", "POS") && tk_at(tp + 1) == T_LP) {
+            /* IBM's, beyond G: string overlay defining from the e-th
+             * character or bit of the base (SC26-3114 "POSITION") */
+            p_beyond("POSITION is IBM's, not Subset G (G App. D.5.2)");
+            adv(); adv();
+            a->pos = p_expr();
+            expect(T_RP, ")");
         }
         else if (is_kw("VALUE") && tk_at(tp + 1) == T_LP) {
             adv(); adv();
@@ -891,6 +1076,16 @@ static void p_attrs(Attr *a) {
             adv();
         }
         else if (is_kw("CONDITION") || is_kw("COND")) { adv(); a->has |= AT_CONDITION; }
+#ifndef PLI_TARGET_S370
+        else if (is_kw("OPTIONS")) {
+            /* ENTRY ... OPTIONS(ASM, INTER, RETCODE): MVS's linkage to
+             * assembler routines and its services -- pli370's, never
+             * SLOW-32's (the user's ruling, 2026-12-02) */
+            p_error("OPTIONS on a declaration (ASSEMBLER, INTER, RETCODE) is MVS's linkage: pli370 takes it, not SLOW-32");
+            adv();
+            if (tk() == T_LP) tp = match_paren(tp);
+        }
+#endif
         else if (is_kw("FORMAT") || is_kw("RESERVED") || is_kw("VALUE") || is_kw("OPTIONS")) {
             at_bad(a, tk_s[tp], "a later milestone");
             adv();
@@ -913,6 +1108,7 @@ static void merge_attr(Attr *into, Attr *from) {
     if (from->ret) into->ret = from->ret;
     if (from->based) into->based = from->based;
     if (from->defref) into->defref = from->defref;
+    if (from->pos) into->pos = from->pos;
     if (from->value) into->value = from->value;
     if (from->offarea) into->offarea = from->offarea;
     into->fattrs |= from->fattrs;
@@ -1129,8 +1325,8 @@ static Ast *p_body(Ast *owner) {
             adv();
             if (tk() == T_ID) {
                 if (owner->nlbl == 0 || strcmp(owner->lbl[0], tk_s[tp]) != 0) {
-                    char m[160];
-                    sprintf(m, "END %s does not close the group or block of line %d", tk_s[tp], owner->line);
+                    char m[400], lb[160];
+                    sprintf(m, "END %s does not close the group or block of line %s", tk_s[tp], pl_linestr(owner->line, lb));
                     p_error(m);
                 }
                 adv();
@@ -1750,6 +1946,40 @@ static Ast *p_stmt(void) {
             lbl[nlbl] = tk_s[tp];
             nlbl = nlbl + 1;
             adv(); adv();
+            continue;
+        }
+        if (tk() == T_ID && tk_at(tp + 1) == T_LP && tk_at(match_paren(tp + 1)) == T_COLON) {
+            /* IBM's subscripted label prefix, beyond G: L(3): sets
+             * element 3 of the LABEL array L as its block is entered
+             * (GC33-0009 "LABEL attribute").  Its name is "L(3)",
+             * which no identifier can be; the block makes it L's
+             * INITIAL (lbl_arrays) */
+            char nm[256];
+            int n;
+            int end;
+            end = match_paren(tp + 1) - 1;      /* the ) */
+            p_beyond("a subscripted label prefix, L(n):, is IBM's, not Subset G (G App. D.1.1)");
+            n = snprintf(nm, sizeof(nm), "%s(", tk_s[tp]);
+            adv(); adv();
+            while (tp < end) {
+                int neg;
+                neg = accept(T_MINUS);
+                if (tk() != T_NUM || strspn(tk_s[tp], "0123456789") != strlen(tk_s[tp])) {
+                    p_error("a label prefix's subscripts are integer constants");
+                    tp = end;
+                    break;
+                }
+                n += snprintf(nm + n, sizeof(nm) - (size_t)n, "%s%s", neg ? "-" : "", tk_s[tp]);
+                adv();
+                if (tk() == T_COMMA) { adv(); n += snprintf(nm + n, sizeof(nm) - (size_t)n, ","); }
+                else if (tp != end) { p_error("a label prefix's subscripts are integer constants"); tp = end; }
+                if (n >= (int)sizeof(nm) - 16) { p_error("a label prefix's subscripts are too long"); tp = end; }
+            }
+            adv(); adv();          /* ) : */
+            snprintf(nm + n, sizeof(nm) - (size_t)n, ")");
+            lbl = realloc(lbl, (size_t)(nlbl + 1) * sizeof(char *));
+            lbl[nlbl] = pl_save(nm, (int)strlen(nm));
+            nlbl = nlbl + 1;
             continue;
         }
         if (tk() == T_LP && tk_at(match_paren(tp)) == T_COLON) {

@@ -1,0 +1,5 @@
+ /* EXPECT: M POSITION(4) is outside L: 1 to 3 */
+ R: PROCEDURE OPTIONS(MAIN);
+   DECLARE L CHARACTER(4), M CHARACTER(2) DEF L POS(4);
+   M = 'X';
+ END R;

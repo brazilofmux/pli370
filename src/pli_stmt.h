@@ -466,7 +466,7 @@ static Val builtin(Ast *e, int *done) {
         if (!e->hasargs || nargs_of(e) != 1) { w_error("this built-in takes a file"); return v_bad(); }
         f = file_val(e->args, 0);
         if (n[0] == 'F') return v_bit(call1("pli_fileopen", f));
-        return v_arith(call2(n[0] == 'P' ? "pli_pageno" : "pli_lineno", f, iconst(e->line)), ty_fixbin(INT_P));
+        return v_arith(call2(n[0] == 'P' ? "pli_pageno" : "pli_lineno", f, iconst(pl_rtline(e->line))), ty_fixbin(INT_P));
     }
     if (strcmp(n, "VALID") == 0) {
         /* VALID(x), x pictured (G 9.5.4.82) */
@@ -493,13 +493,13 @@ static Val builtin(Ast *e, int *done) {
         ps = a[1];
         if (ps.t.k != TK_CHAR) { w_error("EDIT's picture is a character string"); return v_bad(); }
         if (x.t.k == TK_BIT) x = bit_to_fix(x);
-        n2 = call3("pli_pic_len", ps.v, ps.len, iconst(e->line));
+        n2 = call3("pli_pic_len", ps.v, ps.len, iconst(pl_rtline(e->line)));
         memset(&r, 0, sizeof(r));
         r.v = dyn_alloc(addi(n2, 1));
         r.len = n2;
         r.t = ty_char(-1, 0);
         if (x.t.k == TK_CHAR) {
-            ia[0] = r.v; ia[1] = ps.v; ia[2] = ps.len; ia[3] = x.v; ia[4] = x.len; ia[5] = iconst(e->line);
+            ia[0] = r.v; ia[1] = ps.v; ia[2] = ps.len; ia[3] = x.v; ia[4] = x.len; ia[5] = iconst(pl_rtline(e->line));
             call_n("pli_edit_char", 6, ia);
         } else if (ty_float(x.t)) {
             int args[8];
@@ -512,11 +512,11 @@ static Val builtin(Ast *e, int *done) {
             na = 3;
             lo = flt_wide(x, &hi);
             push_dbl(args, tags, &na, lo, hi);
-            args[na] = iconst(e->line); tags[na] = 0; na++;
+            args[na] = iconst(pl_rtline(e->line)); tags[na] = 0; na++;
             call_t("pli_edit_dbl", na, args, tags, NULL);
         } else if (ty_fixed(x.t)) {
             x = to_dec(x);
-            ia[0] = r.v; ia[1] = ps.v; ia[2] = ps.len; ia[3] = dec_addr(&x); ia[4] = ddesc(x.t); ia[5] = iconst(e->line);
+            ia[0] = r.v; ia[1] = ps.v; ia[2] = ps.len; ia[3] = dec_addr(&x); ia[4] = ddesc(x.t); ia[5] = iconst(pl_rtline(e->line));
             call_n("pli_edit_dec", 6, ia);
         } else { w_error("EDIT edits a computational value"); return v_bad(); }
         return r;
@@ -695,7 +695,7 @@ static Val builtin(Ast *e, int *done) {
         r.v = sl >= 0 && sl <= 4096 ? char_temp(sl) : dyn_alloc(bin(HI_MUL, a[0].len, k));
         {
             int args[5];
-            args[0] = r.v; args[1] = a[0].v; args[2] = a[0].len; args[3] = k; args[4] = iconst(wl_line);
+            args[0] = r.v; args[1] = a[0].v; args[2] = a[0].len; args[3] = k; args[4] = iconst(pl_rtline(wl_line));
             r.len = call_n("pli_copy", 5, args);
         }
         r.t = ty_char(sl, sl < 0);
@@ -820,7 +820,7 @@ static int same_type(PTy a, PTy b) {
     if (a.k == TK_FIXBIN) return a.p == b.p;
     if (a.k == TK_FIXDEC) return a.p == b.p && a.q == b.q;
     if (a.k == TK_CHAR) return a.var == b.var && (a.len == b.len || b.len < 0);
-    if (a.k == TK_BIT) return a.len == b.len;
+    if (a.k == TK_BIT) return a.len == b.len || b.len < 0;
     if (ty_float(a)) return a.p == b.p;
     return 1;
 }
@@ -886,6 +886,32 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         if (!ps) return v_bad();
         if (ns + 2 > 64) { w_error("too many arguments"); return v_bad(); }
         wl_line = a->line;
+        if (ps->anyarg) {
+            /* a null descriptor: the argument as it is, unconverted --
+             * a variable's own storage, else a dummy of the
+             * expression's own type */
+            Sym *s;
+            Val x;
+            int t;
+            if (a->k == E_REF && !(a->flags & 4)) {
+                s = whole_struct(a);
+                if (!s) s = whole_array(a);
+                if (s) { slots[ns++] = base_addr(s); continue; }
+                as = lookup(cur_env, a->s);
+                if (as && as->kind == SK_VAR && ref_addr(a, &addr, &at, &as)) { slots[ns++] = addr; continue; }
+            }
+            x = ex(a);
+            wl_line = a->line;
+            if ((x.t.k == TK_CHAR && x.t.len < 0) || x.t.k == TK_BIT) {
+                w_error("a string expression of no fixed length to a null descriptor is not yet taken");
+                slots[ns++] = iconst(0);
+                continue;
+            }
+            t = frame_alloc(ty_bytes(x.t), ty_align(x.t));
+            store_at(t, x.t, x, NULL);
+            slots[ns++] = t;
+            continue;
+        }
         if (ps->ty.k == TK_STRUCT) {
             /* a structure parameter: a structure described alike */
             Sym *st;
@@ -934,7 +960,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
             if (as && as->kind == SK_VAR && (as->ndim == 0 || a->hasargs) && same_type(as->ty, ps->ty) &&
                 ref_addr(a, &addr, &at, &as)) {
                 slots[ns++] = addr;
-                if (ps->ty.k == TK_CHAR && ps->ty.len < 0) {
+                if (len_dyn(ps)) {
                     sym_fresh(as);
                     slots[ns++] = as->ty.len < 0 ? as->lenv : iconst(as->ty.len);
                 }
@@ -945,7 +971,16 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
             Val x;
             if (!(ps->ty.k == TK_ENTRY && entry_ref_value(a, &x))) x = ex(a);
             wl_line = a->line;
-            if (ps->ty.k == TK_CHAR && ps->ty.len < 0) {
+            if (ps->ty.k == TK_BIT && ps->ty.len < 0) {
+                /* BIT(*): a dummy of the argument's bits, and their count */
+                int t;
+                if (x.t.k != TK_BIT) x = to_bits(x);
+                x = bit_mem(x);
+                t = bit_place(x.t.len, x.len);
+                call4("pli_bitmove", t, x.len, x.v, x.len);
+                slots[ns++] = t;
+                slots[ns++] = x.len;
+            } else if (ps->ty.k == TK_CHAR && ps->ty.len < 0) {
                 if (x.t.k != TK_CHAR) {
                     if (ty_fixed(x.t)) x = to_char_val(x);
                     else { w_error("this argument to CHARACTER(*) is not yet taken (P2)"); x = v_bad(); }
@@ -995,7 +1030,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         bytes = r.t.k == TK_BIT ? bin(HI_SRL, addi(n, 7), iconst(3)) : n;
         t = dyn_alloc(bytes);
         call3("memmove", t, p, bytes);
-        call2("pli_free", p, iconst(wl_line));
+        call2("pli_free", p, iconst(pl_rtline(wl_line)));
         if (r.t.k == TK_BIT) return v_bitmem(t, n, -1);
         r.v = t;
         r.len = n;
@@ -1172,7 +1207,7 @@ static int need_ser(Ast *proc) {
  * active (G 6.4.10 Step 1.1, 6.4.11 Step 1.1.2), and the ON-units of
  * its activation go */
 static void proc_exit(void) {
-    if (cur_proc == pl_main) call1("pli_end_main", iconst(wl_line));
+    if (cur_proc == pl_main) call1("pli_end_main", iconst(pl_rtline(wl_line)));
     if (cur_proc->blk->onslot >= 0)
         call1("pli_blk_exit", hi_emit(HI_LOAD, TY_INT, cur_proc->blk->onslot, -1, 0, NULL));
 }
@@ -1243,7 +1278,7 @@ static void w_signal(Ast *s) {
     nm = iconst(0);
     if (c->op == C_NAMED && c->x)
         nm = hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(c->x->s, (int)strlen(c->x->s) + 1), NULL);
-    call3("pli_signal", cond_val(c), iconst(s->line), nm);
+    call3("pli_signal", cond_val(c), iconst(pl_rtline(s->line)), nm);
 }
 
 /* the return from the current procedure */
@@ -1573,7 +1608,7 @@ static void w_select(Ast *s) {
     if (s->hasargs) w_stmt(s->els);
     else {
         /* no WHEN matched and no OTHERWISE: ERROR (G 6.4.5 Step 3.2) */
-        call1("pli_select_error", iconst(s->line));
+        call1("pli_select_error", iconst(pl_rtline(s->line)));
     }
     goto_blk(bend);
     begin_blk(bend);
@@ -1625,7 +1660,7 @@ static void w_open(Ast *s) {
         wl_line = o->line;
         if (!o->x) continue;
         a[0] = file_val(o->x, 0);
-        if (s->k == S_CLOSE) { call2("pli_close", a[0], iconst(o->line)); continue; }
+        if (s->k == S_CLOSE) { call2("pli_close", a[0], iconst(pl_rtline(o->line))); continue; }
         a[1] = iconst(o->flags);
         a[2] = iconst(0);
         a[3] = iconst(0);
@@ -1640,7 +1675,7 @@ static void w_open(Ast *s) {
         a[5] = iconst(-1);
         if (o->z) { Val x; x = ex(o->z); if (need_arith(x, "LINESIZE")) a[4] = to_int(x); }
         if (o->rep) { Val x; x = ex(o->rep); if (need_arith(x, "PAGESIZE")) a[5] = to_int(x); }
-        a[6] = iconst(o->line);
+        a[6] = iconst(pl_rtline(o->line));
         call_n("pli_open", 7, a);
     }
 }
@@ -1781,7 +1816,7 @@ static void edit_next(void) {
             a[0] = c->f;
             a[1] = iconst(nd->op);
             a[2] = w;
-            a[3] = iconst(nd->line);
+            a[3] = iconst(pl_rtline(nd->line));
             r = call_n("pli_fmt_ctl", 4, a);
             hi_emit(HI_STORE, TY_INT, c->pos, iconst(i + 1), 0, NULL);
             if (c->isget) {
@@ -1879,7 +1914,7 @@ static void edit_put_value(int f, Val x) {
         call_n("pli_eout_int", 5, a);
     } else if (x.t.k == TK_CHAR) {
         int a[5];
-        a[0] = f; a[1] = ecx->fm; a[2] = x.v; a[3] = x.len; a[4] = iconst(wl_line);
+        a[0] = f; a[1] = ecx->fm; a[2] = x.v; a[3] = x.len; a[4] = iconst(pl_rtline(wl_line));
         call_n("pli_eout_char", 5, a);
     } else if (x.t.k == TK_BIT) {
         x = bit_mem(x);
@@ -1988,6 +2023,7 @@ static void get_items(int f, Ast *a) {
         } else if (a->k != E_REF) {
             w_error("a GET target is a variable (G CH125)");
         } else if ((arr = whole_struct(a)) != NULL) {
+            if (arr->refm) { w_error("a structure with REFER is transmitted by its members here"); continue; }
             get_struct(f, arr, base_addr(arr));
         } else if ((arr = whole_array(a)) != NULL) {
             GetArr c;
@@ -2012,10 +2048,10 @@ static void w_get(Ast *s) {
         Val x;
         x = ex(s->cv);
         if (x.t.k != TK_CHAR) x = to_char_val(x);
-        f = call3("pli_sfile_in", x.v, x.len, iconst(s->line));
+        f = call3("pli_sfile_in", x.v, x.len, iconst(pl_rtline(s->line)));
     } else {
         f = file_val(s->x, 1);
-        call2("pli_get_begin", f, iconst(s->line));
+        call2("pli_get_begin", f, iconst(pl_rtline(s->line)));
     }
     if (s->flags & 2) {
         int n;
@@ -2122,6 +2158,7 @@ static void put_items(int f, Ast *a) {
             goto_blk(bexit);
             begin_blk(bexit);
         } else if ((arr = whole_struct(a)) != NULL) {
+            if (arr->refm) { w_error("a structure with REFER is transmitted by its members here"); continue; }
             put_struct(f, arr, base_addr(arr));
         } else if ((arr = whole_array(a)) != NULL) {
             PutArr c;
@@ -2168,10 +2205,10 @@ static void w_put(Ast *s) {
         if (!ref_addr(s->cv, &addr, &t, &ts) || t.k != TK_CHAR) { w_error("PUT STRING's target is a CHARACTER variable"); return; }
         lim = t.len >= 0 ? iconst(t.len) : ts->lenv;
         buf = t.len >= 0 ? char_temp(t.len) : dyn_alloc(lim);
-        f = call3("pli_sfile_out", buf, lim, iconst(s->line));
+        f = call3("pli_sfile_out", buf, lim, iconst(pl_rtline(s->line)));
     } else {
         f = file_addr(s->x);
-        call2("pli_put_begin", f, iconst(s->line));
+        call2("pli_put_begin", f, iconst(pl_rtline(s->line)));
     }
     if (s->flags & 1) call1("pli_put_page", f);
     if (s->z) {
@@ -2242,7 +2279,7 @@ static void w_return(Ast *s) {
                 if (rt.k == TK_CHAR) x = x.t.k == TK_CHAR ? x : to_char_val(x);
                 else x = bit_mem(to_bits(x));
                 bytes = rt.k == TK_BIT ? bin(HI_SRL, addi(x.len, 7), iconst(3)) : x.len;
-                p = call2("pli_alloc", addi(bytes, 1), iconst(wl_line));
+                p = call2("pli_alloc", addi(bytes, 1), iconst(pl_rtline(wl_line)));
                 call3("memmove", p, x.v, bytes);
                 hi_emit(HI_STORE, TY_INT, ret_addr, p, 0, NULL);
                 hi_emit(HI_STORE, TY_INT, addi(ret_addr, 4), x.len, 0, NULL);
@@ -2354,7 +2391,7 @@ static void init_based_members(Sym *st, int p) {
             if (m->at && (m->at->has & AT_INIT)) pl_error_at(m->line, "INITIAL on a member with REFER is not yet taken");
             continue;
         }
-        b = addi(p, root_off(m));
+        b = bin(HI_ADD, p, lay_off(m, p));
         if (m->ty.k == TK_CHAR && m->ty.var && !(m->at && (m->at->has & AT_INIT)))
             for (k = 0; k < path_nelem(m); k++) hi_emit(HI_STORE, TY_SHORT, addi(b, elem_off(m, k)), iconst(0), 0, NULL);
         if (m->ty.k == TK_AREA)
@@ -2377,6 +2414,7 @@ static int gen_bytes(Sym *s, int p) {
     Sym *r;
     r = s->refm;
     if (!r || !r->referto) return iconst(sym_bytes(s));
+    if (s->dynlay) return lay_size(s, p);
     refer_values(r, p);
     return bin(HI_ADD, iconst(root_off(r)),
                refer_bytes(r, r->referk == 1 ? r->lenv : bin(HI_ADD, r->extv[r->referk - 2], iconst(r->lo[r->referk - 2] - 1))));
@@ -2459,6 +2497,37 @@ static void w_alloc(Ast *st) {
                     szv = vmul(nelem_v(s), elem_bytes_v(s));
                 }
                 refn = -1;
+                if (s->dynlay) {
+                    /* REFER beyond G: each extent from its expression,
+                     * where the structure is declared; the generation's
+                     * bytes and its REFER members' places by them */
+                    Blk *sv2;
+                    Sym *r;
+                    int bad;
+                    bad = 0;
+                    sv2 = cur_env;
+                    cur_env = s->blk;
+                    for (r = s->refm; r; r = r->nextref) {
+                        Val nx;
+                        nx = ex(r->referx);
+                        if (!need_arith(nx, "a REFER extent")) { bad = 1; break; }
+                        r->allocv = to_int(nx);
+                        r->allocset = 1;
+                    }
+                    cur_env = sv2;
+                    if (bad) { for (r = s->refm; r; r = r->nextref) r->allocset = 0; continue; }
+                    szv = lay_size(s, -1);
+                    if (ar >= 0) p = call3("pli_area_alloc", ar, szv, iconst(pl_rtline(wl_line)));
+                    else p = call2("pli_alloc", szv, iconst(pl_rtline(wl_line)));
+                    for (r = s->refm; r; r = r->nextref)
+                        store_at(bin(HI_ADD, p, lay_off(r->referto, p)), r->referto->ty,
+                                 v_arith(r->allocv, ty_fixbin(N_FIXBIN)), r->referto);
+                    if (t.k == TK_OFFSET) hi_emit(HI_STORE, TY_INT, addr, bin(HI_SUB, p, addi(ar, 8)), 0, NULL);
+                    else hi_emit(HI_STORE, TY_INT, addr, p, 0, NULL);
+                    init_based_members(s, p);
+                    for (r = s->refm; r; r = r->nextref) r->allocset = 0;
+                    continue;
+                }
                 if (s->refm && s->refm->referto) {
                     /* REFER (G 7.3.5 Step 5, 7.3.8): the extent from its
                      * expression, read where the structure is declared */
@@ -2472,8 +2541,8 @@ static void w_alloc(Ast *st) {
                     refn = to_int(nx);
                     szv = bin(HI_ADD, iconst(root_off(s->refm)), refer_bytes(s->refm, refn));
                 }
-                if (ar >= 0) p = call3("pli_area_alloc", ar, szv, iconst(wl_line));
-                else p = call2("pli_alloc", szv, iconst(wl_line));
+                if (ar >= 0) p = call3("pli_area_alloc", ar, szv, iconst(pl_rtline(wl_line)));
+                else p = call2("pli_alloc", szv, iconst(pl_rtline(wl_line)));
                 if (refn >= 0)
                     store_at(addi(p, root_off(s->refm->referto)), s->refm->referto->ty,
                              v_arith(refn, ty_fixbin(N_FIXBIN)), s->refm->referto);
@@ -2505,16 +2574,16 @@ static void w_alloc(Ast *st) {
                 pv.v = bin(HI_ADD, addi(pv.vhi, 8), pv.v);
                 if (!it->rep) {
                     int args[4];
-                    args[0] = pv.vhi; args[1] = pv.v; args[2] = gen_bytes(s, pv.v); args[3] = iconst(wl_line);
+                    args[0] = pv.vhi; args[1] = pv.v; args[2] = gen_bytes(s, pv.v); args[3] = iconst(pl_rtline(wl_line));
                     call_n("pli_area_free", 4, args);
                     continue;
                 }
             } else if (pv.t.k != TK_PTR) { w_error("a locator is a POINTER or an OFFSET"); continue; }
             if (it->rep) {
                 int args[4];
-                args[0] = area_addr(it->rep, cur_env); args[1] = pv.v; args[2] = gen_bytes(s, pv.v); args[3] = iconst(wl_line);
+                args[0] = area_addr(it->rep, cur_env); args[1] = pv.v; args[2] = gen_bytes(s, pv.v); args[3] = iconst(pl_rtline(wl_line));
                 call_n("pli_area_free", 4, args);
-            } else call2("pli_free", pv.v, iconst(wl_line));
+            } else call2("pli_free", pv.v, iconst(pl_rtline(wl_line)));
         }
     }
 }
@@ -2580,7 +2649,11 @@ static int rec_target(Ast *r, int *addr, int *size, int *var) {
     Sym *s;
     PTy t;
     *var = 0;
-    if ((s = whole_struct(r)) != NULL) { *addr = base_addr(s); *size = iconst(sym_bytes(s)); return 1; }
+    if ((s = whole_struct(r)) != NULL) {
+        *addr = base_addr(s);
+        *size = s->refm ? gen_bytes(s, *addr) : iconst(sym_bytes(s));    /* REFER: the generation's */
+        return 1;
+    }
     if ((s = whole_array(r)) != NULL) {
         *addr = agg_begin(s);
         *size = vmul(nelem_v(s), elem_bytes_v(s));
@@ -2615,14 +2688,14 @@ static void w_record(Ast *s) {
     k.v = iconst(0);
     k.len = iconst(0);
     f = file_val(s->x, 0);
-    call3("pli_rec_begin", f, iconst(s->k == S_READ ? 0 : s->k == S_WRITE ? 1 : s->k == S_REWRITE ? 2 : 3), iconst(s->line));
+    call3("pli_rec_begin", f, iconst(s->k == S_READ ? 0 : s->k == S_WRITE ? 1 : s->k == S_REWRITE ? 2 : 3), iconst(pl_rtline(s->line)));
     haskey = s->rep != NULL;
     if (haskey) k = rec_key(s->rep);
     if (s->k == S_READ) {
         int n;
         int bend;
         int bok;
-        a[0] = f; a[1] = k.v; a[2] = k.len; a[3] = iconst(haskey); a[4] = iconst(s->line);
+        a[0] = f; a[1] = k.v; a[2] = k.len; a[3] = iconst(haskey); a[4] = iconst(pl_rtline(s->line));
         n = call_n("pli_read", 5, a);
         bend = hir_new_block();
         bok = hir_new_block();
@@ -2633,7 +2706,7 @@ static void w_record(Ast *s) {
             int size;
             int var;
             if (rec_target(s->y, &addr, &size, &var))
-                call4(var ? "pli_read_into_var" : "pli_read_into", f, addr, size, iconst(s->line));
+                call4(var ? "pli_read_into_var" : "pli_read_into", f, addr, size, iconst(pl_rtline(s->line)));
         }
         if (s->z) {
             int addr;
@@ -2691,15 +2764,15 @@ static void w_record(Ast *s) {
         }
         a[0] = f; a[1] = addr; a[2] = size;
         if (s->k == S_WRITE) {
-            a[3] = k.v; a[4] = k.len; a[5] = iconst(haskey); a[6] = iconst(s->line);
+            a[3] = k.v; a[4] = k.len; a[5] = iconst(haskey); a[6] = iconst(pl_rtline(s->line));
             call_n("pli_write", 7, a);
         } else {
-            a[3] = iconst(s->y != NULL); a[4] = k.v; a[5] = k.len; a[6] = iconst(haskey); a[7] = iconst(s->line);
+            a[3] = iconst(s->y != NULL); a[4] = k.v; a[5] = k.len; a[6] = iconst(haskey); a[7] = iconst(pl_rtline(s->line));
             call_n("pli_rewrite", 8, a);
         }
         return;
     }
-    a[0] = f; a[1] = k.v; a[2] = k.len; a[3] = iconst(haskey); a[4] = iconst(s->line);
+    a[0] = f; a[1] = k.v; a[2] = k.len; a[3] = iconst(haskey); a[4] = iconst(pl_rtline(s->line));
     call_n("pli_delete", 5, a);
 }
 
@@ -2803,7 +2876,7 @@ static void w_stmt1(Ast *s) {
             x = ex(s->y);
             wl_line = s->line;
             if (!need_arith(x, "PAGENO")) return;
-            call3("pli_set_pageno", f, to_int(x), iconst(s->line));
+            call3("pli_set_pageno", f, to_int(x), iconst(pl_rtline(s->line)));
             return;
         }
         if (s->x->k == E_REF && strcmp(s->x->s, "ONSOURCE") == 0 && !s->x->args && !s->x->z && !s->x->cv &&
@@ -2818,7 +2891,7 @@ static void w_stmt1(Ast *s) {
                 if (ty_arith(x.t) || x.t.k == TK_BIT) x = to_char_val(x);
                 else { w_error("ONSOURCE is assigned a value convertible to characters"); return; }
             }
-            call3("pli_onsource_set", x.v, x.len, iconst(s->line));
+            call3("pli_onsource_set", x.v, x.len, iconst(pl_rtline(s->line)));
             return;
         }
         if (!ref_addr(s->x, &addr, &t, &ts)) {
@@ -2857,6 +2930,7 @@ static void w_stmt1(Ast *s) {
             w_error(m);
             return;
         }
+        if (p->kind == SK_GENERIC && !(p = generic_pick(p, s->x))) return;
         if (p->kind == SK_VAR && p->ty.k == TK_ENTRY) { call_entry_var(p, s->x, 0); return; }
         if (p->kind != SK_PROC) { w_error("CALL names no procedure"); return; }
         call_proc(p, s->x, 0);
@@ -2929,7 +3003,7 @@ static void w_stmt1(Ast *s) {
         w_put(s);
         return;
     case S_STOP:
-        call1("pli_stop", iconst(s->line));
+        call1("pli_stop", iconst(pl_rtline(s->line)));
         return;
     case S_ALLOC:
     case S_FREE:
@@ -2961,6 +3035,21 @@ static void w_stmt1(Ast *s) {
     default:
         w_error("a statement the walk does not know");
     }
+}
+
+/* a string overlay's class: 1 bit, 2 character (nonvarying CHARACTER
+ * or PICTURE), 0 neither; a structure is 2 if every element is
+ * (beyond G) */
+static int str_class(Sym *s) {
+    Sym *x;
+    if (s->ty.k == TK_STRUCT) {
+        if (s->isunion || !s->members) return 0;
+        for (x = s->members; x; x = x->sib)
+            if (str_class(x) != 2) return 0;
+        return 2;
+    }
+    if (s->ty.len < 0) return 0;
+    return s->ty.k == TK_BIT ? 1 : ((s->ty.k == TK_CHAR && !s->ty.var) || s->ty.k == TK_PIC) ? 2 : 0;
 }
 
 /* DEFINED (G 4.x; App. D.5.2): the base reference's address, read in
@@ -2999,15 +3088,53 @@ static int defined_addr(Sym *s) {
         int overlay;
         simple = s->ty.k == TK_STRUCT ? (bs->ty.k == TK_STRUCT && struct_same(s, bs)) : same_type(s->ty, bs->ty);
         if (simple && s->ndim != (r->hasargs ? 0 : bs->ndim)) simple = 0;
+        int cs;
+        int nb;
         /* the same string class (G 7.7.1.2): bit, or character -- a
-         * nonvarying CHARACTER or a PICTURE */
-        {
-            int cs;
-            int cb;
-            cs = s->ty.k == TK_BIT ? 1 : ((s->ty.k == TK_CHAR && !s->ty.var) || s->ty.k == TK_PIC) ? 2 : 0;
-            cb = bs->ty.k == TK_BIT ? 1 : ((bs->ty.k == TK_CHAR && !bs->ty.var) || bs->ty.k == TK_PIC) ? 2 : 0;
-            overlay = cs && cs == cb && s->ty.len >= 0 && bs->ty.len >= 0 &&
-                      sym_bytes(s) <= (r->hasargs ? ty_bytes(bs->ty) : sym_bytes(bs));
+         * nonvarying CHARACTER or a PICTURE; beyond G (IBM's), a
+         * structure of character strings either side */
+        cs = str_class(s);
+        nb = r->hasargs ? (bs->ty.k == TK_STRUCT ? bs->size : ty_bytes(bs->ty)) : sym_bytes(bs);
+        overlay = cs && cs == str_class(bs) && sym_bytes(s) <= nb;
+        if (s->at->pos) {
+            /* POSITION (IBM's): overlay from the e-th character or bit
+             * of the base, e evaluated at each reference, from 1 to
+             * N(base) - N(defined) + 1 */
+            int p;
+            int room;
+            if (!overlay) {
+                sprintf(m, "%s DEFINED %s POSITION: both strings of one class, the defined no longer (SC26-3114 \"POSITION\")", s->name, bs->name);
+                w_error(m);
+                return addr;
+            }
+            if (cs == 1 && (s->ndim || bs->ndim)) {
+                w_error("POSITION in a bit string overlay of an array is not taken");
+                return addr;
+            }
+            room = cs == 1 ? bs->ty.len - s->ty.len + 1 : nb - sym_bytes(s) + 1;
+            save = cur_env;
+            cur_env = s->blk;
+            p = to_int(ex(s->at->pos));
+            cur_env = save;
+            if (h_kind[p] == HI_ICONST) {
+                int k;
+                k = h_val[p];
+                if (k < 1 || k > room) {
+                    sprintf(m, "%s POSITION(%d) is outside %s: 1 to %d", s->name, k, bs->name, room);
+                    w_error(m);
+                    return addr;
+                }
+                if (cs == 1 && (k - 1) % 8 != 0) {
+                    sprintf(m, "%s POSITION(%d): a bit overlay begins at a byte's first bit here (1, 9, 17, ...)", s->name, k);
+                    w_error(m);
+                    return addr;
+                }
+                return addi(addr, cs == 1 ? (k - 1) / 8 : k - 1);
+            }
+            if (cs == 1) { w_error("POSITION in a bit string overlay is a constant here"); return addr; }
+            /* outside the base at run time: ERROR, ONCODE 3 */
+            raise_if(bin(HI_SEQ, bin(HI_SLTU, addi(p, -1), iconst(room)), iconst(0)), C_ERROR, 3);
+            return bin(HI_ADD, addr, addi(p, -1));
         }
         if (!simple && !overlay) {
             sprintf(m, "%s DEFINED %s: neither described alike nor a string overlay (G App. D.5.2)", s->name, bs->name);
@@ -3137,7 +3264,7 @@ static int proc_params(Ast *proc) {
                 slot = slot + 2;
             }
         }
-        if (s->ty.k == TK_CHAR && s->ty.len < 0) {
+        if (len_dyn(s)) {
             s->lenv = hi_emit(HI_PARAM, TY_INT, -1, -1, slot, NULL);
             slot = slot + 1;
         }
@@ -3199,16 +3326,20 @@ static void lower_proc(Node *fn, Ast *proc) {
             hi_emit(HI_STORE, TY_INT, proc->blk->onslot, call0("pli_blk_enter"), 0, NULL);
         }
     }
-    block_init(proc->blk);
+    /* the jmp_buf's place before INITIAL, which may hold a label value
+     * (its activation's jmp_buf and its number) */
     cur_jb = -1;
+    if (proc->blk->njmp) {
+        cur_jb = frame_alloc(84, 4);          /* jmp_buf: 21 words */
+        if (cur_up >= 0) hi_emit(HI_STORE, TY_INT, addi(cur_up, proc->blk->jboff), cur_jb, 0, NULL);
+    }
+    block_init(proc->blk);
     if (proc->blk->njmp) {
         /* labels reached by longjmp: setjmp here, after INITIAL; a
          * nonzero return is a label's number, and control goes there */
         int r;
         int bgo;
         Blk *b;
-        cur_jb = frame_alloc(84, 4);          /* jmp_buf: 21 words */
-        if (cur_up >= 0) hi_emit(HI_STORE, TY_INT, addi(cur_up, proc->blk->jboff), cur_jb, 0, NULL);
         r = call1("setjmp", cur_jb);
         bgo = hir_new_block();
         {
@@ -3247,7 +3378,7 @@ static void lower_proc(Node *fn, Ast *proc) {
         wl_line = proc->line;
         if (proc->ret) {
             /* the END of a function reached: ERROR (G 6.x) */
-            call1("pli_no_return", iconst(proc->line));
+            call1("pli_no_return", iconst(pl_rtline(proc->line)));
         }
         proc_exit();
         hi_emit(HI_RET, TY_INT, iconst(0), -1, 0, NULL);

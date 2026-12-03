@@ -28,7 +28,13 @@ EMU="${EMU:-$ROOT/tools/dbt/slow32-dbt}"
 W="$(mktemp -d "${TMPDIR:-/tmp}/pli-tests.XXXXXX")"
 trap 'rm -rf "${W:?}"' EXIT
 
-"$PDIR/build.sh" >/dev/null || { echo "pli: build failed"; exit 1; }
+# S32_PLI= given (an installed pli, as tests/run-image.sh gives
+# slow32:pli's, with S32_LIBPLI= and the tools compile.sh takes): nothing
+# is built
+if [ -z "${S32_PLI:-}" ]; then
+    "$PDIR/build.sh" >/dev/null || { echo "pli: build failed"; exit 1; }
+fi
+PLI="${S32_PLI:-$PDIR/out/pli}"
 
 PASS=0; FAIL=0
 report() {
@@ -91,11 +97,11 @@ if [ $# -eq 0 ]; then
         # --strict alone, and compiled without it
         st=(); if head -1 "$f" | grep -q "STRICT EXPECT:"; then
             st=(--strict)
-            if ! "$PDIR/out/pli" "$f" "$W/r.s" 2>"$W/r.err"; then
+            if ! "$PLI" "$f" "$W/r.s" 2>"$W/r.err"; then
                 report "refuse/$n" 1 "beyond G, but refused: $(head -1 "$W/r.err")"; continue
             fi
         fi
-        if "$PDIR/out/pli" ${st[@]+"${st[@]}"} "$f" "$W/r.s" 2>"$W/r.err"; then report "refuse/$n" 1 "compiled"
+        if "$PLI" ${st[@]+"${st[@]}"} "$f" "$W/r.s" 2>"$W/r.err"; then report "refuse/$n" 1 "compiled"
         elif grep -qF -- "$want" "$W/r.err"; then report "refuse/$n" 0
         else report "refuse/$n" 1 "said: $(head -1 "$W/r.err")"; fi
     done
@@ -123,6 +129,14 @@ if [ $# -eq 0 ]; then
                          !cards && length($0) > 71 { print FILENAME ":" FNR }' | sed "s|$HERE/||")
     if [ -n "$long" ]; then report "columns 1-71" 1 "past column 71: $(echo $long)"
     else report "columns 1-71" 0; fi
+    # and a test's name is its own in 8 characters: pli370 names an MVS
+    # job's steps and data sets by it, letters and digits, upper case
+    dup=$(for f in "$HERE"/p*/*.pli; do
+              b=$(basename "$f" .pli | tr -cd 'A-Za-z0-9' | tr a-z A-Z | cut -c1-8)
+              echo "$b ${f#$HERE/}"
+          done | sort | awk '$1 == prev { print last, $2 } { prev = $1; last = $2 }')
+    if [ -n "$dup" ]; then report "names in 8 characters" 1 "the same on MVS: $(echo $dup)"
+    else report "names in 8 characters" 0; fi
 fi
 
 echo "$PASS passed, $FAIL failed"

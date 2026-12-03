@@ -258,7 +258,7 @@ static Val char_to_arith(Val x, PTy t) {
     int args[5];
     int tags[5];
     if (t.k == TK_FIXBIN) {
-        args[0] = x.v; args[1] = x.len; args[2] = iconst(wl_line);
+        args[0] = x.v; args[1] = x.len; args[2] = iconst(pl_rtline(wl_line));
         return v_arith(call_n("pli_char2int", 3, args), ty_fixbin(N_FIXBIN));
     }
     if (t.k == TK_FIXDEC) {
@@ -266,14 +266,14 @@ static Val char_to_arith(Val x, PTy t) {
         memset(&r, 0, sizeof(r));
         r.t = t;
         r.v = dec_temp(t);
-        args[0] = r.v; args[1] = ddesc(t); args[2] = x.v; args[3] = x.len; args[4] = iconst(wl_line);
+        args[0] = r.v; args[1] = ddesc(t); args[2] = x.v; args[3] = x.len; args[4] = iconst(pl_rtline(wl_line));
         call_n("pli_char2dec", 5, args);
         return r;
     }
     {
         int lo;
         int hi;
-        args[0] = x.v; args[1] = x.len; args[2] = iconst(wl_line);
+        args[0] = x.v; args[1] = x.len; args[2] = iconst(pl_rtline(wl_line));
         tags[0] = tags[1] = tags[2] = 0;
         lo = call_t("pli_char2dbl", 3, args, tags, &hi);
         return to_flt(v_flt(lo, hi, ty_flt(TK_FLTBIN, N_FLTBIN)), t);
@@ -377,7 +377,7 @@ static Val flt_check(Val r, int zu) {
         bok = hir_new_block();
         hi_emit(HI_BRC, TY_VOID, bad, br, bok, NULL);
         begin_blk(br);
-        call3("pli_fltchk", slot, iconst(isd), iconst(wl_line));
+        call3("pli_fltchk", slot, iconst(isd), iconst(pl_rtline(wl_line)));
         goto_blk(bok);
         begin_blk(bok);
     }
@@ -511,7 +511,7 @@ static Val flt_math(int fn, Val x, Val *y, PTy rt) {
         if (y) a = flt_wide(*y, &hi);
         else { Val z; z = flt_const(0.0, ty_flt(TK_FLTBIN, N_FLTBIN)); a = z.v; hi = z.vhi; }
         push_dbl(args, tags, &na, a, hi);
-        args[na] = iconst(wl_line); tags[na] = 0; na = na + 1;
+        args[na] = iconst(pl_rtline(wl_line)); tags[na] = 0; na = na + 1;
         lo = call_t("pli_math", na, args, tags, &hi);
     }
     /* OVERFLOW and UNDERFLOW of the result in its own precision; EXP

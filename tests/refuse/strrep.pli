@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: a string repetition factor, (n)'...', is IBM's */
+ R: PROCEDURE OPTIONS(MAIN);
+   DCL S CHAR(4) INIT((2)'AB');
+ END R;

@@ -1,0 +1,8 @@
+ /* EXPECT: no entry of GENERIC G is for these arguments */
+ R: PROCEDURE OPTIONS(MAIN);
+   DECLARE G GENERIC(F WHEN(FIXED));
+   CALL G('X');
+ F: PROCEDURE(N);
+   DECLARE N FIXED BINARY(15);
+ END F;
+ END R;

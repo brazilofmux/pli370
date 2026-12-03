@@ -156,6 +156,7 @@ static int lx_count_nl(char *ts, char *te) {
         cmt           => { line = line + lx_count_nl((char *)ts, (char *)te); };
         ident         => { lx_ident(line, (char *)ts, (char *)te); };
         num           => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
+        [01]+ [bB]    => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
         str [bB]      => { lx_string(T_BSTR, line, (char *)ts, (char *)te - 1);
                            line = line + lx_count_nl((char *)ts, (char *)te); };
         str           => { lx_string(T_STR, line, (char *)ts, (char *)te);

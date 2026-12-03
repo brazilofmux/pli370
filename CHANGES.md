@@ -11,6 +11,11 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 - **DEFAULT.**  The front end is pli at `72293e95`, its P9b: the
   Optimizer's DEFAULT statement, beyond Subset G for the CBT tape's
   programs (`--strict` refuses it).
+- **More of IBM's PL/I for the CBT tape** (pli at `a874e2e3`): GENERIC;
+  binary constants and (n)'...'; REFER on any member; null descriptors;
+  LABEL INITIAL and subscripted label prefixes; DEFINED POSITION;
+  messages in %INCLUDEd text with its own line numbers.
+- **BIT(*) parameters** carry their length, as CHARACTER(*) ones do.
 
 ## 2026-12-02.1
 

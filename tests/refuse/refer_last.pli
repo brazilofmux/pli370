@@ -1,4 +1,4 @@
- /* EXPECT: is the structure's last */
+ /* STRICT EXPECT: is the structure's last */
  RL: PROCEDURE OPTIONS(MAIN);
     DECLARE 1 S BASED(P),
               2 N FIXED BINARY(31),

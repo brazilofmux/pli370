@@ -229,14 +229,7 @@ static PVal pv_bit(const char *s, int n) {
 }
 
 static int pp_errline;
-static char *pp_errwhere;    /* included text: its name, and its own line */
-static int pp_errinline;
-static void pp_err(char *msg) {
-    char m[600];
-    if (!pp_errwhere) { pl_error_at(pp_errline, msg); return; }
-    snprintf(m, sizeof(m), "%s (%s, its line %d)", msg, pp_errwhere, pp_errinline);
-    pl_error_at(pp_errline, m);
-}
+static void pp_err(char *msg) { pl_error_at(pp_errline, msg); }
 
 /* FIXED DECIMAL(5,0) to CHARACTER: eight wide, the number at the right,
  * a minus before it (GC33-0009 ch. 16, "Preprocessor Expressions") */
@@ -343,6 +336,29 @@ static PPSym *pp_new(PPSym **list, const char *nm) {
     return s;
 }
 
+/* A name a preprocessor statement uses that no %DECLARE declared:
+ * beyond G (and an error in IBM's compilers too), taken as they
+ * recover -- CHARACTER, not activated, so it is not replaced in the
+ * text until an %ACTIVATE names it (GC33-0009-3 p. 232; SC26-3114,
+ * "Preprocessor Variables").  --strict refuses it, as G does. */
+static PPSym *pp_implicit(const char *nm, const char *what) {
+    PPSym *s;
+    char m[300];
+    if (pl_strict) {
+        snprintf(m, sizeof(m), "%.60s is not a preprocessor variable%s (declare it with %%DECLARE)", nm, what);
+        pp_err(m);
+        return NULL;
+    }
+    snprintf(m, sizeof(m), "%.60s is not declared: CHARACTER, not activated, as IBM's compilers take it "
+             "(an error there; declare it with %%DECLARE)", nm);
+    pl_msg_at(pp_errline, "warning: ", m);
+    s = pp_new(&pp_glob, nm);
+    s->kind = PS_VAR;
+    s->val = pv_char("", 0);
+    s->active = 0;
+    return s;
+}
+
 static int pp_is_builtin(const char *nm) {
     return strcmp(nm, "SUBSTR") == 0 || strcmp(nm, "INDEX") == 0 || strcmp(nm, "LENGTH") == 0 ||
            strcmp(nm, "COUNTER") == 0 || strcmp(nm, "COMPILETIME") == 0 || strcmp(nm, "PARMSET") == 0;
@@ -354,7 +370,8 @@ typedef struct PPSrc {
     char *s;
     int n;
     char *path;
-    int fix;        /* > 0: included, every line reported as this one */
+    int fix;        /* > 0: replacement text, every line reported as this one */
+    int vbase;      /* > 0: included text, its line 1's number (PL_INCL) */
     int *lm;        /* the main source's margins map, or NULL */
 } PPSrc;
 
@@ -366,6 +383,7 @@ typedef struct {
 
 static int pc_line(PPCur *c) {
     if (c->src->fix) return c->src->fix;
+    if (c->src->vbase) return c->src->vbase + c->line - 1;
     if (c->src->lm) return c->src->lm[c->line - 1];
     return c->line;
 }
@@ -445,12 +463,6 @@ static int pt_next(PPCur *c) {
     n = c->src->n;
     pc_skipblank(c);
     pp_errline = pc_line(c);
-    if (c->src->fix && c->src->path) {
-        char *b;
-        b = strrchr(c->src->path, '/');
-        pp_errwhere = b ? b + 1 : c->src->path;
-        pp_errinline = c->line;
-    } else pp_errwhere = NULL;
     pt_n = 0;
     pt_s[0] = 0;
     if (c->i >= n) return T_EOF;
@@ -591,6 +603,7 @@ typedef struct {
     long to;
     long by;
     int hasto;
+    int hasby;      /* DO I = 1; -- neither: once */
     int skip_else;  /* THEN units ending with this group: as many ELSEs
                        are passed after its END */
 } PPDo;
@@ -750,6 +763,11 @@ static PVal pp_primary(PPCtx *x) {
         if ((!s || s->kind == PS_BUILTIN) && pp_is_builtin(nm)) {
             na = pp_args(x, a, refs);
             return pp_builtin(nm, a, na);
+        }
+        if (!s && pt_peek(&x->cur) != T_LP) {
+            /* --strict: refused there */
+            s = pp_implicit(nm, " or procedure");
+            return s ? s->val : pv_char("", 0);
         }
         snprintf(m, sizeof(m), "%.60s is not a preprocessor variable or procedure (declare it with %%DECLARE)", nm);
         pp_err(m);
@@ -1289,13 +1307,15 @@ static int pp_do(PPCtx *x) {
         PVal m1;
         if (pt_next(&x->cur) != T_ID) { pp_err("expected ; or a variable after DO"); pt_skip_stmt(&x->cur); return PX_NORMAL; }
         v = pp_lookup(x, pt_s);
-        if (!v || v->kind != PS_VAR) {
+        if (!v) v = pp_implicit(pt_s, ", to control a DO");
+        if (v && v->kind != PS_VAR) {
             char m[160];
             snprintf(m, sizeof(m), "%.60s is not a preprocessor variable, to control a DO", pt_s);
             pp_err(m);
             pt_skip_stmt(&x->cur);
             return PX_NORMAL;
         }
+        if (!v) { pt_skip_stmt(&x->cur); return PX_NORMAL; }     /* --strict: refused */
         if (!pt_take(&x->cur, T_EQ)) { pp_err("expected = after the DO's variable"); pt_skip_stmt(&x->cur); return PX_NORMAL; }
         m1 = pp_expr(x);
         d->iter = 1;
@@ -1303,7 +1323,7 @@ static int pp_do(PPCtx *x) {
         d->by = 1;
         for (;;) {
             if (pt_take_id(&x->cur, "TO")) { d->to = pv_tofixed(pp_expr(x)); d->hasto = 1; continue; }
-            if (pt_take_id(&x->cur, "BY")) { d->by = pv_tofixed(pp_expr(x)); continue; }
+            if (pt_take_id(&x->cur, "BY")) { d->by = pv_tofixed(pp_expr(x)); d->hasby = 1; continue; }
             break;
         }
         if (!pt_take(&x->cur, T_SEMI)) { pp_err("expected ; after the DO's specification"); pt_skip_stmt(&x->cur); }
@@ -1334,7 +1354,9 @@ static int pp_end(PPCtx *x) {
         long v;
         v = pv_tofixed(d->var->val) + d->by;
         pp_assign(d->var, pv_fixed(v));
-        if (!d->hasto || (d->by >= 0 ? v <= d->to : v >= d->to)) {
+        /* to the next iteration: BY with no TO is endless; a
+         * specification with neither runs once */
+        if (pl_nerr == 0 && (d->hasto ? (d->by >= 0 ? v <= d->to : v >= d->to) : d->hasby)) {
             x->cur.i = d->body;
             x->cur.line = d->bline;
             return PX_NORMAL;
@@ -1360,6 +1382,9 @@ static int pp_goto(PPCtx *x) {
         pp_err(m);
         return PX_NORMAL;
     }
+    /* after an error, never back: the program is refused already, and
+     * a loop whose way out the error broke would not end */
+    if (pl_nerr > 0 && at < x->cur.i) return PX_NORMAL;
     /* out of the groups it is not in */
     while (x->nd > 0 && !(at >= x->d[x->nd - 1].body && at < x->d[x->nd - 1].end)) x->nd--;
     pc_seek(&x->cur, at);
@@ -1433,10 +1458,11 @@ static int pp_stmt(PPCtx *x, int then_unit) {
         pt_next(&x->cur);
         v = pp_expr(x);
         s = pp_lookup(x, kw);
-        if (!s || s->kind != PS_VAR) {
+        if (!s) s = pp_implicit(kw, "");
+        if (s && s->kind != PS_VAR) {
             snprintf(m, sizeof(m), "%.60s is not a preprocessor variable (declare it with %%DECLARE)", kw);
             pp_err(m);
-        } else pp_assign(s, v);
+        } else if (s) pp_assign(s, v);
         if (!pt_take(&x->cur, T_SEMI)) { pp_err("expected ; after a preprocessor assignment"); pt_skip_stmt(&x->cur); }
         r = PX_NORMAL;
         goto done;
@@ -1841,17 +1867,25 @@ static void pp_include_one(PPCtx *x, char *nm, int isstr, int line) {
     int n;
     PPSrc *ss;
     char m[600];
+    int *cards;
+    int nl;
+    int k;
     text = x->depth < 16 ? pl_include_read(dir_of(x->cur.src->path), nm, isstr, &n, &file) : NULL;
     if (!text) {
         snprintf(m, sizeof(m), x->depth < 16 ? "%%INCLUDE %.200s: no such text" : "%%INCLUDE nests too deep", nm);
         pl_error_at(line, m);
         return;
     }
+    cards = NULL;
+    nl = 1;
+    for (k = 0; k < n; k++)
+        if (text[k] == '\n') nl++;
     if (pl_margin_l) {
-        /* included text is card images too */
+        /* included text is card images too: each line's card */
         PPOut mo;
         margins_apply(text, n, &mo);
-        free(mo.lm);
+        cards = mo.lm;
+        nl = mo.nl;
         text = mo.s;
         n = mo.n;
     }
@@ -1860,7 +1894,8 @@ static void pp_include_one(PPCtx *x, char *nm, int isstr, int line) {
     ss->s = text;
     ss->n = n;
     ss->path = file;
-    ss->fix = line;
+    ss->vbase = pl_incl_lines(file, cards, nl, line);
+    free(cards);
     pp_source(ss, x->depth + 1);
 }
 

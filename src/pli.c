@@ -407,6 +407,7 @@ int main(int argc, char **argv) {
         pl_lex(src, n);
         if (lm)
             for (i = 0; i < tk_n; i++) tk_line[i] = lm[tk_line[i] - 1];
+        pl_strrep();
     }
     if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
     root = pl_parse();

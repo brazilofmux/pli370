@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `72293e95` on 2026-12-02: its milestones P2
+the SLOW-32 tree's commit `a874e2e3` on 2026-12-02: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -66,6 +66,20 @@ on its first line (`/* MARGINS: 2,72 */`), and `tools/run370.py`,
 the Optimizer's DEFAULT statement, beyond G for the CBT tape (PL/I (F)
 has none, so no oracle run), refused under `--strict`; `tests/p9/dft`
 and `tests/refuse/dftentry`, `dftstrict`, `dftsystem` came with it.
+At `a874e2e3` (2026-12-02), more for the CBT tape, beyond G:
+`%INCLUDE`d text's own line numbers in messages; binary constants
+(101B) and the string repetition factor (n)'...'; null descriptors,
+ENTRY(,X); REFER on more than one member, and not the last; GENERIC;
+LABEL INITIAL and subscripted label prefixes; POSITION in DEFINED;
+an undeclared % variable taken as CHARACTER; a %DO with neither TO
+nor BY done once.  BIT(*) parameters now carry their length, as
+CHARACTER(*) ones do -- with `506782b8`, room for it in an up-level
+area, which this side found on MVS (`tests/p3/bitstar`).  Seven
+programs' assembler changed with it, an INITIAL's store after the
+block's jmp_buf slot is allocated (`e35180d1`), nothing else.  Test
+names are unique in eight characters on both sides now (pli's
+`run-tests.sh`, and `tests/run370.sh` here: on MVS a program's steps
+and data sets are named for it); `tests/p9/refer` became `refermny`.
 `ref/slow32/libpli.c`, the run time's reference, is at `6c282594`;
 before it at `64e02e7b`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
@@ -171,7 +185,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `72293e95`,
+The copied front end is byte-identical to its original at `a874e2e3`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -179,17 +193,17 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 
 ```
 6b19dd191f31ae0bd26198d5dccc77aad26793817e55ee5b9136781dc297a8be  src/gen_lexer.sh
-1ad7d717625da9c8652556e9e3087d575939b9c53f172dfb1f96ea5231d6de1f  src/pli_lexer_gen.c
-6dc6a798eb7dfb7caac200147b20b2d390727026801633c414a2e0bb4a204e93  src/pli_lexer.rl
-0e851976e6bb35204da1c687a0f98eed243823eda959cf88295c38e6b25e397c  src/pli_bits.h
-4a0a734451be49b566c8500100e58b064c01ed3dab6af82dc8423132cf352ec9  src/pli_float.h
+a23062c0bc7574e652982d8f709b36524de8b4a41aa683bf836b9c0b2aadb7ef  src/pli_lexer_gen.c
+ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.rl
+494fdc34e2247fbb3757c056b4a723b5c7ddc31de763425b708beb7b0142dca5  src/pli_bits.h
+edf6c6f695a648534631bf475a677ebfec75fad0167ea5c7697b43c79dc1e414  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-2e7f81db893804c1f53956c26ec15b26a9767822149677241bf9e64d0f34eecc  src/pli_lower.h
-e01ff8182ad8d68e131c58a6f8823a5ef7aff1953b4445e340f35175e34c50c5  src/pli_parse.h
-548cf848142647485ac314b12871175a163ff07da13059d6015b3599d16c9a3b  src/pli_pp.h
-9f6db4f613e3e8022e063c8b2d78b14084d2e93bff5b9d36d8e21fbbb723cab9  src/pli_stmt.h
-928cf0915b42bbe99e39cc532586978d5b5317ac63193213bb01624321065b34  src/pli_walk.h
-efe032208af872177611f0483e2c2cbce6341c84d33c9d8b07838dbbdf7358c3  src/pli.c
+20edaf6b9f17fc3eed737e5f7b07f6096a2c1946da0e08ccc36a2b0d17c1da5f  src/pli_lower.h
+8a37ee960b79cefed0fafd526fa2253b476a38fe77ba98d6dd00d65c3c08eaf5  src/pli_parse.h
+5d3aae70fcdbd0b8fbef894182b5c7990965eeb5963306c7aeb07a871bde9241  src/pli_pp.h
+4ed7eb8dd0c84c41cfd967fcca2b4389f7e05a3d4032594701c942dbbb36f06d  src/pli_stmt.h
+ecec0e3e60943218beef59cdc14025bc3ecd015cd14640a347c568295b399621  src/pli_walk.h
+d09a99837c7c47bc45067aee5064abbea2662aa9e458106c82168463121b8137  src/pli.c
 ```
 
 To see what pli has changed since:

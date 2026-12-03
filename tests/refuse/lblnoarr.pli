@@ -1,0 +1,4 @@
+ /* EXPECT: sets an element of a LABEL array this block declares */
+ R: PROCEDURE OPTIONS(MAIN);
+ L(1): ;
+ END R;

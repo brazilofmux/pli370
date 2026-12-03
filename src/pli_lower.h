@@ -85,6 +85,8 @@ static Val bit_to_char(Val x);
 static Val bit_to_fix(Val x);
 static void bit_store(int addr, PTy t, Val x);
 static Val v_bitmem(int addr, int lenv, int slen);
+static Val to_bits(Val x);
+static Val bit_mem(Val x);
 
 /* --- per function --------------------------------------------------- */
 
@@ -211,7 +213,7 @@ static void raise_call(int k, int c) {
     int a[5];
     a[0] = iconst(k);
     a[1] = iconst(c);
-    a[2] = iconst(wl_line);
+    a[2] = iconst(pl_rtline(wl_line));
     a[3] = iconst(0);
     a[4] = iconst(0);
     call_n("pli_raise", 5, a);
@@ -350,7 +352,8 @@ static int dim_ext(Sym *s, int d) { return s->dyn ? s->extv[d] : iconst(s->ext[d
 
 /* a string element's length known at run time: a CHARACTER(*)
  * parameter's, or an AUTOMATIC's by an expression */
-static int len_dyn(Sym *s) { return s->ty.k == TK_CHAR && s->ty.len < 0; }
+/* a CHARACTER(*) or BIT(*) parameter's length: its lenv, characters or bits */
+static int len_dyn(Sym *s) { return (s->ty.k == TK_CHAR || s->ty.k == TK_BIT) && s->ty.len < 0; }
 
 /* kept in an up-level area by its address and descriptors, not itself */
 static int up_byref(Sym *s) { return s->sc == SC_PARAM || s->dyn || s->dynlen; }
@@ -358,6 +361,7 @@ static int up_byref(Sym *s) { return s->sc == SC_PARAM || s->dyn || s->dynlen; }
 /* one element's bytes */
 static int elem_bytes_v(Sym *s) {
     if (s->ty.k == TK_STRUCT) return iconst(s->size);
+    if (len_dyn(s) && s->ty.k == TK_BIT) return bin(HI_SRL, addi(s->lenv, 7), iconst(3));
     if (len_dyn(s)) return s->ty.var ? addi(s->lenv, 2) : s->lenv;
     return iconst(ty_bytes(s->ty));
 }
@@ -844,7 +848,8 @@ static Val load_at(int addr, PTy t, Sym *s) {
         if (t.len == 1) {
             r.v = hi_emit(HI_LOAD, TY_CHAR | TY_UNSIGNED, addr, -1, 0, NULL);
             r.v = bin(HI_SRL, r.v, iconst(7));
-        } else return v_bitmem(addr, iconst(t.len), t.len);
+        } else if (t.len < 0) return v_bitmem(addr, s ? s->lenv : iconst(0), -1);    /* BIT(*) */
+        else return v_bitmem(addr, iconst(t.len), t.len);
         break;
     case TK_FIXDEC:
         r.v = addr;          /* packed, in place */
@@ -868,7 +873,7 @@ static Val load_at(int addr, PTy t, Sym *s) {
         a[1] = ddesc(d);
         a[2] = addr;
         a[3] = hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(t.pic, (int)strlen(t.pic) + 1), NULL);
-        a[4] = iconst(wl_line);
+        a[4] = iconst(pl_rtline(wl_line));
         call_n("pli_pic_value", 5, a);
         return r;
     }
@@ -983,8 +988,8 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         }
         if (cond_enabled(C_SIZE)) {
             /* SIZE (G 9.6.1.2 Step 4): integer digits beyond the target's */
-            if (x.t.k == TK_FIXBIN) call3("pli_size_int", x.v, ddesc(t), iconst(wl_line));
-            else call4("pli_size_dec", dec_addr(&x), ddesc(x.t), ddesc(t), iconst(wl_line));
+            if (x.t.k == TK_FIXBIN) call3("pli_size_int", x.v, ddesc(t), iconst(pl_rtline(wl_line)));
+            else call4("pli_size_dec", dec_addr(&x), ddesc(x.t), ddesc(t), iconst(pl_rtline(wl_line)));
         }
         if (x.t.k == TK_FIXBIN) { call3("pli_int2dec", addr, ddesc(t), x.v); return; }
         {
@@ -996,11 +1001,18 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
             args[4] = ddesc(x.t);
             args[5] = iconst(0);
             args[6] = iconst(0);
-            args[7] = iconst(wl_line);
+            args[7] = iconst(pl_rtline(wl_line));
             call_n("pli_dec", 8, args);
         }
         return;
     case TK_BIT:
+        if (t.len < 0) {
+            /* a BIT(*) parameter: its length the caller's */
+            if (x.t.k != TK_BIT) x = to_bits(x);
+            x = bit_mem(x);
+            call4("pli_bitmove", addr, s ? s->lenv : iconst(0), x.v, x.len);
+            return;
+        }
         bit_store(addr, t, x);
         return;
     case TK_ENTRY:
@@ -1024,7 +1036,7 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         a[2] = dec_addr(&x);
         a[3] = ddesc(x.t);
         a[4] = iconst(cond_enabled(C_SIZE));
-        a[5] = iconst(wl_line);
+        a[5] = iconst(pl_rtline(wl_line));
         call_n("pli_pic_store", 6, a);
         return;
     }
@@ -1039,7 +1051,7 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
     case TK_AREA:
         if (x.t.k != TK_AREA) { w_error("an AREA is assigned an area"); return; }
         if (x.isk) call2("pli_area_init", addr, iconst(t.len));      /* EMPTY() */
-        else call3("pli_area_copy", addr, x.v, iconst(wl_line));
+        else call3("pli_area_copy", addr, x.v, iconst(pl_rtline(wl_line)));
         return;
     case TK_PTR:
         if (x.t.k != TK_PTR) {
@@ -1221,7 +1233,7 @@ static Val dec_op(int op, PTy rt, Val a, Val *b, int bd) {
     args[4] = ddesc(a.t);
     args[5] = b ? dec_addr(b) : iconst(0);
     args[6] = b ? ddesc(b->t) : iconst(bd);
-    args[7] = iconst(wl_line);
+    args[7] = iconst(pl_rtline(wl_line));
     call_n("pli_dec", 8, args);
     return r;
 }
@@ -1235,6 +1247,7 @@ static Val ex_num(Ast *e) {
     int dot;
     long long v;
     p = 0; q = 0; dot = 0; v = 0;
+    if (e->flags & 0x100) return v_arith(iconst(atoi(e->s)), ty_fixbin(e->len));    /* 101B */
     for (c = e->s; *c; c++) {
         if (*c == '.') { dot = 1; continue; }
         if (*c == 'E' || *c == 'e') {
@@ -1348,6 +1361,18 @@ static int root_off(Sym *m) {
     return off;
 }
 
+static int lay_off(Sym *m, int root);
+static int refer_bytes(Sym *r, int n);
+
+/* REFER r's extent in the generation at root: what its REFER member
+ * holds, or at ALLOCATE the value being given it */
+static int refer_n(Sym *r, int root) {
+    Sym *o;
+    o = r->referto;
+    if (r->allocset) return r->allocv;
+    return to_int(load_at(bin(HI_ADD, root, lay_off(o, root)), o->ty, o));
+}
+
 /* REFER (G 7.7.5): the extent of member r is what the generation at
  * root holds in r's REFER member, read at each reference */
 static void refer_values(Sym *r, int root) {
@@ -1357,7 +1382,7 @@ static void refer_values(Sym *r, int root) {
     o = r->referto;
     if (!o) return;
     sym_fresh(r);       /* first, or it would clear lenv after */
-    n = to_int(load_at(addi(root, root_off(o)), o->ty, o));
+    n = refer_n(r, root);
     if (r->referk == 1) { r->lenv = n; return; }
     for (i = 0; i < r->ndim; i++) { r->lov[i] = iconst(r->lo[i]); r->extv[i] = iconst(r->ext[i]); }
     i = r->referk - 2;
@@ -1378,6 +1403,70 @@ static int refer_bytes(Sym *r, int n) {
     return b;
 }
 
+/* A dynlay structure's offsets (REFER not last, beyond G): the layout
+ * struct_layout makes, walked in order at run time, each REFER member
+ * its generation's bytes and every member after it aligned as there.
+ * A constant until the first REFER member. */
+typedef struct { int dyn; int c; int v; } LOff;
+
+static LOff lo_align(LOff o, int a) {
+    if (a <= 1) return o;
+    if (!o.dyn) o.c = align_up(o.c, a);
+    else o.v = bin(HI_AND, addi(o.v, a - 1), iconst(-a));
+    return o;
+}
+
+static LOff lo_add(LOff o, int c, int v) {
+    if (v < 0) {
+        if (o.dyn) o.v = addi(o.v, c); else o.c += c;
+        return o;
+    }
+    o.v = o.dyn ? bin(HI_ADD, o.v, v) : addi(v, o.c);
+    o.dyn = 1;
+    return o;
+}
+
+static int in_tree(Sym *m, Sym *x) {
+    for (; m; m = m->parent) if (m == x) return 1;
+    return 0;
+}
+
+/* through s's members from *cur to target (1) or the end (0) */
+static int lay_walk(Sym *s, LOff *cur, Sym *target, int root) {
+    Sym *x;
+    for (x = s->members; x; x = x->sib) {
+        *cur = lo_align(*cur, x->align);
+        if (!x->hasref && !x->referk) {
+            if (target && in_tree(target, x)) { *cur = lo_add(*cur, root_off(target) - root_off(x), -1); return 1; }
+            *cur = lo_add(*cur, x->size * own_nelem(x), -1);
+            continue;
+        }
+        if (x == target) return 1;
+        if (x->referk) { *cur = lo_add(*cur, 0, refer_bytes(x, refer_n(x, root))); continue; }
+        if (lay_walk(x, cur, target, root)) return 1;
+        *cur = lo_align(*cur, x->align);
+    }
+    return 0;
+}
+
+/* member m's offset in the generation at root (a value) */
+static int lay_off(Sym *m, int root) {
+    LOff c;
+    if (!major_of(m)->dynlay) return iconst(root_off(m));
+    memset(&c, 0, sizeof(c));
+    lay_walk(major_of(m), &c, m, root);
+    return c.dyn ? c.v : iconst(c.c);
+}
+
+/* the bytes of a dynlay generation at root */
+static int lay_size(Sym *s, int root) {
+    LOff c;
+    memset(&c, 0, sizeof(c));
+    lay_walk(s, &c, NULL, root);
+    c = lo_align(c, s->align);
+    return c.dyn ? c.v : iconst(c.c);
+}
+
 static int member_addr(Sym *m, Ast **subs, int nsub) {
     Sym *path[64];
     int np;
@@ -1386,10 +1475,12 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
     int addr;
     int off;
     char msg[200];
+    int dynoff;
     np = 0;
     for (; m && np < 64; m = m->parent) path[np++] = m;
     addr = sym_addr(path[np - 1]);
     if (path[0]->referk) refer_values(path[0], addr);
+    dynoff = path[np - 1]->dynlay ? lay_off(path[0], addr) : -1;
     off = 0;
     k = 0;
     if (nsub != path_dims(path[0])) {
@@ -1423,6 +1514,7 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
             addr = hi_emit(HI_ADD, TY_INT, addr, t, 0, NULL);
         }
     }
+    if (dynoff >= 0) return bin(HI_ADD, addr, dynoff);
     return addi(addr, off);
 }
 
@@ -1436,6 +1528,7 @@ static int base_addr(Sym *m) {
     for (t = m; t->parent; t = t->parent) off = off + t->off;
     root = sym_addr(t);
     if (m->referk) refer_values(m, root);
+    if (t->dynlay && m != t) return bin(HI_ADD, root, lay_off(m, root));
     return addi(root, off);
 }
 
@@ -1472,6 +1565,105 @@ static int ref_addr(Ast *r, int *addr, PTy *t, Sym **sp) {
     *addr = member_addr(s, subs, n);
     cur_loc = NULL;
     return s->ty.k != TK_STRUCT;
+}
+
+/* GENERIC (full PL/I's, beyond G): the first member whose WHEN
+ * descriptors match the arguments, one each -- every attribute a
+ * descriptor writes is the argument's, a precision or length written
+ * equal, * anything (SC26-3114 "GENERIC attribute").  An argument's
+ * type is known before code for it: a variable, member or element,
+ * or a constant. */
+static int static_ty(Ast *a, PTy *t, int *ndim) {
+    Ast *c;
+    Sym *s;
+    *ndim = 0;
+    while (a && a->k == E_UN && (a->op == T_MINUS || a->op == T_PLUS) && a->x && a->x->k == E_NUM) a = a->x;
+    if (!a) return 0;
+    if (a->k == E_NUM) {
+        char *p;
+        int n;
+        int q;
+        int dot;
+        if (a->flags & 0x100) { *t = ty_fixbin(a->len); return 1; }
+        n = 0; q = 0; dot = 0;
+        for (p = a->s; *p && *p != 'E' && *p != 'e'; p++) {
+            if (*p == '.') { dot = 1; continue; }
+            n++;
+            if (dot) q++;
+        }
+        if (*p) { *t = ty_flt(TK_FLTDEC, n); return 1; }
+        *t = ty_fixdec(n, q);
+        return 1;
+    }
+    if (a->k == E_STR) { *t = ty_char(a->len, 0); return 1; }
+    if (a->k == E_BSTR) { *t = ty_bit(a->len); return 1; }
+    if (a->k != E_REF) return 0;
+    s = resolve(a);
+    if (!s || (s->kind != SK_VAR && s->kind != SK_CONST) || s->ty.k == 0) return 0;
+    *t = s->ty;
+    for (c = a; c; c = c->z) if (c->hasargs) return 1;
+    *ndim = path_dims(s);
+    return 1;
+}
+
+static int desc_match(Attr *d, PTy t, int ndim) {
+    int h;
+    int fixed;
+    int n;
+    if (d->nulldesc) return 1;
+    if (d->ndim != ndim) return 0;
+    h = d->has;
+    fixed = t.k == TK_FIXBIN || t.k == TK_FIXDEC;
+    if ((h & AT_FIXED) && !fixed) return 0;
+    if ((h & AT_FLOAT) && t.k != TK_FLTBIN && t.k != TK_FLTDEC) return 0;
+    if ((h & AT_BINARY) && t.k != TK_FIXBIN && t.k != TK_FLTBIN) return 0;
+    if ((h & AT_DECIMAL) && t.k != TK_FIXDEC && t.k != TK_FLTDEC) return 0;
+    if ((h & AT_CHAR) && t.k != TK_CHAR) return 0;
+    if ((h & AT_BIT) && t.k != TK_BIT) return 0;
+    if ((h & AT_VARYING) && !t.var) return 0;
+    if ((h & AT_POINTER) && t.k != TK_PTR) return 0;
+    if ((h & AT_PREC) && (d->p != t.p || (fixed && d->q != t.q))) return 0;
+    if (d->lenx && (!const_int(d->lenx, &n) || n != t.len)) return 0;
+    return 1;
+}
+
+static Sym *generic_pick(Sym *g, Ast *ref) {
+    Attr *a;
+    PTy t[64];
+    int nd[64];
+    int n;
+    int i;
+    int k;
+    Ast *x;
+    char m[300];
+    a = g->at;
+    n = 0;
+    for (x = ref->hasargs ? ref->args : NULL; x; x = x->next) {
+        if (n >= 64 || !static_ty(x, &t[n], &nd[n])) {
+            sprintf(m, "an argument of GENERIC %s is a variable or a constant here, its type known before it is evaluated", g->name);
+            w_error(m);
+            return NULL;
+        }
+        n++;
+    }
+    for (i = 0; i < a->ngen; i++) {
+        if (a->gnd[i] != n) continue;
+        for (k = 0; k < n; k++)
+            if (!desc_match(&a->gdesc[i][k], t[k], nd[k])) break;
+        if (k == n) {
+            Sym *s;
+            s = lookup(g->blk, a->gname[i]);
+            if (!s || (s->kind != SK_PROC && !(s->kind == SK_VAR && s->ty.k == TK_ENTRY))) {
+                sprintf(m, "%s, of GENERIC %s, is not declared an entry", a->gname[i], g->name);
+                w_error(m);
+                return NULL;
+            }
+            return s;
+        }
+    }
+    sprintf(m, "no entry of GENERIC %s is for these arguments", g->name);
+    w_error(m);
+    return NULL;
 }
 
 static Val ex_ref(Ast *e) {
@@ -1526,6 +1718,11 @@ static Val ex_ref(Ast *e) {
             w_error(m);
             return v_bad();
         }
+    }
+    if (s && s->kind == SK_GENERIC) {
+        s = generic_pick(s, e);
+        if (!s) return v_bad();
+        if (s->kind == SK_VAR && s->ty.k == TK_ENTRY && e->hasargs && !e->z) return call_entry_var(s, e, 1);
     }
     if (s && s->kind == SK_BUILTIN) {
         int done;

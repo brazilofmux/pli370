@@ -147,6 +147,7 @@ static void ty_name(PTy t, char *b) {
 #define SK_FILE    4
 #define SK_BUILTIN 5
 #define SK_CONST   6   /* DEFINE CONSTANT: at->value, ty its declared type (k 0: the value's) */
+#define SK_GENERIC 7   /* GENERIC (beyond G): at->gname, gdesc -- a call picks one */
 
 /* the block a restricted expression's names are read in (G App. B.6) */
 static Blk *const_env;
@@ -164,6 +165,7 @@ struct Sym {
     Blk  *blk;           /* the declaring block */
     Ast  *proc;          /* SK_PROC: its tree; SK_LABEL: the statement */
     int   pidx;          /* SC_PARAM: position in the parameter list */
+    int   anyarg;        /* a parameter of a null descriptor: any argument */
     int   gname;         /* SC_STATIC: index into ps_g* */
     char *link;          /* SK_PROC, SC_STATIC: the name it links by */
     /* per function being lowered */
@@ -197,14 +199,23 @@ struct Sym {
     Ast  *lenx;
     int   lov[MAX_DIM];
     int   extv[MAX_DIM];
-    /* REFER (G 4.7.3, 7.3.8, 7.7.5): a BASED structure's last member
-     * whose length (referk 1) or dimension's upper bound (2+d) is its
+    /* REFER (G 4.7.3, 7.3.8, 7.7.5): a BASED structure's member whose
+     * length (referk 1) or dimension's upper bound (2+d) is its
      * generation's member referto; referx gives it at ALLOCATE.  The
-     * major structure's refm is that member. */
+     * major structure's refm is the first such member, nextref the
+     * next.  G has one, the structure's last; beyond G there may be
+     * more and anywhere (IBM's), and then the major structure is
+     * dynlay: a member after one has its offset at run time. */
     int   referk;
     Sym  *referto;
     Ast  *referx;
+    Ast  *referref;      /* the REFER(member) reference */
     Sym  *refm;
+    Sym  *nextref;
+    int   dynlay;        /* the major structure: offsets at run time */
+    int   hasref;        /* a minor structure holding a REFER member */
+    int   allocset;      /* at ALLOCATE: the extent is allocv, not read */
+    int   allocv;
     int   isext;         /* EXTERNAL: one variable for every compilation, by its name */
     int   iscond;        /* a CONDITION: a STATIC word, its address the condition */
     int   lidx;          /* a label reached by longjmp: its number (1..), else 0 */
@@ -253,8 +264,8 @@ static Sym *new_sym(Blk *b, char *name, int kind, int line) {
     Sym *old;
     old = blk_find(b, name);
     if (old) {
-        char m[200];
-        sprintf(m, "%s is already declared in this block (line %d)", name, old->line);
+        char m[400], lb[160];
+        sprintf(m, "%s is already declared in this block (line %s)", name, pl_linestr(old->line, lb));
         pl_error_at(line, m);
     }
     s = calloc(1, sizeof(Sym));
@@ -680,6 +691,96 @@ static void entry_decl(Blk *b, Decl *d);
 static Ast *entry_shape(Decl *d, Blk *b);
 static char *proc_link(Ast *proc, Blk *b);
 
+/* IBM's subscripted label prefixes (beyond G): each label named
+ * "L(i,j)" sets that element of the block's LABEL array L, made its
+ * INITIAL -- * for the elements no prefix names, which are not set. */
+static int sym_nelem(Sym *s);
+static int len_dyn(Sym *s);
+
+static int lbl_of_array(Sym *k, char *nm, int n) {
+    return k->kind == SK_LABEL && strncmp(k->name, nm, (size_t)n) == 0 && k->name[n] == '(';
+}
+
+static void lbl_array(Blk *b, Sym *l, char *nm, int nl) {
+    Sym *a;
+    Sym *k;
+    Ast **items;
+    Ast *last;
+    int n;
+    int i;
+    char m[300];
+    a = blk_find(b, nm);
+    if (!a || a->kind != SK_VAR || a->ty.k != TK_LABEL || a->ndim == 0) {
+        sprintf(m, "%s: a subscripted label prefix sets an element of a LABEL array this block declares", l->name);
+        pl_error_at(l->line, m);
+        return;
+    }
+    if (a->sc != SC_AUTO || a->dyn || !a->at || (a->at->has & AT_INIT)) {
+        sprintf(m, "%s: the LABEL array label prefixes set is AUTOMATIC, its bounds constants, with no INITIAL", a->name);
+        pl_error_at(l->line, m);
+        return;
+    }
+    n = sym_nelem(a);
+    if (n > 65536) { pl_error_at(l->line, "a LABEL array set by label prefixes has at most 65536 elements"); return; }
+    items = calloc((size_t)n, sizeof(Ast *));
+    if (!items) { fdputs("pli: out of memory\n", 2); exit(1); }
+    for (k = b->syms; k; k = k->next) {
+        int sub[MAX_DIM];
+        int ns;
+        int idx;
+        char *q;
+        if (!lbl_of_array(k, nm, nl)) continue;
+        ns = 0;
+        for (q = k->name + nl + 1; *q && *q != ')' && ns < MAX_DIM; ) {
+            sub[ns++] = (int)strtol(q, &q, 10);
+            if (*q == ',') q++;
+        }
+        if (ns != a->ndim) {
+            sprintf(m, "%s has %d subscript%s; %s has %d dimension%s", k->name, ns, ns == 1 ? "" : "s",
+                    a->name, a->ndim, a->ndim == 1 ? "" : "s");
+            pl_error_at(k->line, m);
+            continue;
+        }
+        idx = 0;
+        for (i = 0; i < ns && idx >= 0; i++) {
+            if (sub[i] < a->lo[i] || sub[i] >= a->lo[i] + a->ext[i]) idx = -1;
+            else idx = idx * a->ext[i] + (sub[i] - a->lo[i]);
+        }
+        if (idx < 0) { sprintf(m, "%s is outside %s's bounds", k->name, a->name); pl_error_at(k->line, m); continue; }
+        if (items[idx]) { sprintf(m, "%s is a label prefix twice", k->name); pl_error_at(k->line, m); continue; }
+        items[idx] = new_ast(E_REF, k->line);
+        items[idx]->s = k->name;
+    }
+    last = NULL;
+    for (i = 0; i < n; i++) {
+        Ast *e;
+        e = items[i];
+        if (!e) { e = new_ast(E_REF, l->line); e->s = "*"; }
+        if (last) last->next = e; else a->at->init = e;
+        last = e;
+    }
+    a->at->has |= AT_INIT;
+    free(items);
+}
+
+static void lbl_arrays(Blk *b) {
+    Sym *l;
+    for (l = b->syms; l; l = l->next) {
+        Sym *k;
+        char *p;
+        int nl;
+        if (l->kind != SK_LABEL || !(p = strchr(l->name, '('))) continue;
+        nl = (int)(p - l->name);
+        /* each array once, at the first of its prefixes */
+        for (k = b->syms; k != l && !lbl_of_array(k, l->name, nl); k = k->next) ;
+        if (k == l) {
+            char nm[256];
+            snprintf(nm, sizeof(nm), "%.*s", nl, l->name);
+            lbl_array(b, l, nm, nl);
+        }
+    }
+}
+
 /* Enter the declarations, labels and internal procedures one
  * statement immediately holds; for a group, those of its body too (a
  * DO group is no block: its names are the block's). */
@@ -720,6 +821,12 @@ static void env_stmt(Blk *b, Ast *s) {
                 continue;
             }
             if (d->a.value) pl_error_at(d->line, "VALUE is for DEFINE CONSTANT");
+            if (d->a.has & AT_GENERIC) {
+                if (d->a.has & ~(AT_GENERIC | AT_INTERNAL | AT_EXTERNAL)) pl_error_at(d->line, "GENERIC is a name's only attribute");
+                v = new_sym(b, d->name, SK_GENERIC, d->line);
+                v->at = &d->a;
+                continue;
+            }
             if ((d->a.has & (AT_ENTRY | AT_RETURNS)) && !(d->a.has & AT_BUILTIN)) {
                 Sym *pv;
                 pv = blk_find(b, d->name);
@@ -855,6 +962,7 @@ static Blk *blk_make(Ast *node, Blk *up) {
         }
     }
     env_stmts(b, node->body);
+    lbl_arrays(b);
     /* parameters G requires declared (G App. D.5.2) */
     for (s = b->syms; s; s = s->next)
         if (s->pidx >= 0 && !s->at) {
@@ -993,51 +1101,67 @@ static void struct_layout(Sym *s) {
     if (s->size < 1) s->size = 1;
 }
 
+/* the members of s in order, depth first, into v (n of them) */
+static void flat_members(Sym *s, Sym **v, int *n, int cap) {
+    Sym *x;
+    for (x = s->members; x; x = x->sib) {
+        if (*n < cap) v[(*n)++] = x;
+        if (x->members) flat_members(x, v, n, cap);
+    }
+}
+
 /* G 4.7.3 Step 2: REFER in a BASED structure, its member last, the
- * member it names before it, FIXED BINARY, not in an array or union */
+ * member it names before it, FIXED BINARY, not in an array or union.
+ * Beyond G (IBM's): more than one, and not last -- the structure's
+ * offsets after one are then its generation's (dynlay). */
 static void refer_check(Sym *major, Decl *d0) {
     Sym *r;
     Sym *t;
     Sym *o;
     Ast *ref;
-    Decl *d;
+    Sym *fl[1024];
+    int nf;
+    int i;
     char m[200];
-    r = major->refm;
-    ref = NULL;
-    for (d = d0; d; d = d->next) if (d->a.refer) { ref = d->a.refer; break; }
+    (void)d0;
     if (!(major->at && major->at->sc == SC_BASED) && major->sc != SC_BASED) {
-        pl_error_at(r->line, "REFER is in a BASED structure (G 4.7.2-4.7.6)");
+        pl_error_at(major->refm->line, "REFER is in a BASED structure (G 4.7.2-4.7.6)");
         return;
     }
-    for (t = r; t != major; t = t->parent)
-        if (t->sib || (t != r && t->ndim) || t->parent->isunion) {
-            pl_error_at(r->line, "REFER's member is the structure's last, and not in an array or union (G 4.7.3 Steps 2.3, 2.5)");
+    nf = 0;
+    flat_members(major, fl, &nf, 1024);
+    if (nf >= 1024) { pl_error_at(major->refm->line, "a structure with REFER has at most 1023 members"); return; }
+    for (r = major->refm; r; r = r->nextref) {
+        int last;
+        last = fl[nf - 1] == r;
+        if (major->refm->nextref || !last) {
+            if (pl_strict) {
+                pl_error_at(r->line, "REFER's member is the structure's last, and not in an array or union (G 4.7.3 Steps 2.3, 2.5)");
+                return;
+            }
+            major->dynlay = 1;
+        }
+        for (t = r; t != major; t = t->parent)
+            if ((t != r && t->ndim) || t->parent->isunion) {
+                pl_error_at(r->line, "REFER's member is not in an array or union (G 4.7.3 Steps 2.3, 2.5)");
+                return;
+            }
+        for (t = r->parent; t != major; t = t->parent) t->hasref = 1;
+        ref = r->referref;
+        o = NULL;
+        if (ref && ref->k == E_REF && !ref->z && !ref->args)
+            for (i = 0; i < nf && fl[i] != r; i++)
+                if (fl[i]->ty.k != TK_STRUCT && fl[i]->name && strcmp(fl[i]->name, ref->s) == 0) o = fl[i];
+        if (!o) { sprintf(m, "%s: REFER names a member before it (G 4.7.3 Step 2.4)", r->name); pl_error_at(r->line, m); return; }
+        if (o->ty.k != TK_FIXBIN || o->ndim) {
+            sprintf(m, "%s: REFER's member %s is FIXED BINARY and not an array (G 4.7.3 Step 2.3)", r->name, o->name);
+            pl_error_at(r->line, m);
             return;
         }
-    o = NULL;
-    if (ref && ref->k == E_REF && !ref->z && !ref->args) {
-        Sym *st[64];
-        int n;
-        n = 0;
-        st[n++] = major->members;
-        while (n > 0) {
-            Sym *x;
-            x = st[--n];
-            for (; x && x != r; x = x->sib) {
-                if (x->members && n < 64) st[n++] = x->members;
-                if (x->ty.k != TK_STRUCT && x->name && strcmp(x->name, ref->s) == 0) o = x;
-            }
-        }
+        for (t = o->parent; t && t != major; t = t->parent)
+            if (t->ndim || t->isunion) { pl_error_at(r->line, "REFER's member is not in an array or union (G 4.7.3 Step 2.3)"); return; }
+        r->referto = o;
     }
-    if (!o) { sprintf(m, "%s: REFER names a member before it (G 4.7.3 Step 2.4)", r->name); pl_error_at(r->line, m); return; }
-    if (o->ty.k != TK_FIXBIN || o->ndim) {
-        sprintf(m, "%s: REFER's member %s is FIXED BINARY and not an array (G 4.7.3 Step 2.3)", r->name, o->name);
-        pl_error_at(r->line, m);
-        return;
-    }
-    for (t = o->parent; t && t != major; t = t->parent)
-        if (t->ndim || t->isunion) { pl_error_at(r->line, "REFER's member is not in an array or union (G 4.7.3 Step 2.3)"); return; }
-    r->referto = o;
 }
 
 /* Build the structure that begins at *dp (its level number the major
@@ -1108,11 +1232,14 @@ static Sym *struct_decl(Blk *b, Decl **dp) {
             sym_dims(m, &d->a, d->line);
             if (d->a.has & AT_UNION) pl_error_at(d->line, "UNION is for a structure with members");
             if (d->a.refer) {
+                Sym **tl;
                 m->referk = d->a.referk;
                 m->referx = d->a.referx;
+                m->referref = d->a.refer;
                 m->line = d->line;
-                if (major->refm) pl_error_at(d->line, "more than one REFER in a declaration (G 4.7.3 Step 1)");
-                major->refm = m;
+                if (major->refm && pl_strict) pl_error_at(d->line, "more than one REFER in a declaration (G 4.7.3 Step 1)");
+                for (tl = &major->refm; *tl; tl = &(*tl)->nextref) ;
+                *tl = m;
             }
         }
         if (!nx || nx->level <= (*dp)->level || nx->level == 0) break;
@@ -1242,6 +1369,8 @@ static void up_ref(Ast *r, Blk *env, Ast *proc) {
     }
     if (s && s->sc == SC_DEFINED && s->at && s->at->defref && s->blk->proc != proc)
         up_tree(s->at->defref, s->blk, proc);
+    if (s && s->sc == SC_DEFINED && s->at && s->at->pos && s->blk->proc != proc)
+        up_tree(s->at->pos, s->blk, proc);
 }
 
 /* Mark every up-level reference, then lay out each procedure's area:
@@ -1275,7 +1404,7 @@ static void uplevel_layout(void) {
             if (!s->upoff) continue;
             if (s->sc == SC_PARAM || s->dyn || s->dynlen) {
                 /* by its address, then its bounds, then its length */
-                sz = 4 + (s->dyn ? 8 * s->ndim : 0) + (s->ty.k == TK_CHAR && s->ty.len < 0 ? 4 : 0);
+                sz = 4 + (s->dyn ? 8 * s->ndim : 0) + (len_dyn(s) ? 4 : 0);   /* what up_store stores */
                 al = 4;
             } else {
                 sz = s->ty.k == TK_STRUCT ? s->size * own_nelem(s) : own_nelem(s) * ty_bytes(s->ty);
@@ -1336,6 +1465,13 @@ static Ast *entry_shape(Decl *d, Blk *b) {
         ps = new_sym(fb, pa->s, SK_VAR, d->line);
         ps->pidx = i;
         ps->sc = SC_PARAM;
+        if (d->a.desc[i].nulldesc) {
+            /* no type: the argument goes as it is, and DEFAULT does
+             * not give one (SC26-3114, DESCRIPTORS) */
+            ps->anyarg = 1;
+            ps->ty = ty_fixbin(31);
+            continue;
+        }
         dft_apply(b, "", &d->a.desc[i], DM_DESC);
         sym_type(ps, &d->a.desc[i], d->line);
         sym_dims(ps, &d->a.desc[i], d->line);

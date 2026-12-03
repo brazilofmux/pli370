@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: a binary constant (101B) is IBM's */
+ R: PROCEDURE OPTIONS(MAIN);
+   DCL K FIXED BIN INIT(101B);
+ END R;

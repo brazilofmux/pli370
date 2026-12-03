@@ -1,0 +1,5 @@
+ /* STRICT EXPECT: a subscripted label prefix, L(n):, is IBM's */
+ R: PROCEDURE OPTIONS(MAIN);
+   DECLARE L(2) LABEL;
+ L(1): ;
+ END R;

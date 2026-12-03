@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: a null descriptor, ENTRY(,X), is full PL/I's */
+ R: PROCEDURE OPTIONS(MAIN);
+   DECLARE F ENTRY(, FIXED BINARY(31));
+ END R;

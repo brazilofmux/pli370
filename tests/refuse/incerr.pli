@@ -1,0 +1,4 @@
+ /* EXPECT: BADDCL.inc:3: expected , or ; in DECLARE */
+ R: PROCEDURE OPTIONS(MAIN);
+ %INCLUDE BADDCL;
+ END R;

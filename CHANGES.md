@@ -6,6 +6,12 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
+## Unreleased
+
+- **DEFAULT.**  The front end is pli at `72293e95`, its P9b: the
+  Optimizer's DEFAULT statement, beyond Subset G for the CBT tape's
+  programs (`--strict` refuses it).
+
 ## 2026-12-02.1
 
 The preprocessor, the same day: PLI370 takes the CBT tape's programs'

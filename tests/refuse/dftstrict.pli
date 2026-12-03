@@ -1,0 +1,7 @@
+ /* STRICT EXPECT: DEFAULT is full PL/I's, not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DFT RANGE(*) FIXED BIN;
+    DCL I;
+    I = 1;
+    PUT LIST(I);
+ END R;

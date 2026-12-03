@@ -122,6 +122,7 @@ typedef struct Ast Ast;
 typedef struct Attr Attr;
 typedef struct Decl Decl;
 typedef struct Blk Blk;
+typedef struct Dft Dft;
 
 struct Ast {
     int   k;
@@ -145,6 +146,7 @@ struct Ast {
     Blk  *blk;           /* PROCEDURE, BEGIN: the block, from sema */
     int   cpon, cpoff;   /* PROCEDURE, BEGIN: the computational conditions its
                           * prefix enables and disables, bit 1<<C_* */
+    Dft  *dft;           /* DEFAULT: its rules */
 };
 
 /* --- Declarations --------------------------------------------------- */
@@ -189,6 +191,7 @@ struct Ast {
 #define AT_AREA    0x4000000
 #define AT_OFFSET  0x8000000
 #define AT_CONDITION 0x10000000
+#define AT_SYSTEM  0x20000000   /* SYSTEM: no DEFAULT rule applies */
 
 struct Attr {
     int   has;
@@ -242,6 +245,27 @@ struct Decl {
 #define S_REWRITE 49
 #define S_DELETE  50
 #define S_ITERATE 51
+#define S_DEFAULT 52   /* dft: its rules (beyond G) */
+
+/* DEFAULT's rules (full PL/I's, the Optimizer's; GC33-0009-3, 81-83):
+ * the names a rule's RANGE takes, or the parameter descriptors, and
+ * the attributes it completes their declarations with */
+#define DR_STAR   1    /* RANGE(*) */
+#define DR_LETTER 2    /* RANGE(A:J): first letters lo to hi */
+#define DR_PREFIX 3    /* RANGE(ABC): names that begin so */
+#define DR_DESC   4    /* DESCRIPTORS */
+#define DFT_MAXR  32
+struct Dft {
+    int   nr;
+    int   rk[DFT_MAXR];
+    int   lo[DFT_MAXR], hi[DFT_MAXR];
+    char *pfx[DFT_MAXR];
+    Attr *a;             /* the attribute specification */
+    Attr *val;           /* VALUE(...): an array */
+    int   nval;
+    int   line;
+    Dft  *next;
+};
 #define FK_F 1
 #define FK_E 2
 #define FK_P 3
@@ -718,8 +742,11 @@ static void p_dims(Attr *a) {
     }
 }
 
+static int p_attrs_dft;   /* in DEFAULT: VALUE( is its own, not a constant's */
+
 static void p_attrs(Attr *a) {
     for (;;) {
+        if (p_attrs_dft && is_kw("VALUE") && tk_at(tp + 1) == T_LP) return;
         if (tk() != T_ID) {
             if (tk() == T_LP && a->ndim == 0) { p_dims(a); continue; }
             return;
@@ -853,6 +880,11 @@ static void p_attrs(Attr *a) {
             if (accept(T_LP)) { if (tk() == T_ID) a->offarea = p_ref(); expect(T_RP, ")"); }
         }
         else if (is_kw("VARIABLE")) { adv(); a->has |= AT_VARIABLE; }
+        else if (is_kw("SYSTEM")) {
+            /* SYSTEM: the standard defaults, no DEFAULT rule (beyond G) */
+            p_beyond("SYSTEM is full PL/I's DEFAULT, not Subset G (G App. D)");
+            adv(); a->has |= AT_SYSTEM;
+        }
         else if (is_kw("STRUCTURE") || is_kw("MEMBER")) {
             /* G's own words, not to be written (G 2.4.11.3 Note) */
             at_bad(a, tk_s[tp], NULL);
@@ -946,6 +978,113 @@ static Decl *p_declaration(Decl **tail) {
     if (*tail) (*tail)->next = d;
     *tail = d;
     return first;
+}
+
+/* DEFAULT's attribute specification: attributes, and VALUE(attrs, ...)
+ * for the precisions, lengths and sizes they complete */
+static void p_dft_attrs(Dft *r) {
+    for (;;) {
+        p_attrs_dft = 1;
+        p_attrs(r->a);
+        p_attrs_dft = 0;
+        if (is_kw("VALUE") && tk_at(tp + 1) == T_LP) {
+            adv(); adv();
+            for (;;) {
+                Attr *v;
+                r->val = realloc(r->val, sizeof(Attr) * (size_t)(r->nval + 1));
+                if (!r->val) { fdputs("pli: out of memory\n", 2); exit(1); }
+                v = &r->val[r->nval++];
+                memset(v, 0, sizeof(*v));
+                p_attrs(v);
+                if (!(v->has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL | AT_CHAR | AT_BIT | AT_AREA)))
+                    p_error("VALUE gives a precision, length or size: FIXED BINARY(31), CHARACTER(10), AREA(2000) ...");
+                if (!accept(T_COMMA)) break;
+            }
+            expect(T_RP, ")");
+            continue;
+        }
+        break;
+    }
+    if (r->a->has & (AT_ENTRY | AT_RETURNS | AT_VARIABLE | AT_FILE | AT_CONDITION) || r->a->fattrs)
+        p_error("DEFAULT does not give ENTRY, RETURNS, VARIABLE, CONDITION or a file's attributes");
+    if (r->a->has & AT_INIT) p_error("INITIAL in DEFAULT is not yet taken");
+    if (r->a->sc == SC_PARAM || r->a->sc == SC_DEFINED || (r->a->sc == SC_BASED && !r->a->based))
+        p_error("DEFAULT's storage class is AUTOMATIC, STATIC or BASED(p)");
+}
+
+/* DEFAULT spec, ...;  a spec RANGE(r, ...) or DESCRIPTORS and its
+ * attributes, or (spec, ...) attributes: those factored onto each */
+static Dft *p_dft_list(int line) {
+    Dft *first;
+    Dft **tail;
+    first = NULL;
+    tail = &first;
+    for (;;) {
+        Dft *r;
+        if (accept(T_LP)) {
+            Dft *in;
+            Dft *f;
+            Dft fac;
+            in = p_dft_list(line);
+            expect(T_RP, ")");
+            memset(&fac, 0, sizeof(fac));
+            fac.a = calloc(1, sizeof(Attr));
+            if (!fac.a) { fdputs("pli: out of memory\n", 2); exit(1); }
+            p_dft_attrs(&fac);
+            for (f = in; f; f = f->next) {
+                int i;
+                merge_attr(f->a, fac.a);
+                for (i = 0; i < fac.nval; i++) {
+                    f->val = realloc(f->val, sizeof(Attr) * (size_t)(f->nval + 1));
+                    if (!f->val) { fdputs("pli: out of memory\n", 2); exit(1); }
+                    f->val[f->nval++] = fac.val[i];
+                }
+            }
+            *tail = in;
+            while (*tail) tail = &(*tail)->next;
+        } else {
+            r = calloc(1, sizeof(Dft));
+            if (r) r->a = calloc(1, sizeof(Attr));
+            if (!r || !r->a) { fdputs("pli: out of memory\n", 2); exit(1); }
+            r->line = line;
+            if (is_kw2("DESCRIPTORS", "DESC")) {
+                adv();
+                r->rk[r->nr++] = DR_DESC;
+            } else if (is_kw("RANGE") && tk_at(tp + 1) == T_LP) {
+                adv(); adv();
+                for (;;) {
+                    int k;
+                    if (r->nr >= DFT_MAXR) { p_error("too many ranges in one RANGE"); break; }
+                    k = r->nr;
+                    if (tk() == T_STAR) { adv(); r->rk[k] = DR_STAR; }
+                    else if (tk() == T_ID && tk_at(tp + 1) == T_COLON && tk_at(tp + 2) == T_ID) {
+                        if (strlen(tk_s[tp]) != 1 || strlen(tk_s[tp + 2]) != 1 || !isalpha((unsigned char)tk_s[tp][0]) || !isalpha((unsigned char)tk_s[tp + 2][0]))
+                            p_error("RANGE(l:l) is two letters");
+                        r->rk[k] = DR_LETTER;
+                        r->lo[k] = tk_s[tp][0];
+                        r->hi[k] = tk_s[tp + 2][0];
+                        if (r->lo[k] > r->hi[k]) p_error("RANGE(l:l) goes from the first letter to a later one");
+                        adv(); adv(); adv();
+                    } else if (tk() == T_ID) {
+                        r->rk[k] = DR_PREFIX;
+                        r->pfx[k] = tk_s[tp];
+                        adv();
+                    } else { p_error("RANGE takes *, letter:letter or a name's beginning"); break; }
+                    r->nr++;
+                    if (!accept(T_COMMA)) break;
+                }
+                expect(T_RP, ")");
+            } else {
+                p_error("expected RANGE(...) or DESCRIPTORS in DEFAULT");
+                return first;
+            }
+            p_dft_attrs(r);
+            *tail = r;
+            tail = &r->next;
+        }
+        if (tk() == T_COMMA) { adv(); continue; }
+        return first;
+    }
 }
 
 static Ast *p_declare(int line) {
@@ -1894,6 +2033,15 @@ static Ast *p_stmt(void) {
         adv(); adv();
         s = p_declare(line);
         s->flags |= 1;
+    } else if (is_kw2("DEFAULT", "DFT") && (kw_at(tp + 1, "RANGE") || kw_at(tp + 1, "DESCRIPTORS") || kw_at(tp + 1, "DESC") ||
+               (tk_at(tp + 1) == T_LP && (kw_at(tp + 2, "RANGE") || kw_at(tp + 2, "DESCRIPTORS") || tk_at(tp + 2) == T_LP)))) {
+        /* DEFAULT (full PL/I's; G App. D leaves it out): rules that
+         * complete the declarations of the block and those within */
+        p_beyond("DEFAULT is full PL/I's, not Subset G (G App. D)");
+        adv();
+        s = new_ast(S_DEFAULT, line);
+        s->dft = p_dft_list(line);
+        if (!expect(T_SEMI, ";")) skip_stmt();
     } else if (is_kw("HALT") && tk_at(tp + 1) == T_SEMI) {
         /* HALT; -- the Checkout compiler's: it suspends a program run
          * at a terminal; in batch and under the Optimizer it is a null
@@ -1922,7 +2070,7 @@ static Ast *p_stmt(void) {
              
             
             
-            "LOCATE", NULL, "ENTRY", NULL, "DEFAULT", NULL, "DISPLAY", NULL, 0 };
+            "LOCATE", NULL, "ENTRY", NULL, "DISPLAY", NULL, 0 };
         int i;
         for (i = 0; later[i]; i = i + 2)
             if (is_kw(later[i])) break;

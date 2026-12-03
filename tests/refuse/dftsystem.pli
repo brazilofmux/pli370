@@ -1,0 +1,5 @@
+ /* EXPECT: X has no data type */
+ R: PROCEDURE OPTIONS(MAIN);
+    DFT RANGE(*) FIXED BIN;
+    DCL X SYSTEM;
+ END R;

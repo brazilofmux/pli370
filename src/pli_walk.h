@@ -227,6 +227,8 @@ struct Blk {
     int   cpon, cpoff;   /* its condition prefix (bits 1<<C_*) */
     int   onslot;        /* lowering: the frame slot of its serial, or -1 */
     Blk  *allnext;       /* every block, made in order */
+    Dft  *dft;           /* its DEFAULT statements' rules, in order */
+    Dft **dfttail;
 };
 
 static Blk *blk_all;
@@ -519,6 +521,160 @@ static void sym_dims(Sym *s, Attr *a, int line) {
 }
 
 static void env_stmts(Blk *b, Ast *list);
+
+/* --- DEFAULT (beyond G; GC33-0009-3, 81-83) -------------------------
+ *
+ * A block's DEFAULT statements, wherever in it they stand, hold for
+ * it and the blocks within; a block that has a rule for a name holds
+ * it alone, its rules and not its container's (B's DECIMAL for I
+ * leaves A's FIXED behind).  A rule only completes: what a declaration
+ * gives, or SYSTEM, is never changed.  The data type for a variable,
+ * a parameter, a member, a parameter descriptor (DESCRIPTORS); the
+ * storage class, scope and alignment for a level-1 variable that is no
+ * parameter; then VALUE's precision, length or size for a type that
+ * has none.  The base a declaration still lacks is G's BINARY (4.5.5.3
+ * Step 2.1), as without DEFAULT -- IBM's DECIMAL is not taken back. */
+
+#define DM_VAR    1    /* a level-1 variable */
+#define DM_STRUCT 2    /* a level-1 structure: storage, scope, alignment */
+#define DM_DATA   3    /* a parameter or a member: the data type */
+#define DM_DESC   4    /* a parameter descriptor */
+
+static void dft_collect(Blk *b, Ast *list);
+
+/* one statement's rules -- of a group or a unit too; not a block's
+ * within, which has its own */
+static void dft_collect1(Blk *b, Ast *s) {
+    Dft *r;
+    switch (s->k) {
+    case S_DEFAULT:
+        for (r = s->dft; r; r = r->next) {
+            *b->dfttail = r;
+            b->dfttail = &r->next;
+        }
+        s->dft = NULL;      /* the rules are the block's list now */
+        break;
+    case S_DO:
+    case S_SELECT:
+        dft_collect(b, s->body);
+        if (s->els) dft_collect1(b, s->els);
+        break;
+    case S_IF:
+        if (s->y) dft_collect1(b, s->y);
+        if (s->els) dft_collect1(b, s->els);
+        break;
+    case S_WHEN:
+        if (s->y) dft_collect1(b, s->y);
+        break;
+    default:
+        break;
+    }
+}
+
+static void dft_collect(Blk *b, Ast *list) {
+    for (; list; list = list->next) dft_collect1(b, list);
+}
+
+static int dft_matches(Dft *r, char *name, int desc) {
+    int i;
+    for (i = 0; i < r->nr; i++) {
+        if (r->rk[i] == DR_DESC) { if (desc) return 1; continue; }
+        if (desc) continue;
+        if (r->rk[i] == DR_STAR) return 1;
+        if (r->rk[i] == DR_LETTER && name[0] >= r->lo[i] && name[0] <= r->hi[i]) return 1;
+        if (r->rk[i] == DR_PREFIX && strncmp(name, r->pfx[i], strlen(r->pfx[i])) == 0) return 1;
+    }
+    return 0;
+}
+
+#define AT_ARITH (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL)
+
+static void dft_complete(Attr *a, Attr *d, int mode) {
+    int typed;
+    if (mode != DM_STRUCT) {
+        typed = (a->has & (AT_ARITH | AT_CHAR | AT_BIT | AT_AREA | AT_OFFSET | AT_LABEL | AT_POINTER | AT_ENTRY |
+                           AT_FILE | AT_BUILTIN | AT_CONDITION | AT_RETURNS)) || a->pic || a->fattrs;
+        if (!typed) {
+            if (d->has & (AT_CHAR | AT_BIT)) {
+                a->has |= d->has & (AT_CHAR | AT_BIT);
+                if (!a->lenx && !a->lenstar) { a->lenx = d->lenx; a->lenstar = d->lenstar; }
+            } else if (d->pic) a->pic = d->pic;
+            else if (d->has & AT_BUILTIN) a->has |= AT_BUILTIN;
+            else if (d->has & (AT_POINTER | AT_LABEL | AT_AREA | AT_OFFSET)) {
+                a->has |= d->has & (AT_POINTER | AT_LABEL | AT_AREA | AT_OFFSET);
+                if ((d->has & AT_AREA) && !a->lenx && !a->lenstar) a->lenx = d->lenx;
+                if (d->has & AT_OFFSET) a->offarea = d->offarea;
+            } else if (d->has & AT_ARITH) {
+                a->has |= d->has & AT_ARITH;
+                if ((d->has & AT_PREC) && !(a->has & AT_PREC)) { a->has |= AT_PREC; a->p = d->p; a->q = d->q; }
+            }
+        } else if (a->has & AT_ARITH) {
+            int had;
+            had = a->has;
+            if (!(a->has & (AT_FIXED | AT_FLOAT))) a->has |= d->has & (AT_FIXED | AT_FLOAT);
+            if (!(a->has & (AT_BINARY | AT_DECIMAL))) a->has |= d->has & (AT_BINARY | AT_DECIMAL);
+            /* a precision written beside the rule's attributes, for the
+             * type they make: FIXED BIN(31) */
+            if ((d->has & AT_PREC) && !(had & AT_PREC) &&
+                (a->has & (AT_FIXED | AT_FLOAT)) == (d->has & (AT_FIXED | AT_FLOAT)) &&
+                (a->has & (AT_BINARY | AT_DECIMAL)) == (d->has & (AT_BINARY | AT_DECIMAL))) {
+                a->has |= AT_PREC; a->p = d->p; a->q = d->q;
+            }
+        }
+        if ((a->has & AT_CHAR) && !(a->has & (AT_VARYING | AT_NONVAR))) a->has |= d->has & (AT_VARYING | AT_NONVAR);
+        if (mode == DM_VAR && !a->ndim && d->ndim) {
+            int i;
+            a->ndim = d->ndim;
+            for (i = 0; i < d->ndim; i++) { a->lo[i] = d->lo[i]; a->hi[i] = d->hi[i]; a->dimstar[i] = d->dimstar[i]; }
+        }
+    }
+    if ((mode == DM_VAR || mode == DM_STRUCT) && !(a->has & (AT_FILE | AT_CONDITION | AT_BUILTIN | AT_ENTRY)) && !a->fattrs) {
+        if (!a->sc && d->sc && !((a->has & AT_EXTERNAL) && d->sc != SC_STATIC)) { a->sc = d->sc; a->based = d->based; }
+        if (!(a->has & (AT_EXTERNAL | AT_INTERNAL)) && !(d->has & AT_EXTERNAL && a->sc && a->sc != SC_STATIC))
+            a->has |= d->has & (AT_EXTERNAL | AT_INTERNAL);
+    }
+    if (mode != DM_DESC && !(a->has & (AT_ALIGNED | AT_UNALIGNED))) a->has |= d->has & (AT_ALIGNED | AT_UNALIGNED);
+}
+
+/* VALUE: the precision, length or size of a type that has none */
+static void dft_value(Attr *a, Dft *r) {
+    int i;
+    for (i = 0; i < r->nval; i++) {
+        Attr *v;
+        v = &r->val[i];
+        if ((a->has & AT_ARITH) && !(a->has & AT_PREC) && !a->pic && (v->has & AT_ARITH) && (v->has & AT_PREC)) {
+            int sc, ba;
+            sc = (a->has & AT_FLOAT) ? AT_FLOAT : AT_FIXED;
+            ba = (a->has & AT_DECIMAL) ? AT_DECIMAL : AT_BINARY;
+            if ((v->has & (AT_FIXED | AT_FLOAT)) && !(v->has & sc)) continue;
+            if ((v->has & (AT_BINARY | AT_DECIMAL)) && !(v->has & ba)) continue;
+            a->has |= AT_PREC;
+            a->p = v->p;
+            a->q = v->q;
+        } else if ((a->has & (AT_CHAR | AT_BIT)) && !a->lenx && !a->lenstar && (v->has & a->has & (AT_CHAR | AT_BIT)) && v->lenx) {
+            a->lenx = v->lenx;
+        } else if ((a->has & AT_AREA) && !a->lenx && !a->lenstar && (v->has & AT_AREA) && v->lenx) {
+            a->lenx = v->lenx;
+        }
+    }
+}
+
+static void dft_apply(Blk *b, char *name, Attr *a, int mode) {
+    Dft *hit[64];
+    int n;
+    int i;
+    if (a->has & AT_SYSTEM) return;
+    if (mode == DM_DESC && !a->has && !a->ndim && !a->pic && !a->sc) return;   /* a null descriptor */
+    n = 0;
+    for (; b && n == 0; b = b->up) {
+        Dft *r;
+        for (r = b->dft; r && n < 64; r = r->next)
+            if (dft_matches(r, name, mode == DM_DESC)) hit[n++] = r;
+    }
+    for (i = 0; i < n; i++) dft_complete(a, hit[i]->a, mode);
+    if (mode != DM_STRUCT)
+        for (i = 0; i < n; i++) dft_value(a, hit[i]);
+}
 static Sym *struct_decl(Blk *b, Decl **dp);
 static void entry_decl(Blk *b, Decl *d);
 static Ast *entry_shape(Decl *d, Blk *b);
@@ -584,6 +740,7 @@ static void env_stmt(Blk *b, Ast *s) {
                 continue;
             }
             v = blk_find(b, d->name);
+            dft_apply(b, d->name, &d->a, v && v->kind == SK_VAR && v->pidx >= 0 && !v->at ? DM_DATA : DM_VAR);
             if (v && v->kind == SK_VAR && v->pidx >= 0 && !v->at) {
                 /* a parameter's declaration */
                 v->line = d->line;
@@ -682,6 +839,8 @@ static Blk *blk_make(Ast *node, Blk *up) {
     b->cpoff = node->cpoff;
     b->onslot = -1;
     node->blk = b;
+    b->dfttail = &b->dft;
+    dft_collect(b, node->body);
     if (node->k == S_PROC) b->link = proc_link(node, up);
     if (node->k == S_PACKAGE) b->link = node->lbl[0];
     if (node->k == S_PROC) {
@@ -892,6 +1051,7 @@ static Sym *struct_decl(Blk *b, Decl **dp) {
     Sym *major;
     d = *dp;
     major = blk_find(b, d->name);
+    if (!(major && major->pidx >= 0 && !major->at)) dft_apply(b, d->name, &d->a, DM_STRUCT);
     if (major && major->pidx >= 0 && !major->at) {
         /* a parameter's declaration: the structure it is */
         major->line = d->line;
@@ -943,6 +1103,7 @@ static Sym *struct_decl(Blk *b, Decl **dp) {
             n = n + 1;
         } else {
             if (d == *dp) pl_error_at(d->line, "a structure without members");
+            else dft_apply(b, d->name, &d->a, DM_DATA);
             sym_type(m, &d->a, d->line);
             sym_dims(m, &d->a, d->line);
             if (d->a.has & AT_UNION) pl_error_at(d->line, "UNION is for a structure with members");
@@ -1175,6 +1336,7 @@ static Ast *entry_shape(Decl *d, Blk *b) {
         ps = new_sym(fb, pa->s, SK_VAR, d->line);
         ps->pidx = i;
         ps->sc = SC_PARAM;
+        dft_apply(b, "", &d->a.desc[i], DM_DESC);
         sym_type(ps, &d->a.desc[i], d->line);
         sym_dims(ps, &d->a.desc[i], d->line);
     }

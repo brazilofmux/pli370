@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `415b9617` on 2026-12-02: its milestones P2
+the SLOW-32 tree's commit `72293e95` on 2026-12-02: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -62,7 +62,10 @@ codes (`ad6c8f39`), and its UTF-8 column count kept off EBCDIC
 runs (`cards`, `ppf`, `ppref` `.plif`) made here for pli, and
 `tests/refuse/pp*` and `halt` came with it; a card-image test says so
 on its first line (`/* MARGINS: 2,72 */`), and `tools/run370.py`,
-`clg370.py` and `check-asm.py` pass that on.
+`clg370.py` and `check-asm.py` pass that on.  At `72293e95`, P9b:
+the Optimizer's DEFAULT statement, beyond G for the CBT tape (PL/I (F)
+has none, so no oracle run), refused under `--strict`; `tests/p9/dft`
+and `tests/refuse/dftentry`, `dftstrict`, `dftsystem` came with it.
 `ref/slow32/libpli.c`, the run time's reference, is at `6c282594`;
 before it at `64e02e7b`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
@@ -168,7 +171,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `415b9617`,
+The copied front end is byte-identical to its original at `72293e95`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -182,10 +185,10 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 4a0a734451be49b566c8500100e58b064c01ed3dab6af82dc8423132cf352ec9  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
 2e7f81db893804c1f53956c26ec15b26a9767822149677241bf9e64d0f34eecc  src/pli_lower.h
-a68a09fe6673a73d7b9bf41c9d6fb458a3e1ed256dc563095a54748085d8bc18  src/pli_parse.h
+e01ff8182ad8d68e131c58a6f8823a5ef7aff1953b4445e340f35175e34c50c5  src/pli_parse.h
 548cf848142647485ac314b12871175a163ff07da13059d6015b3599d16c9a3b  src/pli_pp.h
-79254aa51e453cf37d2f92a54879d269512b3c614fc4cafba3f358e63985ef43  src/pli_stmt.h
-084de71d6668353087d49d0e90af8c40cdec94ee6204bc9d530a89f89c813b97  src/pli_walk.h
+9f6db4f613e3e8022e063c8b2d78b14084d2e93bff5b9d36d8e21fbbb723cab9  src/pli_stmt.h
+928cf0915b42bbe99e39cc532586978d5b5317ac63193213bb01624321065b34  src/pli_walk.h
 efe032208af872177611f0483e2c2cbce6341c84d33c9d8b07838dbbdf7358c3  src/pli.c
 ```
 

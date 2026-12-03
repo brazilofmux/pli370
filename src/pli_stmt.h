@@ -2725,7 +2725,7 @@ static void w_stmt1(Ast *s) {
 #ifdef PLI_HW_CONDITIONS
     /* the statement's line in the frame, for a program interrupt's
      * condition to report (pli370's back end: HI_LINE) */
-    if (cur_live && s->k != S_PROC && s->k != S_DECL) hi_emit(HI_LINE, TY_INT, -1, -1, s->line, NULL);
+    if (cur_live && s->k != S_PROC && s->k != S_DECL && s->k != S_DEFAULT) hi_emit(HI_LINE, TY_INT, -1, -1, s->line, NULL);
 #endif
     const_env = cur_env;
     if (s->k != S_PROC) {
@@ -2743,6 +2743,7 @@ static void w_stmt1(Ast *s) {
     switch (s->k) {
     case S_PROC:
     case S_DECL:
+    case S_DEFAULT:
     case S_NULL:
         return;
     case S_BEGIN: {

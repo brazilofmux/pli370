@@ -9,7 +9,9 @@ Each tests/p*/NAME.pli and tests/s370/NAME.pli is compiled by out/pli
 CI runs it on every platform a release ships for, so a host compiler
 built there writes what the one that wrote the file does -- what
 PLI370 on MVS writes too (tools/mvscc.py).  --update rewrites the file
-after a deliberate change.  Exit status 0 when every one holds."""
+after a deliberate change.  Its warnings are held as pli's run-tests.sh
+holds them: those NAME.warn lists, or none.  Exit status 0 when every
+one holds."""
 import glob, hashlib, os, re, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -40,6 +42,14 @@ def main():
                 bad += 1
                 continue
             got[name] = hashlib.sha256(open(out, 'rb').read()).hexdigest()
+            # its warnings: those in NAME.warn, if there is one, else none
+            # (as pli's run-tests.sh holds them)
+            warns = [re.sub(r'^.*/', '', l) for l in r.stdout.decode(errors='replace').splitlines() if 'warning:' in l]
+            wf = os.path.splitext(src)[0] + '.warn'
+            want = open(wf).read().splitlines() if os.path.exists(wf) else []
+            if warns != want:
+                print(f'FAIL {name}: warnings not as in {os.path.basename(wf)}: {(warns or want)[0][:160]}')
+                bad += 1
     if update:
         with open(SUMS, 'w', newline='\n') as f:
             for name in sorted(got): f.write(f'{got[name]}  {name}\n')

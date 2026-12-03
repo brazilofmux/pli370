@@ -28,6 +28,10 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   code.  Beyond Subset G (`--strict` refuses it).
 - **PLIRETC and PLIRETV**, IBM's return code: the program's END,
   RETURN or STOP makes it the step's completion code.
+- **Implicit declaration**, IBM's rule, with a warning (`--strict`
+  refuses it): an undeclared name is FIXED BINARY(15) from I to N,
+  FLOAT DECIMAL(6) otherwise, after any DEFAULT statements; a FILE or
+  POINTER by its use.  And a label on END.
 
 ## 2026-12-02.1
 

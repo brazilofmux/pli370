@@ -1,0 +1,3 @@
+ppimpl.pli:5: warning: C is not declared: CHARACTER, not activated, as IBM's compilers take it (an error there; declare it with %DECLARE)
+ppimpl.pli:6: warning: K is not declared: CHARACTER, not activated, as IBM's compilers take it (an error there; declare it with %DECLARE)
+ppimpl.pli:12: warning: J is not declared: CHARACTER, not activated, as IBM's compilers take it (an error there; declare it with %DECLARE)

@@ -692,6 +692,7 @@ static Sym *struct_decl(Blk *b, Decl **dp);
 static void entry_decl(Blk *b, Decl *d);
 static Ast *entry_shape(Decl *d, Blk *b);
 static char *proc_link(Ast *proc, Blk *b);
+static char *link_spelling(char *nm);
 
 /* IBM's subscripted label prefixes (beyond G): each label named
  * "L(i,j)" sets that element of the block's LABEL array L, made its
@@ -951,7 +952,7 @@ static Blk *blk_make(Ast *node, Blk *up) {
     b->dfttail = &b->dft;
     dft_collect(b, node->body);
     if (node->k == S_PROC) b->link = proc_link(node, up);
-    if (node->k == S_PACKAGE) b->link = node->lbl[0];
+    if (node->k == S_PACKAGE) b->link = link_spelling(node->lbl[0]);
     if (node->k == S_PROC) {
         Ast *pa;
         int i;
@@ -1008,6 +1009,34 @@ static char *pl_strcat3(char *a, char *b, char *c) {
     return p;
 }
 
+/* A name as the assembler takes it.  PL/I's # is SLOW-32's
+ * assembler's comment, and an operand's name ends at @, so they are
+ * spelled _hash_ and _at_ there: no PL/I name has a lower-case letter,
+ * so none is spelled so.  pli370's back end has its own (an MVS name
+ * keeps its # and @) */
+static char *link_spelling(char *nm) {
+#ifdef PLI_TARGET_S370
+    return nm;
+#else
+    char *p;
+    char *q;
+    int n;
+    if (!strchr(nm, '#') && !strchr(nm, '@')) return nm;
+    n = 0;
+    for (q = nm; *q; q++) n += *q == '#' ? 6 : *q == '@' ? 4 : 1;
+    p = malloc((size_t)n + 1);
+    if (!p) { fdputs("pli: out of memory\n", 2); exit(1); }
+    n = 0;
+    for (q = nm; *q; q++) {
+        if (*q == '#') { memcpy(p + n, "_hash_", 6); n += 6; }
+        else if (*q == '@') { memcpy(p + n, "_at_", 4); n += 4; }
+        else p[n++] = *q;
+    }
+    p[n] = 0;
+    return p;
+#endif
+}
+
 /* An external procedure links by its name, of any length (pli370's
  * back end hashes one past 8 characters); an internal one by
  * HOST.NAME, local to the object. */
@@ -1022,11 +1051,11 @@ static int pkg_exports(Ast *pkg, char *name) {
 static char *proc_link(Ast *proc, Blk *b) {
     if (b != pl_outer && b->node && b->node->k == S_PACKAGE) {
         /* a package's procedure: exported, its own name; else local */
-        if (!pkg_exports(b->node, proc->lbl[0])) return pl_strcat3(b->link, ".", proc->lbl[0]);
+        if (!pkg_exports(b->node, proc->lbl[0])) return pl_strcat3(b->link, ".", link_spelling(proc->lbl[0]));
         b = pl_outer;
     }
-    if (b == pl_outer) return proc->lbl[0];
-    return pl_strcat3(b->proc->blk->link, ".", proc->lbl[0]);
+    if (b == pl_outer) return link_spelling(proc->lbl[0]);
+    return pl_strcat3(b->proc->blk->link, ".", link_spelling(proc->lbl[0]));
 }
 
 /* Collect every procedure into the unit list, outermost first. */
@@ -1440,7 +1469,7 @@ static void entry_decl(Blk *b, Decl *d) {
     }
     p->s370opts = d->a.s370opts;
     p->proc = entry_shape(d, b);
-    p->link = d->name;
+    p->link = link_spelling(d->name);
 }
 
 /* the descriptors of an ENTRY attribute as a procedure without a body */
@@ -1460,7 +1489,7 @@ static Ast *entry_shape(Decl *d, Blk *b) {
     fb->up = pl_outer;
     fb->node = fake;
     fb->proc = fake;
-    fb->link = d->name;
+    fb->link = link_spelling(d->name);
     fb->done = 1;
     fake->blk = fb;
     last = NULL;
@@ -1488,4 +1517,212 @@ static Ast *entry_shape(Decl *d, Blk *b) {
         sym_dims(ps, &d->a.desc[i], d->line);
     }
     return fake;
+}
+
+/* --- implicit declaration (IBM's, full PL/I's; beyond G) -------------
+ *
+ * G declares every name (App. D.5.2).  IBM's compilers, and full PL/I,
+ * declare a name that is not declared where it is used: in the
+ * external procedure, AUTOMATIC, with what the DEFAULT statements in
+ * force there give it, and then by its first letter, I to N FIXED
+ * BINARY(15), any other FLOAT DECIMAL(6).  Its context may say more: in
+ * FILE(...) or an I/O condition it is a FILE, EXTERNAL; as a locator
+ * (P -> X, BASED(P), SET(P)) a POINTER.  A name written with an argument
+ * list is left to G 4.5.4 (a built-in, or no declaration); so is a
+ * built-in IBM's compilers take with no arguments, written alone (NULL,
+ * DATE), which is the built-in.  Each draws a warning; --strict leaves
+ * them all undeclared, as G has them.  Run once, after every block is
+ * made, before any is laid out. */
+
+#define IMP_VAR  0
+#define IMP_FILE 1
+#define IMP_PTR  2
+
+static Blk *imp_outer;
+
+/* IBM's built-ins that take no argument */
+static int imp_bare_builtin(const char *nm) {
+    static const char *bif[] = {
+        "DATE", "TIME", "DATETIME", "NULL", "SYSNULL", "EMPTY", "ONCODE", "ONSOURCE",
+        "ONCHAR", "ONFILE", "ONKEY", "ONLOC", "ONCOUNT", "ONSUBCODE", "PLIRETV",
+        "PRIORITY", "STATUS", "COMPLETION", "ONFIELD", NULL };
+    int i;
+    for (i = 0; bif[i]; i++)
+        if (strcmp(nm, bif[i]) == 0) return 1;
+    return 0;
+}
+
+/* a name declared in b or around it, or a member of a structure there */
+static int imp_known(Blk *b, char *nm) {
+    for (; b; b = b->up) {
+        Sym *t;
+        if (blk_find(b, nm)) return 1;
+        for (t = b->syms; t; t = t->next)
+            if (t->ty.k == TK_STRUCT) {
+                int cnt;
+                Sym *f;
+                cnt = 0;
+                f = NULL;
+                member_find(t, nm, &cnt, &f);
+                if (f) return 1;
+            }
+    }
+    return 0;
+}
+
+static void imp_declare(char *nm, int ctx, int line) {
+    Ast *s;
+    Decl *d;
+    char m[300];
+    const char *what;
+    s = new_ast(S_DECL, line);
+    d = calloc(1, sizeof(Decl));
+    if (!d) { fdputs("pli: out of memory\n", 2); exit(1); }
+    d->name = nm;
+    d->line = line;
+    if (ctx == IMP_FILE) {
+        d->a.has = AT_FILE | AT_EXTERNAL;
+        what = "FILE EXTERNAL";
+    } else if (ctx == IMP_PTR) {
+        d->a.has = AT_POINTER;
+        what = "POINTER";
+    } else {
+        dft_apply(imp_outer, nm, &d->a, DM_VAR);
+        if ((d->a.has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL | AT_CHAR | AT_BIT | AT_POINTER | AT_FILE |
+                         AT_LABEL | AT_ENTRY | AT_AREA | AT_OFFSET | AT_BUILTIN | AT_CONDITION)) || d->a.pic)
+            what = "what the DEFAULT statements give it";
+        else if (nm[0] >= 'I' && nm[0] <= 'N') {
+            d->a.has |= AT_FIXED | AT_BINARY | AT_PREC;
+            d->a.p = 15;
+            what = "FIXED BINARY(15)";
+        } else {
+            d->a.has |= AT_FLOAT | AT_DECIMAL | AT_PREC;
+            d->a.p = 6;
+            what = "FLOAT DECIMAL(6)";
+        }
+    }
+    s->decls = d;
+    snprintf(m, sizeof(m), "%.60s is not declared: %s, as IBM's compilers declare it implicitly (G declares every name, App. D.5.2)", nm, what);
+    pl_msg_at(line, "warning: ", m);
+    env_stmt(imp_outer, s);
+}
+
+static void imp_list(Ast *n, Blk *b);
+static void imp_one(Ast *n, Blk *b, int ctx);
+
+static void imp_ref(Ast *r, Blk *b, int ctx) {
+    Ast *c;
+    for (c = r; c; c = c->z) imp_list(c->args, b);
+    if (r->cv) imp_ref(r->cv, b, IMP_PTR);
+    /* an identifier: INITIAL's * (no value) is an E_REF named * */
+    if (!r->s || !(isalpha((unsigned char)r->s[0]) || strchr("$@#", r->s[0]))) return;
+    if (imp_known(b, r->s) || r->z) return;
+    /* G's standard files, known undeclared */
+    if (strcmp(r->s, "SYSPRINT") == 0 || strcmp(r->s, "SYSIN") == 0) return;
+    if (ctx == IMP_FILE) { imp_declare(r->s, IMP_FILE, r->line); return; }
+    if (r->hasargs || imp_bare_builtin(r->s)) return;
+    imp_declare(r->s, ctx, r->line);
+}
+
+static void imp_attr(Attr *a, Blk *b) {
+    int i;
+    if (a->lenx) imp_one(a->lenx, b, IMP_VAR);
+    imp_list(a->init, b);
+    for (i = 0; i < a->ndim; i++) {
+        if (a->lo[i]) imp_one(a->lo[i], b, IMP_VAR);
+        if (a->hi[i]) imp_one(a->hi[i], b, IMP_VAR);
+    }
+    if (a->based) imp_one(a->based, b, IMP_PTR);
+    if (a->defref) imp_one(a->defref, b, IMP_VAR);
+    if (a->pos) imp_one(a->pos, b, IMP_VAR);
+    if (a->value) imp_one(a->value, b, IMP_VAR);
+    if (a->offarea) imp_one(a->offarea, b, IMP_VAR);
+}
+
+static void imp_list(Ast *n, Blk *b) {
+    for (; n; n = n->next) imp_one(n, b, IMP_VAR);
+}
+
+static void imp_one(Ast *n, Blk *b, int ctx) {
+    Ast *c;
+    Decl *d;
+    switch (n->k) {
+    case E_REF:
+        imp_ref(n, b, ctx);
+        return;
+    case S_PROC: case S_BEGIN: case S_PACKAGE:
+        if (n->blk) imp_list(n->body, n->blk);
+        return;
+    case S_DECL:
+        for (d = n->decls; d; d = d->next) imp_attr(&d->a, b);
+        return;
+    case S_DEFAULT: case S_LEAVE: case S_ITERATE:
+        return;
+    case S_GOTO: case S_CALL:
+        /* a label or an entry: its subscripts or arguments only */
+        if (n->x && n->x->k == E_REF) {
+            for (c = n->x; c; c = c->z) imp_list(c->args, b);
+            if (n->x->cv) imp_ref(n->x->cv, b, IMP_PTR);
+        } else if (n->x) imp_one(n->x, b, IMP_VAR);
+        return;
+    case S_ON: case S_SIGNAL: case S_REVERT:
+        for (c = n->args; c; c = c->next)
+            if (c->op >= C_IO && c->x) imp_one(c->x, b, IMP_FILE);
+        if (n->y) imp_one(n->y, b, IMP_VAR);
+        return;
+    case S_OPEN: case S_CLOSE:
+        for (c = n->args; c; c = c->next) {
+            if (c->x) imp_one(c->x, b, IMP_FILE);
+            if (c->y) imp_one(c->y, b, IMP_VAR);
+            if (c->z) imp_one(c->z, b, IMP_VAR);
+            if (c->rep) imp_one(c->rep, b, IMP_VAR);
+        }
+        return;
+    case S_ALLOC:
+        for (c = n->args; c; c = c->next) {
+            imp_one(c, b, IMP_VAR);
+            if (c->y) imp_one(c->y, b, IMP_PTR);
+            if (c->rep) imp_one(c->rep, b, IMP_VAR);
+        }
+        return;
+    case S_PUT: case S_GET: case S_READ: case S_WRITE: case S_REWRITE: case S_DELETE:
+        if (n->x) imp_one(n->x, b, IMP_FILE);
+        if (n->y) imp_one(n->y, b, IMP_VAR);
+        if (n->z) imp_one(n->z, b, (n->k == S_READ) ? IMP_PTR : IMP_VAR);
+        if (n->rep) imp_one(n->rep, b, IMP_VAR);
+        if (n->cv) imp_one(n->cv, b, IMP_VAR);
+        if (n->wh) imp_one(n->wh, b, IMP_VAR);
+        imp_list(n->args, b);
+        return;
+    case E_FMT:
+        /* R(label)'s name in z is a FORMAT statement's label */
+        if (n->x) imp_one(n->x, b, IMP_VAR);
+        if (n->y) imp_one(n->y, b, IMP_VAR);
+        if (n->rep) imp_one(n->rep, b, IMP_VAR);
+        imp_list(n->args, b);
+        return;
+    case E_PAIR:
+        imp_list(n->args, b);
+        imp_list(n->y, b);       /* the format list */
+        return;
+    default:
+        if (n->x) imp_one(n->x, b, IMP_VAR);
+        if (n->y) imp_one(n->y, b, IMP_VAR);
+        if (n->z) imp_one(n->z, b, IMP_VAR);
+        if (n->rep) imp_one(n->rep, b, IMP_VAR);
+        if (n->wh) imp_one(n->wh, b, IMP_VAR);
+        if (n->un) imp_one(n->un, b, IMP_VAR);
+        if (n->cv) imp_one(n->cv, b, IMP_VAR);
+        imp_list(n->args, b);
+        imp_list(n->body, b);
+        if (n->els) imp_one(n->els, b, IMP_VAR);
+        return;
+    }
+}
+
+/* root: the external procedure or package, its block made */
+static void implicit_decls(Ast *root) {
+    if (pl_strict || !root->blk) return;
+    imp_outer = root->blk;
+    imp_one(root, root->blk, IMP_VAR);
 }

@@ -1,0 +1,36 @@
+ /* A LABEL ON END (G CH75, <ENDING>): A GO TO TO IT ENDS THE
+    GROUP OR BLOCK, OR GOES ON TO A DO'S NEXT ITERATION.  REFUSED
+    BEFORE 2026-12-03 (THE CBT TAPE'S PULL) */
+ ENDLBL: PROCEDURE OPTIONS(MAIN);
+    DECLARE (I, N) FIXED BINARY(15);
+    DECLARE S CHARACTER(20) VARYING;
+    S = '';
+    DO I = 1 TO 6;
+       IF MOD(I, 2) = 1 THEN GO TO NEXT;
+       S = S || 'E';
+ NEXT: END;
+    PUT SKIP LIST(S, I);
+    BEGIN;
+       N = 1;
+       IF N = 1 THEN GO TO OUT;
+       N = 99;
+ OUT: END;
+    PUT SKIP LIST(N);
+    DO I = 1 TO 3;
+       SELECT(I);
+          WHEN(1) DO; N = 10; GO TO SEND; END;
+          WHEN(2) N = 20;
+          OTHERWISE N = 30;
+ SEND:  END;
+       PUT SKIP LIST(I, N);
+    END;
+    CALL P(5);
+    CALL P(-5);
+    GO TO FIN;
+    PUT SKIP LIST('NOT HERE');
+ P: PROCEDURE(K);
+    DECLARE K FIXED BINARY(15);
+    IF K < 0 THEN GO TO PEND;
+    PUT SKIP LIST('P', K);
+ PEND: END P;
+ FIN: END ENDLBL;

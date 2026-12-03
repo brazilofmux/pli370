@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `37c68781` on 2026-12-03: its milestones P2
+the SLOW-32 tree's commit `61a1ad60` on 2026-12-03: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -107,6 +107,19 @@ the step to) and `tests/refuse/pliretc`, `pliretv` came with it.
 `tests/s370/asmcall`, `asmrc`, their routines in
 `tests/s370/lib/asmsub.asm`, and `tests/refuse/asmfunc`, `asmonly`,
 `asmopts` are this side's own.
+At `61a1ad60` (2026-12-03): a label on END (G CH75, `e308f162`);
+and implicit declaration, IBM's rule, beyond G with a warning
+(`07403107`): an undeclared name is the external procedure's,
+AUTOMATIC, by the DEFAULT statements and then I-N FIXED BINARY(15),
+else FLOAT DECIMAL(6); a FILE or a locator by its use, an IBM
+built-in's bare name the built-in.  Link names keep `#` and `@` here
+(pli spells them out on SLOW-32 alone).  At first the pass took
+INITIAL's `*` for a name, which this side found by two programs'
+assembler changing; fixed there first (`61a1ad60`), and a test's
+warnings are now held to its `NAME.warn`, or none, on both sides
+(`tools/check-asm.py` here).  `tests/p3/endlbl`, `tests/p9/implicit`,
+`hashname` and their `.warn`s came with it; the two p9 tests' DDs are
+this side's `.dd`.
 `ref/slow32/libpli.c`, the run time's reference, is at `37c68781`
 (`pli_retc`, `pli_retv`; at `cfdc90ed` `pli_bitput` and EXPONENT's
 `MF_` codes); before it at `6c282594`, and at `64e02e7b`
@@ -213,7 +226,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `37c68781`,
+The copied front end is byte-identical to its original at `61a1ad60`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -226,12 +239,12 @@ ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.
 494fdc34e2247fbb3757c056b4a723b5c7ddc31de763425b708beb7b0142dca5  src/pli_bits.h
 446119b6a8d8a8fe196111e68964034f3443dd8c6fe7d8e20185d3466fbfabde  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-7c95581712041237ec54e176aedb3c85534ca4457ea7c687d91a9d8b11231e4e  src/pli_lower.h
-ee3b569a5023179cf6442afaa8903b36cb4fcdea311cde0d6dd08befcebc2379  src/pli_parse.h
+8191dc53058e716e24138811eeeb23cd462410ad81ffe2f073a2a3a1f2673a0b  src/pli_lower.h
+259393c97c5dfd2112e5d50ab0eb454571340ba65fd7bb0743ccab0a0c7f3884  src/pli_parse.h
 5d3aae70fcdbd0b8fbef894182b5c7990965eeb5963306c7aeb07a871bde9241  src/pli_pp.h
 4f7cc43e2f5c4394ec606ecefd53695b076a6a22742699cfd2a7e1c9e665cbe6  src/pli_stmt.h
-d78ffc38c4f8f15f9ac08f56f759f629b157ab499fa543becd1dc1a7b479881b  src/pli_walk.h
-d09a99837c7c47bc45067aee5064abbea2662aa9e458106c82168463121b8137  src/pli.c
+05fb71c69b496814da552c07187ee9d21b700f78a1091eac67488d27305e546a  src/pli_walk.h
+3a0db2de2d4e17f196310437a3afb5630837b0813abf9a8bee4390bf74141bc4  src/pli.c
 ```
 
 To see what pli has changed since:

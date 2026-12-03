@@ -1,4 +1,4 @@
- /* EXPECT: is written NULL() or declared BUILTIN */
+ /* STRICT EXPECT: is written NULL() or declared BUILTIN */
  BN: PROCEDURE OPTIONS(MAIN);
     DECLARE P POINTER;
     P = NULL;

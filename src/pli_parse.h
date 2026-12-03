@@ -1319,6 +1319,10 @@ static Ast *p_stmt(void);
 /* statements up to the END that closes the group or block `owner`;
  * END's label, if any, must name it (G App. D.1.1: one END closes
  * one group) */
+/* set by p_body for the statement it reads next: a label may be on an
+ * END there (G CH75), and only there */
+static int p_end_label;
+
 static Ast *p_body(Ast *owner) {
     Ast *first;
     Ast *last;
@@ -1343,6 +1347,7 @@ static Ast *p_body(Ast *owner) {
             expect(T_SEMI, ";");
             return first;
         }
+        p_end_label = 1;
         s = p_stmt();
         if (!s) continue;
         if (last) last->next = s; else first = s;
@@ -1730,6 +1735,21 @@ static Ast *p_if(int line) {
     return s;
 }
 
+/* SELECT's END [label]; */
+static void p_select_end(Ast *s) {
+    if (is_kw("END")) {
+        adv();
+        if (tk() == T_ID) {
+            if (s->nlbl == 0 || strcmp(s->lbl[0], tk_s[tp]) != 0) p_error("END's label does not name this SELECT");
+            adv();
+        }
+        expect(T_SEMI, ";");
+    } else {
+        p_error("expected WHEN, OTHERWISE or END in SELECT");
+        skip_stmt();
+    }
+}
+
 static Ast *p_select(Ast *s) {
     /* SELECT [(e)]; WHEN(...) unit ... [OTHERWISE unit] END; */
     Ast *last;
@@ -1754,17 +1774,25 @@ static Ast *p_select(Ast *s) {
             s->hasargs = 1;
         } else break;
     }
-    if (is_kw("END")) {
-        adv();
-        if (tk() == T_ID) {
-            if (s->nlbl == 0 || strcmp(s->lbl[0], tk_s[tp]) != 0) p_error("END's label does not name this SELECT");
-            adv();
-        }
-        expect(T_SEMI, ";");
-    } else {
-        p_error("expected WHEN, OTHERWISE or END in SELECT");
-        skip_stmt();
+    if (tk() == T_ID && tk_at(tp + 1) == T_COLON && kw_at(tp + 2, "END")) {
+        /* G CH11, CH75: a label on the END.  It names a null statement
+         * after the SELECT, the two in a simple DO of their own: a GO TO
+         * to it leaves the SELECT, as one to its END does */
+        Ast *d;
+        Ast *n;
+        n = new_ast(S_NULL, tline());
+        n->lbl = malloc(sizeof(char *));
+        n->lbl[0] = tk_s[tp];
+        n->nlbl = 1;
+        adv(); adv();
+        d = new_ast(S_DO, s->line);
+        d->op = DO_SIMPLE;
+        d->body = s;
+        s->next = n;
+        p_select_end(s);
+        return d;
     }
+    p_select_end(s);
     return s;
 }
 
@@ -1942,7 +1970,10 @@ static Ast *p_stmt(void) {
     int line;
     int cpon;
     int cpoff;
+    int endok;
 
+    endok = p_end_label;
+    p_end_label = 0;
     /* labels (G CH23): one per statement in G, App. D.1.1 */
     lbl = NULL;
     nlbl = 0;
@@ -2001,7 +2032,13 @@ static Ast *p_stmt(void) {
     if ((cpon | cpoff) && !is_kw2("PROCEDURE", "PROC") && !is_kw("BEGIN") && !is_kw("PACKAGE"))
         pl_error_at(line, "a condition prefix is on a PROCEDURE, BEGIN or PACKAGE statement in Subset G (G CH2, CH3, CH16)");
     line = tline();
-    if (tk() == T_SEMI) {
+    if (nlbl && endok && is_kw("END")) {
+        /* G CH75: <ending> ::= [<statement-name>] <end-statement>.  The
+         * label names a null statement just before the END, which p_body
+         * reads next: a GO TO to it ends the group, or goes on to a DO's
+         * next iteration, as a GO TO to the END does */
+        s = new_ast(S_NULL, line);
+    } else if (tk() == T_SEMI) {
         adv();
         s = new_ast(S_NULL, line);
     } else if (tk() == T_PCT) {

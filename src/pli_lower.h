@@ -787,9 +787,9 @@ static int sym_addr(Sym *s) {
             init = (s->at && (s->at->has & AT_INIT)) || (s->ty.k == TK_STRUCT && struct_has_init(s)) ||
                    s->ty.k == TK_AREA;
             sprintf(nb, ".%d", ps_nglobals);
-            if (s->isext) s->link = s->name;      /* EXTERNAL: its own name, every compilation's */
+            if (s->isext) s->link = link_spelling(s->name);   /* EXTERNAL: its own name, every compilation's */
             else s->link = pl_strcat3(s->blk->proc ? s->blk->proc->blk->link : s->blk->link, ".",
-                                      pl_strcat3(s->name, nb, ""));
+                                      pl_strcat3(link_spelling(s->name), nb, ""));
             s->gname = g_add(s->link, sym_bytes(s));
             if (s->isext) {
                 /* defined here if INITIAL is here, else common: the
@@ -1718,6 +1718,13 @@ static Val ex_ref(Ast *e) {
                  * declared BUILTIN by its context; NULL alone is
                  * undeclared, NULL() or DECLARE NULL BUILTIN is not */
                 r = builtin(e, &done);
+                if (done && !pl_strict) {
+                    /* IBM's implicit declaration (beyond G): the
+                     * built-in, as implicit_decls leaves it */
+                    sprintf(m, "%s is not declared: the built-in, as IBM's compilers declare it implicitly (G 4.5.4: %s() or DECLARE %s BUILTIN)", e->s, e->s, e->s);
+                    pl_msg_at(e->line, "warning: ", m);
+                    return r;
+                }
                 if (done) sprintf(m, "%s is not declared: a built-in function is written %s() or declared BUILTIN (G 4.5.4)", e->s, e->s);
                 else sprintf(m, "%s is not declared (G App. D.5.2)", e->s);
                 w_error(m);

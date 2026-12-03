@@ -425,6 +425,7 @@ int main(int argc, char **argv) {
         pk = blk_make(root, pl_outer);
         units_in(root->body, pk);
     }
+    implicit_decls(root);
     if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
     uplevel_layout();
 

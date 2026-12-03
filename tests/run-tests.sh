@@ -64,6 +64,13 @@ for dn in "${names[@]}"; do
         report "$dn" 1 "compile: $(head -1 "$W/$n.cerr")"
         continue
     fi
+    # its warnings: those in NAME.warn, if there is one, else none
+    grep 'warning:' "$W/$n.cerr" | sed 's|^.*/||' > "$W/$n.warn"
+    if ! diff -q "$W/$n.warn" "${HERE}/$d/$n.warn" >/dev/null 2>&1 && \
+       { [ -f "$HERE/$d/$n.warn" ] || [ -s "$W/$n.warn" ]; }; then
+        report "$dn" 1 "warnings not as in $n.warn: $(diff "$HERE/$d/$n.warn" "$W/$n.warn" 2>/dev/null | head -2 | tr '\n' ' ')$(head -1 "$W/$n.warn")"
+        continue
+    fi
     # NAME.in, if there is one, is SYSIN; the program runs in the
     # scratch directory, where the datasets it makes are left
     inp=/dev/null; [ -f "$HERE/$d/$n.in" ] && inp="$HERE/$d/$n.in"

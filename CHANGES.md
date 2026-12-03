@@ -6,7 +6,12 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
-## Unreleased
+## 2026-12-03
+
+Subset G's built-ins complete, and what the CBT tape's programs use
+from IBM's PL/I: calls to assembler routines and system services,
+the return code, DEFAULT, GENERIC and implicit declaration.  The run
+time (PLIRT) changed: reinstall it with the compiler.
 
 - **DEFAULT.**  The front end is pli at `72293e95`, its P9b: the
   Optimizer's DEFAULT statement, beyond Subset G for the CBT tape's

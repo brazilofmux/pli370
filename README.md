@@ -24,11 +24,14 @@ and its CPU seconds, as fort370 is held to FORTRAN H.
 
 ## Where it stands
 
-**Released 2026-12-02.1** (`CHANGES.md`): the compiler and its run time
+**Released 2026-12-03** (`CHANGES.md`): the compiler and its run time
 for MVS 3.8j, on tape and as XMITs, with PLICLG and PLICC; record files
 on MVS's own data sets -- sequential, ISAM, BDAM as REGIONAL(1), and
-VSAM; IBM's preprocessor, beyond Subset G, for the CBT tape's
-programs; every test program held to PL/I (F) or the standard on MVS.  The
+VSAM; all of Subset G's built-ins; and beyond Subset G, for the CBT
+tape's programs, IBM's preprocessor, ENTRY OPTIONS(ASSEMBLER) calls to
+assembler routines and system services, PLIRETC, DEFAULT, GENERIC and
+implicit declaration; every test program held to PL/I (F) or the
+standard on MVS.  The
 host compiler, for compiling on another machine, is built for Linux,
 macOS and Windows by CI with each release.  The history below is how
 it got there.

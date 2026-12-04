@@ -1,0 +1,3 @@
+# a KSDS, KEYS(4 0) RECORDSIZE(16 16) REUSE, in the fixture catalog;
+# through the ISAM Interface Program, unblocked
+KD DSN=VSTEST.PLI370.ISU,AMP=('RECFM=F','OPTCD=L')

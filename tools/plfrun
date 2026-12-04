@@ -11,6 +11,11 @@
 # every | and || was an invalid character.  No ASCII byte arrives as
 # 0x4F; Latin-1 0xD7 does (measured: UNSPEC of each byte, 2026-12-01),
 # so the deck carries that for |.  ^ arrives as 0x5F, PL/I's NOT.
+#
+# The job runs as HERC01 (tk5-run fills in the password): RAKF lets a
+# job with no user no further than the system's own data sets, and a
+# VSAM cluster in the fixture catalog (tests/s370/vsamdef.jcl) is
+# refused at OPEN (IEC161I 040, catalog return code 56).
 set -eu
 export LC_ALL=C
 src=$1; inp=${2:-}
@@ -34,7 +39,7 @@ J
 {
 cat <<J
 //PLFRUN   JOB (1),'PLFRUN',CLASS=A,MSGCLASS=Z,MSGLEVEL=(1,1),
-//             REGION=4096K
+//             REGION=4096K,USER=HERC01,PASSWORD=@HERC01PW@
 //PL1L   EXEC  PGM=IEMAA,PARM='LOAD,NODECK'
 //SYSPRINT DD  SYSOUT=Z
 //SYSLIN   DD  DSNAME=&&LOADSET,DISP=(MOD,PASS),UNIT=SYSSQ,

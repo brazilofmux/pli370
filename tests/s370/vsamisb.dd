@@ -1,0 +1,3 @@
+# a KSDS, KEYS(4 1) RECORDSIZE(13 13) REUSE, in the fixture catalog;
+# through the ISAM Interface Program, blocked
+KB DSN=VSTEST.PLI370.ISB,AMP=('RECFM=FB','OPTCD=L')

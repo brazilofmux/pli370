@@ -1,0 +1,20 @@
+
+
+KEY [GGGG]                     53
+KEY [ZZZZ]                     52
+LOADED
+MMMM                                 2          SECOND
+KEY [QQQQ]                     51
+AFTER QQQQ                           2
+KEY [MMMM]                     52
+KEY [AAAA]                     51
+KEY [BBBB]                     51
+KEY [BBBB]                     51
+CCCC                                 5          ADDED
+MMMM                                 2          CHANGED
+ZZZZ                                 4          FOURTH
+KEY [GGGG]                     51
+SEQ KEY GGGG                         4          FOURTH
+NEXT                    CCCC                                 5          ADDED
+END
+

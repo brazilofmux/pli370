@@ -37,7 +37,9 @@ What differs:
   data set, still the SLOW-32 file's byte stream.  A RECORD file on a
   VSAM cluster, KEYED or not, is the cluster's, through
   runtime/plivsam.asm: a KSDS as INDEXED, an RRDS as REGIONAL(1), an
-  ESDS as a sequential data set.
+  ESDS as a sequential data set.  A KEYED file on a KSDS whose DD's
+  AMP gives RECFM F or FB is ISAM's instead, through plisam.asm and
+  MVS's ISAM Interface Program, as PL/I (F)'s INDEXED file has it.
 - INDEX is runtime/plistr.asm's PLIINDEX (S5): its C definition goes,
   its declaration stays, so the run time's C calls it too.
 - The C stack is 512K, not libc370's 256K: the PL/I stack is its
@@ -683,6 +685,8 @@ struct pli_iscb {
     char *kbuf;     /* the key, KEYLEN bytes */
     int cur;        /* SEQUENTIAL: GET gave a record, not deleted since */
     int eof;        /* SEQUENTIAL: GET came to the end */
+    char *lastk;    /* the load: the last key put */
+    int loaded;     /* the load has put a record */
 };
 int isam_op(struct pli_iscb *c, const char *dd, int mode) __asm__("PLIISOP");
 int isam_put(struct pli_iscb *c, const char *rec) __asm__("PLIISPUT");
@@ -733,7 +737,8 @@ static void *isam_open(const char *path, int a) {
     c->area = malloc((size_t)(c->blksize + c->keylen + c->lrecl + 64));
     c->wbuf = malloc((size_t)(c->keylen + c->lrecl + 24));
     c->kbuf = malloc((size_t)c->keylen + 1);
-    if (!c->area || !c->wbuf || !c->kbuf) { fprintf(stderr, "pli: no storage for a dataset\\n"); exit(1); }
+    c->lastk = malloc((size_t)c->keylen + 1);
+    if (!c->area || !c->wbuf || !c->kbuf || !c->lastk) { fprintf(stderr, "pli: no storage for a dataset\\n"); exit(1); }
     isam_new = c;
     return c;
 }
@@ -745,6 +750,7 @@ static void isam_close(struct pli_file *f) {
     free(c->area);
     free(c->wbuf);
     free(c->kbuf);
+    free(c->lastk);
     free(c);
     f->isam = NULL;
 }
@@ -855,6 +861,10 @@ static void isam_write(struct pli_file *f, const char *src, int n, const char *k
         if (!isam_fill(f, c->wbuf + (IS_BLOCKED(c) ? 0 : c->keylen), src, n, k, kn, line)) return;
         if (!IS_BLOCKED(c)) memcpy(c->wbuf, c->kbuf, (size_t)c->keylen);
         r = isam_put(c, c->wbuf);
+        /* out of sequence with the last key's own: a duplicate, as
+         * the ISAM Interface Program reports one on a KSDS */
+        if (r == 0x10080 && c->loaded && memcmp(c->kbuf, c->lastk, (size_t)c->keylen) == 0) r = 0x10040;
+        if (r == 0) { memcpy(c->lastk, c->kbuf, (size_t)c->keylen); c->loaded = 1; }
         if (r == 0x10080) { raise_io_key(f, IO_KEY, 53, line, k, kn, "the key is not after the last one"); return; }
         if (r == 0x10040) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
     } else if (c->mode == 5) {
@@ -1196,10 +1206,15 @@ static void *open_dataset(const char *title, int attrs) {
 static struct pli_vscb *vsam_new;
 static void *vsam_open(const char *path, int a);
 static void vsam_close(struct pli_file *f);
+static void *vsam_isam(const char *path, int a);
 
 static void *open_dataset(const char *title, int attrs) {
     title = dataset_path(title);
-    if ((attrs & F_RECORD) && (isam_orgof(title) & 0x0008)) return vsam_open(title, attrs);
+    if ((attrs & F_RECORD) && (isam_orgof(title) & 0x0008)) {
+        void *p;
+        p = (attrs & F_KEYED) ? vsam_isam(title, attrs) : NULL;
+        return p ? p : vsam_open(title, attrs);
+    }
 """)
 rep("""    f->bdam = bdam_new;
     bdam_new = NULL;
@@ -1313,6 +1328,25 @@ static void vsam_close(struct pli_file *f) {
     free(c->kbuf);
     free(c);
     f->vsam = NULL;
+}
+
+/* a KEYED file on a KSDS as an INDEXED data set: ISAM's macros, which
+ * OPEN gives the ISAM Interface Program, as a PL/I (F) program's
+ * INDEXED file has it on a KSDS (docs/PLAN.md, S4).  VSAM's OPEN
+ * first, for the cluster's kind and OUTPUT's reset; NULL when it is
+ * not a KSDS or ISAM's OPEN will not have it (F and FB only) */
+static void *vsam_isam(const char *path, int a) {
+    struct pli_vscb *c;
+    int kind;
+    c = vsam_open(path, a);
+    if (!c) return NULL;
+    vsam_new = NULL;
+    kind = c->kind;
+    vsam_cl(c);
+    free(c->area);
+    free(c->kbuf);
+    free(c);
+    return kind == VS_KSDS ? isam_open(path, a) : NULL;
 }
 
 /* the sequential OPTCD: SEQ, or for update UPD; ADR for an ESDS */

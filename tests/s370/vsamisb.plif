@@ -1,0 +1,24 @@
+
+
+KEY KB [CCCC]                  55
+AAAA                    [ AAAAMATCH   ]
+EE                      [ EE  SHORT   ]
+GGGG                    [ GGGGLONG    ]
+KKKK                    [ KKKKK       ]
+MMMM                    [ MMMMM       ]
+AFTER                   EE                      [ EE  SHORT   ]
+AFTER                   GGGG                    [ GGGGLONG    ]
+AFTER                   KKKK                    [ KKKKREWRITTE]
+AFTER                   MMMM                    [ MMMMM       ]
+KEY KB [DDDD]                  55
+DIRECT MMMM [ MMMMM       ]
+KR BBBB [ BBBBADDED   ]
+KEY KR [MMMM]                  51
+KEY KR [DDDD]                  51
+KR DDDD [ BBBBADDED   ]
+FINAL                   BBBB                    [ BBBBADDED   ]
+FINAL                   EE                      [ EE  SHORT   ]
+FINAL                   GGGG                    [ GGGGLONG    ]
+FINAL                   KKKK                    [ KKKKREWRITTE]
+END
+

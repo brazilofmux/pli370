@@ -474,9 +474,10 @@ entry for GET, PUT, ERASE and POINT, the RPL's OPTCD changed by MODCB
 only when a request needs another.  No exit list: VSAM returns R15
 and the RPL's feedback code to the request, which are tested there
 (cobc370's finding, which held).  PL/I (F) had no VSAM, so there is
-no oracle; the meanings follow the organizations (F) has, and where
-the later compilers' manuals settle a point (ONCODEs, ENVIRONMENT
-options) they may move.
+no oracle for VSAM's own access; the meanings follow the organizations
+(F) has, and where the later compilers' manuals settle a point
+(ONCODEs, ENVIRONMENT options) they may move.  The one oracle is an
+INDEXED file on a KSDS through the ISAM Interface Program, below.
 
 What MVS 3.8j does, measured on TK5 with an assembler probe:
 
@@ -514,6 +515,34 @@ So:
 `tests/s370/vsamk.pli`, `vsamr.pli` and `vsame.pli` hold these, their
 answers MVS's (`.exp370`), checked by reading; their clusters are
 `tests/s370/vsamdef.jcl`'s, in a user catalog of their own.
+
+*INDEXED on a KSDS.*  MVS's ISAM Interface Program takes ISAM's macros
+on a VSAM KSDS: OPEN of an ISAM DCB on a cluster's DD gives it.  So a
+PL/I (F) program's INDEXED file runs on a KSDS by its DD alone, and
+that is an oracle (a suggestion on the H390-MVS list, measured
+2026-12-03): `isam.pli` and `isamb.pli` under PL/I (F), on
+fresh KSDSs, print what they print on ISAM, byte for byte.  The DD
+gives the record format, `AMP=('RECFM=F','OPTCD=L')` or `FB`, the
+interface taking KEYLEN, RKP and LRECL from the cluster; unblocked
+(RKP 0, the key apart), the cluster's record is the key and then the
+data (KEYS(4 0) RECORDSIZE(16 16) for a 12-byte record).  Without
+RECFM in the AMP, the interface makes the DCB RECFM=V, LRECL and RKP
+four more than the cluster's.
+
+pli370 does the same: a KEYED file whose DD is a KSDS is opened with
+VSAM first (its kind; OUTPUT's reset), closed, and opened again
+through `plisam`, which then is the interface's; when that OPEN gives
+a RECFM other than F or FB (no AMP RECFM), the file is VSAM's
+directly, as above.  Two things the interface does that ISAM does not,
+both measured: BISAM READ K sets DECBEXC1 X'02', an overflow record,
+which is not an error (plisam had taken it for one); and the load
+reports a duplicate key as out of sequence (DCBEXCD1 X'80', not
+X'40'), which the run time tells apart by the last key put, as PL/I
+(F)'s answer (KEY 52) shows it does.  `tests/s370/vsamisu.pli` and
+`vsamisb.pli` hold these, their answers PL/I (F)'s on the KSDS
+(`.plif`, the same as `isam.plif` and `isamb.plif`), made on fresh
+clusters; pli370's OUTPUT resets them (REUSE) for each run.  What
+PL/I (F)'s load does on a cluster that is not empty is not measured.
 
 *Margins.*  A card's columns 73-80 are sequence numbers on MVS, and
 PL/I (F) reads 2-72 (its MARGINS(2,72)).  PLI370 on MVS reads columns

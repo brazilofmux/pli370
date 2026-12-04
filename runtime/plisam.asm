@@ -47,6 +47,11 @@
 * - READ K finds a record deleted (OPTCD=L, X'FF' first) still; a
 *   scan skips it; WRITE KN of its key replaces it.
 * - A scan opened needs SETL B before its first GET.
+* - DECBEXC1 X'02' says only that the record is an overflow record:
+*   not an error.  The ISAM Interface Program, ISAM's macros on a
+*   VSAM KSDS, sets it on READ K's records; and in a load it reports
+*   a duplicate key as out of sequence (DCBEXCD1 X'80', not X'40'),
+*   which the run time tells apart by the last key.
 *
 * Not reentrant: one module's save area and SYNAD flag, as the run
 * time is.  Each file's DECB is its own, in its CB.
@@ -309,7 +314,9 @@ BISAM    DS    0H
          WAIT  ECB=(4)
          SR    15,15
          ICM   15,3,CBDECB+24        DECBEXC1, DECBEXC2
-         N     15,=X'0000FFFE'       not X'01': the last was READ KU
+         N     15,=X'0000FDFE'       not EXC1 X'02', an overflow
+*                                    record; nor EXC2 X'01', the last
+*                                    was READ KU: neither an error
          BZR   10
          A     15,=X'00010000'
          BR    10

@@ -6,6 +6,22 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
+## Unreleased
+
+The run time (PLIRT) changed: reinstall it with the compiler.
+
+- **INDEXED files on VSAM, as PL/I (F) had them.**  A KEYED file whose
+  DD is a KSDS with `AMP=('RECFM=F')` or `('RECFM=FB')` goes through
+  ISAM's macros, which OPEN gives to MVS's ISAM Interface Program: an
+  INDEXED program moves from ISAM to VSAM by its DD alone, and does
+  there what PL/I (F)'s does (`tests/s370/vsamisu.pli`, `vsamisb.pli`,
+  held to PL/I (F)'s own runs on a KSDS).  Without the AMP, a KSDS is
+  VSAM's directly, as before.
+- **ISAM:** a DIRECT READ of a record in an overflow area no longer
+  raises TRANSMIT (BISAM's "overflow record" flag is not an error).
+- **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the
+  test catalog's VSAM clusters.
+
 ## 2026-12-03
 
 Subset G's built-ins complete, and what the CBT tape's programs use

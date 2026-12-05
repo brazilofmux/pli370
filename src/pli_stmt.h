@@ -2435,6 +2435,11 @@ static void edit_put_value(int f, Val x) {
         push_dbl(args, tags, &na, lo, hi);
         args[na] = iconst(ty_conv_flt(x.t, 0).p); tags[na] = 0; na++;
         call_t("pli_eout_flt", na, args, tags, NULL);
+    } else if (x.t.k == TK_FIXDEC && x.picn > 0) {
+        int a[6];
+        a[0] = f; a[1] = ecx->fm; a[2] = dec_addr(&x); a[3] = ddesc(x.t);
+        a[4] = x.pica; a[5] = iconst(x.picn);
+        call_n("pli_eout_pic", 6, a);
     } else if (x.t.k == TK_FIXDEC) call4("pli_eout_dec", f, ecx->fm, dec_addr(&x), ddesc(x.t));
     else if (ty_fixed(x.t)) {
         int a[5];

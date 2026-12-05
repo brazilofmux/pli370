@@ -20,6 +20,11 @@ The run time (PLIRT) changed: reinstall it with the compiler.
 - **SYSIN declared RECORD.**  The front end is pli at `5b145386`: a
   SYSIN declared `FILE RECORD INPUT` is a record file of cards, as in
   PL/I (F), where it had stayed a stream file.
+- **Pictures as character strings.**  The front end is pli at
+  `9d9839b7`: a pictured value assigned or converted to CHARACTER, or
+  written with A format, or used as a KEY or KEYFROM, is its
+  characters (`PICTURE '9999'` holding 2 is `'0002'`), as in PL/I (F),
+  where it had been the number's conversion (`'      2'`).
 - **ISAM:** a DIRECT READ of a record in an overflow area no longer
   raises TRANSMIT (BISAM's "overflow record" flag is not an error).
 - **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the

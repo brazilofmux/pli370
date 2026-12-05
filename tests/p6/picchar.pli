@@ -1,0 +1,56 @@
+ /* A pictured value as a character string is its characters (G 9.6.2;
+    CONVERT-TO-CHARACTER Case 4): K PICTURE '9999' holding 2 is '0002',
+    J PICTURE 'ZZZ9V.99' holding 3.5 is '   3.50'.  They were the
+    FIXED DECIMAL value's ('      2', LENGTH 7), and KEYFROM(K) made
+    every key the same.  An arithmetic value made from a picture is a
+    number again: +K, K + 0, DECIMAL(K). */
+ PICCHAR: PROCEDURE OPTIONS(MAIN);
+    DECLARE (ONCODE, CHARACTER, DECIMAL, LENGTH) BUILTIN;
+    DECLARE C CHARACTER(8), V CHARACTER(20) VARYING;
+    DECLARE K PICTURE '9999', J PICTURE 'ZZZ9V.99';
+    DECLARE KA(3) PICTURE '999';
+    DECLARE 1 S, 2 P PICTURE '99', 2 Q CHARACTER(2);
+    DECLARE KD FILE RECORD KEYED;
+    DECLARE R CHARACTER(7);
+    DECLARE I FIXED BINARY(15);
+    K = 2; J = 3.5;
+    C = K; PUT SKIP EDIT('[', C, ']') (A, A, A);
+    V = K; PUT SKIP EDIT('[', V, '] ', LENGTH(V)) (A, A, A, F(2));
+    V = J; PUT SKIP EDIT('[', V, '] ', LENGTH(V)) (A, A, A, F(2));
+    PUT SKIP EDIT('[', K, '][', J, ']') (A, A, A, A, A);
+    PUT SKIP EDIT('[', K, '][', J, ']') (A, F(5), A, F(6,2), A);
+    PUT SKIP LIST(K, J);
+    V = CHARACTER(K); PUT SKIP EDIT('[', V, ']') (A, A, A);
+    V = (K); PUT SKIP EDIT('[', V, ']') (A, A, A);
+    V = +K; PUT SKIP EDIT('[', V, ']') (A, A, A);
+    V = K + 0; PUT SKIP EDIT('[', V, ']') (A, A, A);
+    V = DECIMAL(K); PUT SKIP EDIT('[', V, ']') (A, A, A);
+    KA(2) = 7; S.P = 5; S.Q = 'XY';
+    V = KA(2); PUT SKIP EDIT('[', V, ']') (A, A, A);
+    V = S.P; PUT SKIP EDIT('[', V, ']') (A, A, A);
+    CALL SHOW(K);
+    PUT SKIP EDIT('[', RET(J), ']') (A, A, A);
+    OPEN FILE(KD) DIRECT OUTPUT TITLE('PICKEY.DAT');
+    DO I = 1 TO 3;
+       K = I * 10;
+       R = 'REC' || CHARACTER(K);
+       WRITE FILE(KD) FROM(R) KEYFROM(K);
+    END;
+    CLOSE FILE(KD);
+    ON KEY(KD) PUT SKIP LIST('KEY', ONCODE);
+    OPEN FILE(KD) DIRECT INPUT TITLE('PICKEY.DAT');
+    K = 20;
+    READ FILE(KD) INTO(R) KEY(K);
+    PUT SKIP EDIT(R) (A);
+    READ FILE(KD) INTO(R) KEY('0030');
+    PUT SKIP EDIT(R) (A);
+    CLOSE FILE(KD);
+ SHOW: PROCEDURE(X);
+    DECLARE X CHARACTER(*);
+    PUT SKIP EDIT('[', X, '] ', LENGTH(X)) (A, A, A, F(2));
+ END SHOW;
+ RET: PROCEDURE(Y) RETURNS(CHARACTER(9) VARYING);
+    DECLARE Y PICTURE 'ZZZ9V.99';
+    RETURN(Y);
+ END RET;
+ END PICCHAR;

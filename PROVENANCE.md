@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `5b145386` on 2026-12-04: its milestones P2
+the SLOW-32 tree's commit `9d9839b7` on 2026-12-04: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -128,8 +128,17 @@ SYSIN as a RECORD file on standard input is read a card a line,
 blanks to 80 (`card_load`), which on MVS is an untitled SYSIN's too.
 `tests/p6/sysinrec` came with it, and at `1ebc7075` its PL/I (F)
 answer, this side's run (`.plif`, and p6's ORACLE-NOTES line).
-`ref/slow32/libpli.c`, the run time's reference, is at `5b145386`
-(`pli_file_std`, `card_load`); before it at `37c68781`
+At `9d9839b7` (2026-12-04): a pictured value converted to a character
+string is its characters (X3.74 9.6.1.5 Case 4), where it had been the
+number's conversion -- found on this side by KEYFROM of a PICTURE
+key, PL/I (F) the oracle; A and L format of a picture through a new
+run-time entry, `pli_eout_pic` (here `PLIEOPIC`).  `tests/p6/picchar`
+came with it; its keyed data set's DD is this side's `.dd`.  Its tests
+at `1721dd4a`: p2/strbif's `.plif` single-spaced, as PL/I (F) prints
+it (this side's run).
+`ref/slow32/libpli.c`, the run time's reference, is at `9d9839b7`
+(`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
+`card_load`); before it at `37c68781`
 (`pli_retc`, `pli_retv`; at `cfdc90ed` `pli_bitput` and EXPONENT's
 `MF_` codes); before it at `6c282594`, and at `64e02e7b`
 (after `e285ba9f`, 0**0 is 0, G 9.4.2.15 Case 2.2; then FIXEDOVERFLOW
@@ -235,7 +244,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `5b145386`,
+The copied front end is byte-identical to its original at `9d9839b7`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -248,10 +257,10 @@ ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.
 494fdc34e2247fbb3757c056b4a723b5c7ddc31de763425b708beb7b0142dca5  src/pli_bits.h
 446119b6a8d8a8fe196111e68964034f3443dd8c6fe7d8e20185d3466fbfabde  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-8191dc53058e716e24138811eeeb23cd462410ad81ffe2f073a2a3a1f2673a0b  src/pli_lower.h
+a1d9e99c25c33a4f0b1005c82d78883a4f7f4802bd7e16228070c8d4065dccab  src/pli_lower.h
 259393c97c5dfd2112e5d50ab0eb454571340ba65fd7bb0743ccab0a0c7f3884  src/pli_parse.h
 5d3aae70fcdbd0b8fbef894182b5c7990965eeb5963306c7aeb07a871bde9241  src/pli_pp.h
-cb394f9087e4d8b41571afa7b3155f9e65ff30b2407c05e7e3fe3823ef4e56c0  src/pli_stmt.h
+4e4bbec1d0034729777be8c8a6859cc9105eaedb8597c32422f6d722854a76aa  src/pli_stmt.h
 05fb71c69b496814da552c07187ee9d21b700f78a1091eac67488d27305e546a  src/pli_walk.h
 3a0db2de2d4e17f196310437a3afb5630837b0813abf9a8bee4390bf74141bc4  src/pli.c
 ```

@@ -2713,6 +2713,18 @@ void pli_eout_dec(struct pli_file *f, int *fm, const unsigned char *a, int ad) {
     eout(f, fm, &x, c, n, b, num_bits(&x, (p * 332 + 99) / 100, b), 0, 0, p);
 }
 
+/* a pictured value: its FIXED DECIMAL value a for F, E, P and B, and
+ * for A and L its characters pc (CONVERT-TO-CHARACTER Case 4) -- they
+ * were the decimal value's, '      2' for PICTURE '9999' */
+void pli_eout_pic(struct pli_file *f, int *fm, const unsigned char *a, int ad, const char *pc, int pn) {
+    Dec x;
+    char b[64];
+    int p;
+    dec_unpack(&x, a, ad);
+    p = ad & 255;
+    eout(f, fm, &x, pc, pn, b, num_bits(&x, (p * 332 + 99) / 100, b), 0, 0, p);
+}
+
 void pli_eout_flt(struct pli_file *f, int *fm, double v, int pd) {
     Dec x;
     char c[64];

@@ -157,7 +157,7 @@ by KEYFROM(K): every key came out blank, so the second record of a KSDS
 load raised KEY 53 (VSAM) or 52 (INDEXED), where PL/I (F) loaded 612.
 Reported to pli, which fixed it at `9d9839b7` (a new run-time entry,
 `pli_eout_pic`, for A and L format of a picture) with
-`tests/p6/picchar`; pli370 takes it at its next pull.  pli still
+`tests/p6/picchar`; taken here with it (`PLIEOPIC`).  pli still
 refuses `K || J`: Subset G's string operators take character strings,
 and a picture is arithmetic there (G App. D.7.2), where PL/I (F)
 accepts it and prints `0002   3.50`.  Following PL/I (F) there would be

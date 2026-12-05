@@ -209,6 +209,7 @@ static char *s370_rt_map[] = {
     "pli_eout_flt",      "PLIEOFLT",
     "pli_eout_char",     "PLIEOCHR",
     "pli_eout_bits",     "PLIEOBIT",
+    "pli_eout_pic",      "PLIEOPIC",
     "pli_fmt_ctl",       "PLIFMTC",
     "pli_ein",           "PLIEIN",
     /* PICTURE variables (pli's P5c) */

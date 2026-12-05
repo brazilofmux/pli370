@@ -36,6 +36,11 @@ typedef struct {
     int mem;    /* a bit string in memory (else BIT(1) as 0 or 1) */
     int isk;    /* a constant, known now: kv */
     long long kv;   /* its value, scaled by t.q */
+    int pica;   /* a pictured variable's value: the address of its
+                 * characters, which are its value as a character string
+                 * (G 9.6.2, CONVERT-TO-CHARACTER Case 4).  Only a
+                 * reference to the variable has it (ex_ref). */
+    int picn;   /* and their number; 0: not one (a HIR value can be 0) */
 } Val;
 
 /* pli_dec's operations (runtime/libpli.c) */
@@ -1677,7 +1682,25 @@ static Sym *generic_pick(Sym *g, Ast *ref) {
     return NULL;
 }
 
+/* set by ex_ref_val's variable path, last: the value it returns is a
+ * pictured variable's (a built-in or a call on such a reference gives a
+ * value of its own, and must not keep the characters) */
+static int ex_ref_picvar;
+
+static Val ex_ref_val(Ast *e);
+
 static Val ex_ref(Ast *e) {
+    Val r;
+    int mine;
+    ex_ref_picvar = 0;
+    r = ex_ref_val(e);
+    mine = ex_ref_picvar;
+    ex_ref_picvar = 0;
+    if (!mine) { r.pica = 0; r.picn = 0; }
+    return r;
+}
+
+static Val ex_ref_val(Ast *e) {
     Sym *s;
     int addr;
     PTy t;
@@ -1782,6 +1805,14 @@ static Val ex_ref(Ast *e) {
         return v_bad();
     }
     sym_fresh(s);
+    if (t.k == TK_PIC) {
+        Val r;
+        r = load_at(addr, t, s);
+        r.pica = addr;
+        r.picn = ty_bytes(t);
+        ex_ref_picvar = 1;
+        return r;
+    }
     return load_at(addr, t, s);
 }
 
@@ -1843,6 +1874,19 @@ static Val to_char_val(Val x) {
     Val r;
     PTy d;
     int buf;
+    if (x.picn > 0) {
+        /* a pictured variable: its characters (CONVERT-TO-CHARACTER
+         * Case 4), copied -- an argument's dummy, say, is not the
+         * variable.  They were its FIXED DECIMAL value's: C = K, K
+         * PICTURE '9999', gave '      2', and KEYFROM(K) blanks. */
+        buf = char_temp(x.picn);
+        call3("memmove", buf, x.pica, iconst(x.picn));
+        memset(&r, 0, sizeof(r));
+        r.v = buf;
+        r.t = ty_char(x.picn, 0);
+        r.len = iconst(x.picn);
+        return r;
+    }
     if (ty_float(x.t)) return flt_to_char(x);
     if (x.t.k == TK_BIT) return bit_to_char(x);
     d = x.t.k == TK_FIXBIN ? ty_conv_fixed(x.t, TK_FIXDEC) : x.t;
@@ -2066,6 +2110,8 @@ static Val ex(Ast *e) {
         }
         if (!need_arith(x, e->op == T_MINUS ? "prefix -" : "prefix +")) return v_bad();
         if (e->op == T_MINUS) return ex_neg(x);
+        x.pica = 0;         /* +K is K's arithmetic value */
+        x.picn = 0;
         return x;
     case E_BIN:
         if (e->op == T_ANDTHEN || e->op == T_ORELSE) return ex_shortcircuit(e);

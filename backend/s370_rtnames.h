@@ -231,6 +231,17 @@ static char *s370_rt_map[] = {
     "pli_rewrite",       "PLIREWRT",
     "pli_delete",        "PLIDELET",
     "pli_onkey",         "PLIONKEY",
+    /* pli's P10: STRINGRANGE; PUT DATA and GET DATA */
+    "pli_strg",          "PLISTRG",
+    "pli_put_data",      "PLIPDATA",
+    "pli_put_data_name", "PLIPDNAM",
+    "pli_put_data_pic",  "PLIPDPIC",
+    "pli_put_data_end",  "PLIPDEND",
+    "pli_get_data_name", "PLIGDNAM",
+    "pli_gd_is",         "PLIGDIS",
+    "pli_gd_sub",        "PLIGDSUB",
+    "pli_gd_noname",     "PLIGDNON",
+    "pli_datafield",     "PLIDATAF",
     /* pli370: non-local GO TO (pli's P3g): libc370's, whose setjmp is
      * the macro for __setj */
     "setjmp",            "@@SETJ",

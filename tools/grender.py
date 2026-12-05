@@ -13,7 +13,8 @@ compare byte for byte:
 
 1. the comments out: each "pli: " line, and the empty line after it if
    there is one -- SYSPRINT's line mark, which comes after the comment
-   when the comment was written in the middle of SYSPRINT's line;
+   when the comment was written in the middle of SYSPRINT's line (not
+   before SYSPRINT has written anything: its column is 0 then);
 2. the stream into records as port.py makes them: a line ends at a
    linemark or a carriage return, an empty line a pagemark ends is
    not written, and each record's carriage control is what came
@@ -37,7 +38,9 @@ for l in lines:
     if l.startswith('pli: '):
         skip = True
         continue
-    if skip and l == '':
+    # (but before any of SYSPRINT's output its column is 0: no line
+    # end came before the comment, and the empty line is SYSPRINT's)
+    if skip and l == '' and keep:
         skip = False
         continue
     skip = False

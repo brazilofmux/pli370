@@ -1,0 +1,27 @@
+ PDATA: PROC OPTIONS(MAIN);
+    /* PUT DATA: NAME= value, qualified names with the subscripts at
+       the right, arrays and structures element by element, ; last */
+    DCL A FIXED BIN(15), B FLOAT DEC(6), C CHAR(5), D BIT(3);
+    DCL X(2,3) FIXED BIN(15), (I, J) FIXED BIN(15);
+    DCL 1 S, 2 P FIXED DEC(5,2), 2 Q(2) CHAR(2),
+          2 R, 3 T FIXED BIN(15);
+    DCL 1 Y(2), 2 U FIXED BIN(15), 2 V CHAR(1);
+    DCL K PIC '999V.99';
+    A = 5; B = 2.5; C = 'IT''S'; D = '101'B;
+    DO I = 1 TO 2;
+       DO J = 1 TO 3;
+          X(I, J) = I * 10 + J;
+       END;
+    END;
+    S.P = 12.34; S.Q(1) = 'AB'; S.Q(2) = 'CD'; T = 7;
+    Y(1).U = 1; Y(1).V = 'Q'; Y(2).U = 2; Y(2).V = 'R';
+    K = 123.45;
+    PUT DATA(A, B, C, D);
+    PUT SKIP DATA(X);
+    PUT SKIP DATA(S);
+    PUT SKIP DATA(Y(2), X(I - 1, 2));
+    PUT SKIP DATA((X(1, J) DO J = 1 TO 3));
+    PUT SKIP DATA(K, T);
+    PUT SKIP DATA(Y);
+    PUT SKIP LIST('END');
+ END PDATA;

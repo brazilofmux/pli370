@@ -1,4 +1,4 @@
- /* EXPECT: a condition prefix is on a PROCEDURE, BEGIN or PACKAGE */
+ /* STRICT EXPECT: a condition prefix is on a PROCEDURE, BEGIN */
  PS: PROCEDURE OPTIONS(MAIN);
     DECLARE I FIXED BINARY(31);
     (SIZE): I = 1;

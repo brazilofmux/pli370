@@ -1,0 +1,8 @@
+ STRGSYS: PROC OPTIONS(MAIN);
+    /* STRINGRANGE without an ON-unit: a comment, then on */
+    DCL S CHAR(4), (I, J) FIXED BIN(31);
+    S = 'WXYZ';
+    I = 3; J = 5;
+ (STRG): PUT SKIP LIST('/' || SUBSTR(S, I, J) || '/');
+    PUT SKIP LIST('ON');
+ END STRGSYS;

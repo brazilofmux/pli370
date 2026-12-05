@@ -1,0 +1,26 @@
+ STRZ: PROC OPTIONS(MAIN);
+    /* STRINGSIZE: a string assigned to a shorter target, cut after
+       the ON-unit, ONCODE 150 */
+    DCL ONCODE BUILTIN;
+    DCL C CHAR(3), V CHAR(3) VARYING, B BIT(2), S CHAR(6);
+    DCL N FIXED BIN(31);
+    N = 0;
+    ON STRINGSIZE BEGIN;
+       N = N + 1;
+       PUT SKIP LIST('STRINGSIZE', ONCODE, N);
+    END;
+ (STRZ): BEGIN;
+    C = 'ABCDE';
+    V = 'VWXYZ';
+    B = '101'B;
+    PUT SKIP LIST(C, V, B);
+    C = 'AB';
+    V = 'XYZ';
+    PUT SKIP LIST(C, V, N);
+    S = 'ABCDEF';
+    SUBSTR(S, 2, 2) = 'PQR';
+    PUT SKIP LIST(S, N);
+ END;
+    C = 'LMNOP';
+    PUT SKIP LIST(C, N);
+ END STRZ;

@@ -1,0 +1,18 @@
+# p10's oracle: PL/I (F) on TK5 (pli370 runs the decks), for the
+# conditions it has -- SUBSCRIPTRANGE and STRINGRANGE.  STRINGSIZE is
+# the Optimizer's (F has none), and prefix.pli uses IBM's PREFIX compiler
+# option, so neither has a .plif.  A line names a NAME.plif whose words
+# differ from NAME.expected, and why.  The sources keep to F's
+# language: REPEAT and UNTIL (the Optimizer's) are in dospec2.pli, and
+# a prefix comes before a label (F ignores one after it, IEM0116I).
+# F wants a variable in GET STRING (IEM1837I), so gdata reads one;
+# G takes an expression.  gdatasub has no .plif: a known array's
+# name with subscripts of the wrong number or out of bounds is NAME's
+# in pli, as PL/I for MVS & VM has it, and ERROR in F (IHE026I,
+# "INVALID ARRAY DATUM"), whose book speaks only of names without a
+# counterpart.  F's DATAFIELD is the field as read through its
+# delimiter, Z= 'ABC', -- pli's since this batch.
+
+subrgerr.plif F goes on after a normal return from SUBSCRIPTRANGE's ON-unit (NOT REACHED, then OUT); its book leaves the reference undefined.  pli raises ERROR there, as PL/I for MVS & VM and Enterprise do (docs/plans/pli.md: the standard, then IBM; impl.md, Beyond G).
+strgsys.plif F's message for STRINGRANGE without an ON-unit is IHE350I on SYSPRINT, with the offset from the entry point; pli's comment is on stderr, as for every condition.  Both then go on with the revised SUBSTR: /YZ/ and ON alike.
+gdatasys.plif F's message for NAME without an ON-unit is IHE100I ("UNRECOGNISABLE DATA NAME") on SYSPRINT, with the offset from the entry point; pli's comment is on stderr, as for every condition.  Both skip Q=2 and go on: 1 3 alike.

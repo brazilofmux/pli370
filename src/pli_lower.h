@@ -202,15 +202,29 @@ static int wl_line;     /* the line being lowered */
 #endif
 
 /* is computational condition k enabled here (G 6.5.1.2): the nearest
- * prefix that names it, block by block outward; SIZE alone is
- * disabled when none does */
+ * prefix that names it, block by block outward; SIZE is disabled when
+ * none does, and so are IBM's checkout conditions (SUBSCRIPTRANGE,
+ * STRINGRANGE, STRINGSIZE), which --prefix enables everywhere */
+static int pl_prefix_on;    /* --prefix: conditions enabled outside every prefix */
+static int st_on, st_off;   /* the prefix of the statement being lowered (beyond G) */
 static int cond_enabled(int k) {
     Blk *b;
+    if (st_on & (1 << k)) return 1;
+    if (st_off & (1 << k)) return 0;
     for (b = cur_env; b; b = b->up) {
         if (b->cpon & (1 << k)) return 1;
         if (b->cpoff & (1 << k)) return 0;
     }
-    return k != C_SIZE;
+    if (pl_prefix_on & (1 << k)) return 1;
+    return k != C_SIZE && k != C_SUBSCRIPTRANGE && k != C_STRINGRANGE && k != C_STRINGSIZE;
+}
+
+/* STRINGSIZE (beyond G): a string of slen characters or bits assigned
+ * to a target whose maximum is dlen, the rest cut after the ON-unit */
+static void raise_if(int cond, int k, int c);
+static int bin(int op, int a, int b);
+static void strz_check(int slen, int dlen) {
+    if (cond_enabled(C_STRINGSIZE)) raise_if(bin(HI_SGT, slen, dlen), C_STRINGSIZE, 150);
 }
 
 /* raise condition k with ONCODE c here: the run time's pli_raise */
@@ -1026,8 +1040,13 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
             /* a BIT(*) parameter: its length the caller's */
             if (x.t.k != TK_BIT) x = to_bits(x);
             x = bit_mem(x);
+            strz_check(x.len, s ? s->lenv : iconst(0));
             call4("pli_bitmove", addr, s ? s->lenv : iconst(0), x.v, x.len);
             return;
+        }
+        if (cond_enabled(C_STRINGSIZE)) {
+            if (x.t.k != TK_BIT) x = to_bits(x);
+            if (x.mem) strz_check(x.len, iconst(t.len));
         }
         bit_store(addr, t, x);
         return;
@@ -1088,6 +1107,7 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
                 return;
             }
         }
+        strz_check(x.len, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len));
         if (t.var) call4("pli_vmove", addr, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len), x.v, x.len);
         else call4("pli_cmove", addr, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len), x.v, x.len);
         return;
@@ -1526,6 +1546,10 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
             k = k + 1;
             if (!need_arith(x, "a subscript")) continue;
             t = bin(HI_SUB, to_int(x), dim_lo(L, d));
+            if (cond_enabled(C_SUBSCRIPTRANGE))
+                /* SUBSCRIPTRANGE (beyond G): t - lo not below the extent,
+                 * unsigned; the ON-unit's normal return is ERROR */
+                raise_if(bin(HI_XOR, bin(HI_SLTU, t, dim_ext(L, d)), iconst(1)), C_SUBSCRIPTRANGE, 520);
             t = vmul(t, strides[d]);
             addr = hi_emit(HI_ADD, TY_INT, addr, t, 0, NULL);
         }
@@ -2091,6 +2115,7 @@ static Val ex(Ast *e) {
     wl_line = e->line;
     switch (e->k) {
     case E_NUM: return ex_num(e);
+    case E_HV: return v_arith(e->len, ty_fixbin(31));
     case E_STR: {
         Val r;
         memset(&r, 0, sizeof(r));

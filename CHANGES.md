@@ -25,6 +25,13 @@ The run time (PLIRT) changed: reinstall it with the compiler.
   written with A format, or used as a KEY or KEYFROM, is its
   characters (`PICTURE '9999'` holding 2 is `'0002'`), as in PL/I (F),
   where it had been the number's conversion (`'      2'`).
+- **Beyond G: IBM's checkout conditions, PUT DATA and GET DATA.**  The
+  front end is pli at `99d6a8b4` (its P10 so far): SUBSCRIPTRANGE,
+  STRINGRANGE and STRINGSIZE, enabled by a condition prefix on a
+  statement or by the host compiler's `--prefix=` (IBM's PREFIX option;
+  not yet in PLI370's PARM on MVS); DO with several specifications;
+  SIGNAL of a disabled condition does nothing; PUT DATA, GET DATA, the
+  NAME condition and DATAFIELD, held to PL/I (F)'s runs.
 - **ISAM:** a DIRECT READ of a record in an overflow area no longer
   raises TRANSMIT (BISAM's "overflow record" flag is not an error).
 - **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the

@@ -1,0 +1,7 @@
+ /* STRICT EXPECT: a DO with several specifications is not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BIN(15);
+    DO I = 1 TO 2, 5;
+       PUT LIST(I);
+    END;
+ END R;

@@ -45,6 +45,11 @@ for src in "$T"/p[0-9]*/*.pli "$T"/s370/*.pli; do
     if [ ! -f "$d/$n.exp370" ] && [ ! -f "$d/$n.plif" ] && [ ! -f "$d/$n.expected" ]; then
         skip=$((skip + 1)); continue
     fi
+    # CLG=1: PLI370's PARM takes MARGINS(m,n) but not IBM's PREFIX
+    # option, so a test that needs it (/* PREFIX: c,... */) is skipped
+    if [ "${CLG:-0}" = 1 ] && head -1 "$src" | grep -q 'PREFIX: '; then
+        skip=$((skip + 1)); continue
+    fi
     # NAME.in: its SYSIN, as pli's run-tests.sh gives it
     if [ -f "$d/$n.in" ]; then run+=("$src:$d/$n.in"); else run+=("$src"); fi
 done
@@ -84,9 +89,12 @@ for arg in "${run[@]}"; do
     [ -f "$d/$n.rc" ] && wantrc="cond $(printf '%04d' "$(cat "$d/$n.rc")")"
     if [ -f "$d/$n.expected" ] && grep -q '^pli: ' "$d/$n.expected"; then
         case "$rc" in "cond 0000"|"cond 0001") wantrc="$rc" ;; esac
-        grep '^pli: ' "$d/$n.expected" > "$OUT/$n.terr"
-        if ! cmp -s "$OUT/$n.terr" "$OUT/$N.SYSTERM"; then
-            echo "FAIL $n (SYSTERM)"; diff "$OUT/$n.terr" "$OUT/$N.SYSTERM" | head -5
+        # without trailing blanks, which SYSTERM drops as the printer
+        # does (a NAME comment ends with DATAFIELD's delimiter, a blank)
+        grep '^pli: ' "$d/$n.expected" | sed 's/ *$//' > "$OUT/$n.terr"
+        sed 's/ *$//' "$OUT/$N.SYSTERM" > "$OUT/$n.tgot" 2>/dev/null
+        if ! cmp -s "$OUT/$n.terr" "$OUT/$n.tgot"; then
+            echo "FAIL $n (SYSTERM)"; diff "$OUT/$n.terr" "$OUT/$n.tgot" | head -5
             fail=$((fail + 1)); continue
         fi
     fi

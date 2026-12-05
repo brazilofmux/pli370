@@ -1,0 +1,49 @@
+ SUBRG: PROC OPTIONS(MAIN);
+    /* SUBSCRIPTRANGE where a prefix enables it, ONCODE 520 */
+    DCL ONCODE BUILTIN;
+    DCL A(5) FIXED BIN(31), B(2,3) FIXED BIN(31);
+    DCL (I, J, N) FIXED BIN(31);
+    N = 0;
+    ON SUBSCRIPTRANGE BEGIN;
+       N = N + 1;
+       PUT SKIP LIST('SUBSCRIPTRANGE', ONCODE, N);
+       GO TO NEXT1;
+    END;
+    DO I = 1 TO 5; A(I) = I * 10; END;
+    I = 6;
+ (SUBRG): A(I) = 1;
+    PUT SKIP LIST('NOT REACHED');
+ NEXT1:
+    ON SUBSCRIPTRANGE BEGIN;
+       N = N + 1;
+       PUT SKIP LIST('SUBSCRIPTRANGE', ONCODE, N);
+       GO TO NEXT2;
+    END;
+    I = 0;
+ (SUBSCRIPTRANGE): PUT SKIP LIST(A(I));
+ NEXT2:
+    ON SUBSCRIPTRANGE BEGIN;
+       N = N + 1;
+       PUT SKIP LIST('SUBSCRIPTRANGE', ONCODE, N);
+       GO TO NEXT3;
+    END;
+    I = 2; J = 4;
+ (SUBRG): B(I, J) = 7;
+ NEXT3:
+    /* in range: no condition; NOSUBRG inside the enabled block */
+    CALL INNER;
+    PUT SKIP LIST('A(5) =', A(5), 'N =', N);
+    ON SUBSCRIPTRANGE BEGIN;
+       N = N + 1;
+       PUT SKIP LIST('SIGNALLED', ONCODE, N);
+       GO TO NEXT4;
+    END;
+    SIGNAL SUBSCRIPTRANGE;
+ NEXT4:
+    PUT SKIP LIST('DONE', N);
+ (SUBRG): INNER: PROC;
+    DO I = 1 TO 5; A(I) = A(I) + 1; END;
+    B(2, 3) = A(1);
+    PUT SKIP LIST('B(2,3) =', B(2, 3));
+ END INNER;
+ END SUBRG;

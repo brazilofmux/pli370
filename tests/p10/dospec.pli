@@ -1,0 +1,38 @@
+ DOSPEC: PROC OPTIONS(MAIN);
+    /* DO with several specifications: each in turn, the group's body
+       for every value; TO and BY of each evaluated as it begins */
+    DCL (I, J, K, N) FIXED BIN(31), A(10) FIXED BIN(31);
+    DCL X FLOAT DEC(6), D FIXED DEC(5,1);
+    DO I = 1 TO 3, 7, 10 TO 6 BY -2;
+       PUT LIST(I);
+    END;
+    PUT SKIP LIST('AFTER', I);
+    N = 2;
+    PUT SKIP;
+    /* (REPEAT, which PL/I (F) lacks, is in dospec2.pli) */
+    PUT SKIP;
+    DO I = 1 TO 10 WHILE(I < 3), 5 TO 6;
+       PUT LIST(I);
+    END;
+    J = 2;
+    PUT SKIP;
+    DO I = 1 TO J, J;
+       J = J + 10;
+       PUT LIST(I);
+    END;
+    PUT SKIP LIST('J', J);
+    DO K = 1 TO 10;
+       A(K) = K * K;
+    END;
+    PUT SKIP LIST((A(K) DO K = 1, 3, 8 TO 9));
+    PUT SKIP;
+    DO X = 0.5, 1.5 TO 2.5;
+       PUT EDIT(X) (F(5,1));
+    END;
+    PUT SKIP;
+    DO D = 1.5 BY 0.5 TO 2.5, -1;
+       PUT EDIT(D) (F(5,1));
+    END;
+    GET LIST((A(K) DO K = 2, 4 TO 5));
+    PUT SKIP LIST(A(1), A(2), A(3), A(4), A(5));
+ END DOSPEC;

@@ -1,0 +1,24 @@
+ DOSPEC2: PROC OPTIONS(MAIN);
+    /* several specifications with REPEAT, UNTIL, ITERATE and LEAVE,
+       which PL/I (F) lacks */
+    DCL (I, N) FIXED BIN(31);
+    N = 2;
+    DO I = N TO N + 1, N * 5, 20 REPEAT I + 3 WHILE(I < 30);
+       PUT LIST(I);
+    END;
+    PUT SKIP;
+    DO I = 1 TO 3, 20 REPEAT I + 1 UNTIL(I >= 22), 40;
+       PUT LIST(I);
+    END;
+    PUT SKIP;
+ L1: DO I = 1 TO 4, 8 TO 9;
+       IF I = 2 | I = 8 THEN ITERATE L1;
+       PUT LIST(I);
+    END L1;
+    PUT SKIP;
+ L2: DO I = 1 TO 3, 50 TO 60;
+       IF I = 52 THEN LEAVE L2;
+       PUT LIST(I);
+    END L2;
+    PUT SKIP LIST('LEFT AT', I);
+ END DOSPEC2;

@@ -538,6 +538,7 @@ static int identical(Ast *xa, Ast *ya, Val *r) {
     return 1;
 }
 
+static void strg_revise(int *i, int *n, int k, int hasj);
 static Val builtin(Ast *e, int *done) {
     Val a[4];
     char *n;
@@ -764,6 +765,19 @@ static Val builtin(Ast *e, int *done) {
         }
         return r;
     }
+    if (strcmp(n, "DATAFIELD") == 0) {
+        /* IBM's: the field NAME was raised for (beyond G) */
+        Val r;
+        int lp;
+        if (pl_strict) { w_error("DATAFIELD is IBM's, not Subset G's"); return v_bad(); }
+        if (e->hasargs && e->args) { w_error("this built-in takes no arguments"); return v_bad(); }
+        memset(&r, 0, sizeof(r));
+        r.t = ty_char(-1, 0);
+        lp = frame_alloc(4, 4);
+        r.v = call1("pli_datafield", lp);
+        r.len = hi_emit(HI_LOAD, TY_INT, lp, -1, 0, NULL);
+        return r;
+    }
     if (strcmp(n, "PAGENO") == 0 || strcmp(n, "LINENO") == 0 || strcmp(n, "FILEOPEN") == 0) {
         /* a file's page, line, or whether it is open (G 9.5.4.57,
          * .41, .30) */
@@ -912,14 +926,20 @@ static Val builtin(Ast *e, int *done) {
             x = bit_mem(a[0]);
             n2 = nargs_of(e) == 3 ? to_int(a[2]) : bin(HI_ADD, bin(HI_SUB, x.len, i), iconst(1));
             sl = h_kind[n2] == HI_ICONST ? h_val[n2] : -1;
+            /* STRINGRANGE's revised length is the value's; the type
+             * keeps the length written, and a revised null BIT(1) is
+             * a zero byte */
+            if (cond_enabled(C_STRINGRANGE)) strg_revise(&i, &n2, x.len, nargs_of(e) == 3);
             r = v_bitmem(bit_place(sl < 0 ? x.t.len : sl, n2), n2, sl);
+            if (sl == 1 && cond_enabled(C_STRINGRANGE)) hi_emit(HI_STORE, TY_CHAR, r.v, iconst(0), 0, NULL);
             call4("pli_bitsub", r.v, x.v, bin(HI_SUB, i, iconst(1)), n2);
             if (sl == 1) r.t.len = 1;
             return r;
         }
-        r.v = bin(HI_ADD, a[0].v, bin(HI_SUB, i, iconst(1)));
         if (nargs_of(e) == 3) r.len = to_int(a[2]);
         else r.len = bin(HI_ADD, bin(HI_SUB, a[0].len, i), iconst(1));
+        if (cond_enabled(C_STRINGRANGE)) strg_revise(&i, &r.len, a[0].len, nargs_of(e) == 3);
+        r.v = bin(HI_ADD, a[0].v, bin(HI_SUB, i, iconst(1)));
         r.t = ty_char(a[0].t.len, 1);
         if (nargs_of(e) == 3 && h_kind[r.len] == HI_ICONST) { r.t.len = h_val[r.len]; r.t.var = 0; }
         return r;
@@ -1166,8 +1186,21 @@ static int pseudo_target(Ast *x) {
 /* the run time's ERROR (ONCODE 3) unless 0 <= i-1 <= i-1+n <= k: what
  * G 7.6.4.5 Case 3.2 says MUST NOT occur, which would write outside
  * the string */
+/* STRINGRANGE (beyond G): SUBSTR(s, *i, *n) of a string k long is
+ * checked by the run time, which raises the condition and gives back
+ * the arguments forced within the limits (IBM's normal return) */
+static void strg_revise(int *i, int *n, int k, int hasj) {
+    int a[6];
+    int t;
+    t = char_temp(4);
+    a[0] = *i; a[1] = *n; a[2] = k; a[3] = iconst(hasj); a[4] = t; a[5] = iconst(pl_rtline(wl_line));
+    *i = call_n("pli_strg", 6, a);
+    *n = hi_emit(HI_LOAD, TY_INT, t, -1, 0, NULL);
+}
+
 static void substr_range(int i, int n, int k) {
     int bad;
+    if (cond_enabled(C_STRINGRANGE)) return;     /* strg_revise has checked */
     bad = bin(HI_OR, bin(HI_SLT, addi(i, -1), iconst(0)),
               bin(HI_OR, bin(HI_SLT, n, iconst(0)),
                   bin(HI_SGT, bin(HI_ADD, addi(i, -1), n), k)));
@@ -1208,20 +1241,24 @@ static void assign_substr(Ast *s) {
         str = load_at(addr, t, ts);
         k = str.len;
         n = na == 3 ? to_int(jv) : bin(HI_ADD, bin(HI_SUB, k, i), iconst(1));
+        if (cond_enabled(C_STRINGRANGE)) strg_revise(&i, &n, k, na == 3);
         substr_range(i, n, k);
         if (x.t.k != TK_CHAR) {
             if (ty_arith(x.t) || x.t.k == TK_BIT) x = to_char_val(x);
             else { w_error("SUBSTR of a character string is assigned a value convertible to characters"); return; }
         }
+        strz_check(x.len, n);
         call4("pli_cmove", bin(HI_ADD, str.v, addi(i, -1)), n, x.v, x.len);
         return;
     }
     if (t.var) { w_error("SUBSTR of a BIT VARYING target is not yet taken"); return; }
     k = t.len < 0 ? (ts ? ts->lenv : iconst(0)) : iconst(t.len);
     n = na == 3 ? to_int(jv) : bin(HI_ADD, bin(HI_SUB, k, i), iconst(1));
+    if (cond_enabled(C_STRINGRANGE)) strg_revise(&i, &n, k, na == 3);
     substr_range(i, n, k);
     if (x.t.k != TK_BIT) x = to_bits(x);
     x = bit_mem(x);
+    strz_check(x.len, n);
     {
         int a[5];
         a[0] = addr; a[1] = addi(i, -1); a[2] = n; a[3] = x.v; a[4] = x.len;
@@ -1801,8 +1838,10 @@ static void w_signal(Ast *s) {
     int nm;
     c = s->args;
     if (!c) return;
-    /* a disabled computational condition: nothing (G 6.5.1.3 Case 1.1) */
-    if (c->op >= C_CONVERSION && c->op <= C_ZERODIVIDE && !cond_enabled(c->op)) return;
+    /* a disabled computational condition: nothing (G 6.5.1.3 Case 1.1);
+     * IBM's checkout conditions alike (PL/I (F), GC28-8201-4, SIGNAL) */
+    if (((c->op >= C_CONVERSION && c->op <= C_ZERODIVIDE) ||
+         (c->op >= C_SUBSCRIPTRANGE && c->op <= C_STRINGSIZE)) && !cond_enabled(c->op)) return;
     nm = iconst(0);
     if (c->op == C_NAMED && c->x)
         nm = hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(c->x->s, (int)strlen(c->x->s) + 1), NULL);
@@ -2056,6 +2095,142 @@ static void spec_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
     /* DO I = e; without TO, BY or REPEAT: once (G 6.4.4.4 Case 3.3) */
 }
 
+/* a literal: written again where it is used rather than kept */
+static int is_lit(Ast *e) {
+    if (!e) return 1;
+    if (e->k == E_UN && (e->op == T_MINUS || e->op == T_PLUS)) e = e->x;
+    return e->k == E_NUM;
+}
+
+#define MAX_SPECS 64
+#define SPEC_SLOT 16        /* bytes for a TO or BY value: FIXED DECIMAL(31) */
+
+typedef struct { int cva; int to; int by; PTy tot; PTy byt; int bhead; int bstep; int bout; } SpecK;
+
+/* a TO or BY value of spec k, where it is used: a literal written
+ * again, any other loaded from the slot it was kept in */
+static Val spec_val(Ast *e, int slot, PTy t) {
+    if (!e) return v_deck(1, ty_fixdec(1, 0));      /* G 6.4.4.2 Step 2.3.1.2 */
+    if (is_lit(e)) return do_once(e, "TO or BY");
+    return load_at(slot, t, NULL);
+}
+
+/* DO with several specifications (beyond G, full PL/I's): each in
+ * turn, as spec_loop does one, the group's body lowered once.  The
+ * body's end goes to the step of the specification running, by a
+ * word set as each begins.  What a specification evaluates once --
+ * the control variable's address, TO, BY -- is kept in the frame, in
+ * slots made before the first, since its test and step are reached
+ * from the body, which its own start does not dominate. */
+static void specs_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
+    SpecK sp[MAX_SPECS];
+    Ast *spec[MAX_SPECS];
+    Ast *a;
+    int n;
+    int k;
+    int which;
+    int bbody;
+    int bnext;
+    PTy cvt;
+    Sym *cs;
+    if (!s->els) { spec_loop(s, bexit, body, cx); return; }
+    n = 0;
+    spec[n++] = s;
+    for (a = s->els; a; a = a->next) {
+        if (n >= MAX_SPECS) { w_error("a DO with more than 64 specifications"); return; }
+        spec[n++] = a;
+    }
+    which = frame_alloc(4, 4);
+    for (k = 0; k < n; k++) {
+        sp[k].cva = frame_alloc(4, 4);
+        sp[k].to = frame_alloc(SPEC_SLOT, 8);
+        sp[k].by = frame_alloc(SPEC_SLOT, 8);
+        sp[k].bhead = hir_new_block();
+        sp[k].bstep = hir_new_block();
+        sp[k].bout = k + 1 < n ? hir_new_block() : bexit;
+    }
+    bbody = hir_new_block();
+    bnext = do_next >= 0 ? do_next : hir_new_block();
+    do_next = -1;
+    cs = NULL;
+    memset(&cvt, 0, sizeof(cvt));
+    /* each specification's start and test; a test that fails goes on
+     * to the next specification's start */
+    for (k = 0; k < n; k++) {
+        Ast *e;
+        int cvaddr;
+        Val start;
+        e = spec[k];
+        wl_line = e->line;
+        hi_emit(HI_STORE, TY_INT, which, iconst(k), 0, NULL);
+        if (!ref_addr(s->cv, &cvaddr, &cvt, &cs)) { w_error("the control variable is no scalar variable"); return; }
+        if (!ty_arith(cvt)) { w_error("the control variable of DO ... TO, BY or REPEAT is arithmetic (G 6.4.4)"); return; }
+        hi_emit(HI_STORE, TY_INT, sp[k].cva, cvaddr, 0, NULL);
+        start = ex(e->x);
+        if (e->y && !is_lit(e->y)) {
+            Val to;
+            to = do_once(e->y, "TO");
+            if (ty_bytes(to.t) > SPEC_SLOT) { w_error("this TO value is too long to keep"); return; }
+            sp[k].tot = to.t;
+            store_at(sp[k].to, to.t, to, NULL);
+        }
+        if (e->z && !is_lit(e->z)) {
+            Val by;
+            by = do_once(e->z, "BY");
+            if (ty_bytes(by.t) > SPEC_SLOT) { w_error("this BY value is too long to keep"); return; }
+            sp[k].byt = by.t;
+            store_at(sp[k].by, by.t, by, NULL);
+        }
+        wl_line = e->line;
+        store_at(cvaddr, cvt, start, cs);
+        goto_blk(sp[k].bhead);
+        begin_blk(sp[k].bhead);
+        if (e->y) {
+            Val to;
+            Val by;
+            to = spec_val(e->y, sp[k].to, sp[k].tot);
+            by = spec_val(e->z, sp[k].by, sp[k].byt);
+            do_test_to(hi_emit(HI_LOAD, TY_INT, sp[k].cva, -1, 0, NULL), cvt, cs, to, by, sp[k].bout);
+        }
+        if (e->wh) branch_unless(truth(e->wh), sp[k].bout);
+        goto_blk(bbody);
+        if (k + 1 < n) begin_blk(sp[k].bout);
+    }
+    /* the body, once; then the step of the specification running */
+    begin_blk(bbody);
+    body(s, cx);
+    goto_blk(bnext);
+    begin_blk(bnext);
+    for (k = 0; k + 1 < n; k++) {
+        int bno;
+        bno = hir_new_block();
+        hi_emit(HI_BRC, TY_VOID, hi_emit(HI_SEQ, TY_INT, hi_emit(HI_LOAD, TY_INT, which, -1, 0, NULL), iconst(k), 0, NULL),
+                sp[k].bstep, bno, NULL);
+        begin_blk(bno);
+    }
+    goto_blk(sp[n - 1].bstep);
+    for (k = 0; k < n; k++) {
+        Ast *e;
+        int cvaddr;
+        e = spec[k];
+        begin_blk(sp[k].bstep);
+        wl_line = e->line;
+        if (e->un) branch_if(truth(e->un), sp[k].bout);
+        cvaddr = hi_emit(HI_LOAD, TY_INT, sp[k].cva, -1, 0, NULL);
+        if (e->rep) {
+            store_at(cvaddr, cvt, ex(e->rep), cs);
+            goto_blk(sp[k].bhead);
+        } else if (e->z || e->y) {
+            Val cv;
+            Val by;
+            by = spec_val(e->z, sp[k].by, sp[k].byt);
+            cv = load_at(cvaddr, cvt, cs);
+            store_at(cvaddr, cvt, ex_arith2(T_PLUS, cv, by), cs);
+            goto_blk(sp[k].bhead);
+        } else goto_blk(sp[k].bout);       /* DO I = e: once */
+    }
+}
+
 static void do_body(Ast *s, int cx) {
     (void)cx;
     w_stmts(s->body);
@@ -2090,7 +2265,7 @@ static void w_do(Ast *s) {
         break;
     case DO_SPEC:
         do_next = lv_next[lv_n - 1];
-        spec_loop(s, bexit, do_body, 0);
+        specs_loop(s, bexit, do_body, 0);
         break;
     }
     lv_n = lv_n - 1;
@@ -2552,7 +2727,7 @@ static void get_items(int f, Ast *a) {
         if (a->k == E_DOLIST) {
             int bexit;
             bexit = hir_new_block();
-            spec_loop(a, bexit, get_dolist_body, f);
+            specs_loop(a, bexit, get_dolist_body, f);
             goto_blk(bexit);
             begin_blk(bexit);
         } else if (a->k != E_REF) {
@@ -2569,6 +2744,127 @@ static void get_items(int f, Ast *a) {
             agg_end(arr);
         } else get_target(f, a);
     }
+}
+
+/* --- GET DATA (beyond G; GC28-8201-4 "Data-Directed Input Format") --
+ *
+ * The scalars the data list covers, each with its full name and the
+ * dimensions of all its levels; a name read from the stream is held
+ * to each in turn, its subscripts to the levels' bounds, and the
+ * element it names is the next item's target.  The list names whole
+ * variables, arrays and structures, never an element. */
+#define MAX_GDL 512
+static void qual_name(Sym *m, char *b, int max);
+typedef struct { Sym *m[MAX_GDL]; int n; } GdList;
+
+static void gd_leaves(GdList *l, Sym *m) {
+    Sym *x;
+    if (m->ty.k != TK_STRUCT) {
+        if (l->n >= MAX_GDL) { w_error("GET DATA: more than 512 elements in the data list"); return; }
+        l->m[l->n++] = m;
+        return;
+    }
+    for (x = m->members; x; x = x->sib) gd_leaves(l, x);
+}
+
+static void get_data(int f, Ast *list) {
+    GdList *l;
+    Ast *a;
+    int bloop;
+    int bdone;
+    int bname;
+    int k;
+    int e;
+    l = malloc(sizeof(GdList));
+    if (!l) { fdputs("pli: out of memory\n", 2); exit(1); }
+    l->n = 0;
+    for (a = list; a; a = a->next) {
+        Sym *s;
+        Ast *c;
+        int sub;
+        wl_line = a->line;
+        sub = 0;
+        for (c = a; c && a->k == E_REF; c = c->z) if (c->hasargs) sub = 1;
+        s = a->k == E_REF && !sub && !a->cv ? resolve(a) : NULL;
+        if (!s || s->kind != SK_VAR) { w_error("GET DATA's list names variables, arrays and structures, not elements (GC28-8201-4)"); continue; }
+        if (major_of(s)->refm || major_of(s)->sc == SC_BASED) { w_error("GET DATA of a BASED variable is not taken (GC28-8201-4)"); continue; }
+        gd_leaves(l, s);
+    }
+    bloop = hir_new_block();
+    bdone = hir_new_block();
+    bname = hir_new_block();
+    goto_blk(bloop);
+    begin_blk(bloop);
+    k = call1("pli_get_data_name", f);
+    {
+        int b1;
+        int b2;
+        b1 = hir_new_block();
+        b2 = hir_new_block();
+        hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, k, iconst(0)), get_end, b1, NULL);
+        begin_blk(b1);
+        hi_emit(HI_BRC, TY_VOID, bin(HI_SEQ, k, iconst(0)), bdone, b2, NULL);
+        begin_blk(b2);
+        b1 = hir_new_block();
+        hi_emit(HI_BRC, TY_VOID, bin(HI_SEQ, k, iconst(2)), bloop, b1, NULL);
+        begin_blk(b1);
+    }
+    for (e = 0; e < l->n; e++) {
+        Sym *m;
+        Sym *path[64];
+        int np;
+        int nd;
+        int bhit;
+        int bnext;
+        int bad;
+        int i;
+        int d;
+        char nm[300];
+        Ast hv[64];
+        Ast *hp[64];
+        m = l->m[e];
+        nd = path_dims(m);
+        if (nd > 64) continue;
+        qual_name(m, nm, sizeof(nm));
+        bhit = hir_new_block();
+        bnext = hir_new_block();
+        hi_emit(HI_BRC, TY_VOID, call2("pli_gd_is", cstr(nm), iconst(nd)), bhit, bnext, NULL);
+        begin_blk(bhit);
+        /* the subscripts, major structure's first, each in its bounds */
+        np = 0;
+        for (path[0] = m; path[np] && np < 63; np++) path[np + 1] = path[np]->parent;
+        if (major_of(m)->dyn) base_addr(major_of(m));
+        bad = iconst(0);
+        i = 0;
+        for (d = np - 1; d >= 0; d--) {
+            int j;
+            for (j = 0; j < path[d]->ndim; j++) {
+                int v;
+                v = call1("pli_gd_sub", iconst(i));
+                memset(&hv[i], 0, sizeof(Ast));
+                hv[i].k = E_HV;
+                hv[i].len = v;
+                hp[i] = &hv[i];
+                bad = bin(HI_OR, bad, bin(HI_XOR, bin(HI_SLTU, bin(HI_SUB, v, dim_lo(path[d], j)), dim_ext(path[d], j)), iconst(1)));
+                i++;
+            }
+        }
+        {
+            int bok;
+            bok = hir_new_block();
+            hi_emit(HI_BRC, TY_VOID, bad, bname, bok, NULL);
+            begin_blk(bok);
+            get_at(f, member_addr(m, hp, nd), m->ty, m);
+            goto_blk(bloop);
+        }
+        begin_blk(bnext);
+    }
+    goto_blk(bname);
+    begin_blk(bname);
+    call2("pli_gd_noname", f, iconst(1));
+    goto_blk(bloop);
+    begin_blk(bdone);
+    free(l);
 }
 
 static void w_get(Ast *s) {
@@ -2611,6 +2907,9 @@ static void w_get(Ast *s) {
             ecx = save;
             free(c);
         }
+    } else if (s->hasargs == 3) {
+        if (!s->args) w_error("GET DATA without a data list is not yet taken");
+        else get_data(f, s->args);
     } else get_items(f, s->args);
     goto_blk(get_end);
     begin_blk(get_end);
@@ -2689,7 +2988,7 @@ static void put_items(int f, Ast *a) {
         if (a->k == E_DOLIST) {
             int bexit;
             bexit = hir_new_block();
-            spec_loop(a, bexit, put_dolist_body, f);
+            specs_loop(a, bexit, put_dolist_body, f);
             goto_blk(bexit);
             begin_blk(bexit);
         } else if ((arr = whole_struct(a)) != NULL) {
@@ -2720,6 +3019,159 @@ static void put_items(int f, Ast *a) {
             x = ex(a);
             wl_line = a->line;
             put_value(f, x);
+        }
+    }
+}
+
+/* --- PUT DATA (beyond G; PL/I (F), GC28-8201-4 "Data-Directed Output
+ * Format") ---------------------------------------------------------
+ *
+ * Each scalar the list names is written as NAME= and its value: the
+ * name qualified in full, the subscripts of every level moved to the
+ * right of it (Y.Q(1,-3)); an array is its elements in row-major
+ * order, a structure its members, as PUT LIST takes them.  A
+ * subscript written in the list is evaluated once, its value the
+ * element's and the name's. */
+#define MAX_DSUB 32
+typedef struct { int f; Sym *m; int base; int sz; int ns; int subs[MAX_DSUB]; } DataCx;
+
+static void data_walk(int f, Sym *m, int addr, int *subs, int ns, int top);
+
+/* the name with every structure above it, A.B.C */
+static void qual_name(Sym *m, char *b, int max) {
+    Sym *p[64];
+    int n;
+    int k;
+    int l;
+    n = 0;
+    for (; m && n < 64; m = m->parent) p[n++] = m;
+    l = 0;
+    b[0] = 0;
+    for (k = n - 1; k >= 0 && l < max - 40; k--)
+        l += snprintf(b + l, (size_t)(max - l), "%s%s", k == n - 1 ? "" : ".", p[k]->name);
+}
+
+static void data_scalar(int f, Sym *m, int addr, int *subs, int ns) {
+    char nm[300];
+    int sa;
+    int i;
+    qual_name(m, nm, sizeof(nm));
+    sa = iconst(0);
+    if (ns > 0) {
+        sa = frame_alloc(4 * ns, 4);
+        for (i = 0; i < ns; i++) hi_emit(HI_STORE, TY_INT, addi(sa, 4 * i), subs[i], 0, NULL);
+    }
+    {
+        int a[4];
+        a[0] = f; a[1] = cstr(nm); a[2] = iconst(ns); a[3] = sa;
+        call_n("pli_put_data_name", 4, a);
+    }
+    if (m->ty.k == TK_PIC) { call3("pli_put_data_pic", f, addr, iconst(ty_bytes(m->ty))); return; }
+    put_value(f, load_at(addr, m->ty, m));
+}
+
+/* element i of m (from 0): its address, and its subscripts after the
+ * levels' above it -- i taken apart by m's extents, the last fastest */
+static void data_elem(int i, void *p) {
+    DataCx *c;
+    int subs[MAX_DSUB];
+    int d;
+    int r;
+    c = p;
+    memcpy(subs, c->subs, sizeof(int) * (size_t)c->ns);
+    r = i;
+    for (d = c->m->ndim - 1; d >= 0; d--) {
+        int ext;
+        ext = dim_ext(c->m, d);
+        subs[c->ns + d] = bin(HI_ADD, bin(HI_REM, r, ext), dim_lo(c->m, d));
+        if (d > 0) r = bin(HI_DIV, r, ext);
+    }
+    data_walk(c->f, c->m, bin(HI_ADD, c->base, vmul(i, c->sz)), subs, c->ns + c->m->ndim, 0);
+}
+
+/* m at addr: an array element by element (top: the walk begins at m,
+ * not at one of its elements), a structure member by member, a scalar
+ * written */
+static void data_walk(int f, Sym *m, int addr, int *subs, int ns, int top) {
+    Sym *x;
+    if (top && m->ndim > 0) {
+        DataCx *c;
+        if (ns + m->ndim > MAX_DSUB) { w_error("PUT DATA: too many subscripts"); return; }
+        c = malloc(sizeof(DataCx));
+        if (!c) { fdputs("pli: out of memory\n", 2); exit(1); }
+        c->f = f;
+        c->m = m;
+        c->base = addr;
+        c->sz = m->parent ? iconst(m->ty.k == TK_STRUCT ? m->size : ty_bytes(m->ty)) : elem_bytes_v(m);
+        c->ns = ns;
+        memcpy(c->subs, subs, sizeof(int) * (size_t)ns);
+        elem_loop(m->parent ? iconst(own_nelem(m)) : nelem_v(m), data_elem, c);
+        free(c);
+        return;
+    }
+    if (m->ty.k != TK_STRUCT) { data_scalar(f, m, addr, subs, ns); return; }
+    for (x = m->members; x; x = x->sib) data_walk(f, x, addi(addr, x->off), subs, ns, 1);
+}
+
+static void put_data_items(int f, Ast *a);
+static void put_data_dolist_body(Ast *s, int f) { put_data_items(f, s->args); }
+
+static void put_data_items(int f, Ast *a) {
+    for (; a; a = a->next) {
+        Sym *s;
+        Ast *subs[64];
+        int n;
+        int i;
+        int sv[MAX_DSUB];
+        Ast hv[MAX_DSUB];
+        Ast *hp[MAX_DSUB];
+        wl_line = a->line;
+        if (a->k == E_DOLIST) {
+            int bexit;
+            bexit = hir_new_block();
+            specs_loop(a, bexit, put_data_dolist_body, f);
+            goto_blk(bexit);
+            begin_blk(bexit);
+            continue;
+        }
+        s = a->k == E_REF ? resolve(a) : NULL;
+        if (!s || s->kind != SK_VAR) { w_error("a PUT DATA item is a variable, an array or a structure (GC28-8201-4)"); continue; }
+        if (major_of(s)->refm) { w_error("a structure with REFER is not yet taken in PUT DATA"); continue; }
+        n = ref_subs(a, subs, 64);
+        if (n == 0) {
+            /* the whole of it: through member_addr with no subscripts
+             * when no level above has dimensions */
+            Sym *p;
+            int dims_above;
+            dims_above = 0;
+            for (p = s->parent; p; p = p->parent) if (p->ndim) dims_above = 1;
+            if (dims_above) { w_error("PUT DATA of a member of an array of structures needs its subscripts (a cross-section)"); continue; }
+            cur_loc = a->cv;
+            if (s->ndim > 0 && !s->parent) data_walk(f, s, agg_begin(s), sv, 0, 1), agg_end(s);
+            else data_walk(f, s, member_addr(s, subs, 0), sv, 0, 1);
+            cur_loc = NULL;
+            continue;
+        }
+        if (n != path_dims(s) || n > MAX_DSUB) { w_error("PUT DATA takes an element with all its subscripts, or the whole of an array"); continue; }
+        for (i = 0; i < n; i++) {
+            Val x;
+            if (subs[i]->k == E_REF && strcmp(subs[i]->s, "*") == 0) { w_error("cross-sections are not taken in PUT DATA"); break; }
+            x = ex(subs[i]);
+            if (!need_arith(x, "a subscript")) break;
+            sv[i] = to_int(x);
+            memset(&hv[i], 0, sizeof(Ast));
+            hv[i].k = E_HV;
+            hv[i].line = a->line;
+            hv[i].len = sv[i];
+            hp[i] = &hv[i];
+        }
+        if (i < n) continue;
+        cur_loc = a->cv;
+        {
+            int addr;
+            addr = member_addr(s, hp, n);
+            cur_loc = NULL;
+            data_walk(f, s, addr, sv, n, 0);
         }
     }
 }
@@ -2771,6 +3223,11 @@ static void w_put(Ast *s) {
             ecx = save;
             free(c);
         }
+    } else if (s->hasargs == 3) {
+        if (!s->args) w_error("PUT DATA without a data list is not yet taken");
+        call1("pli_put_data", f);
+        put_data_items(f, s->args);
+        call1("pli_put_data_end", f);
     } else {
         if (s->hasargs) call1("pli_put_list", f);
         (void)a;
@@ -3313,7 +3770,24 @@ static void w_record(Ast *s) {
 
 /* the statements whose expressions are all evaluated on one path get
  * one save of sp around them */
+static void w_stmt2(Ast *s);
 static void w_stmt(Ast *s) {
+    int on;
+    int off;
+    /* a prefix on a statement that is no block (beyond G) holds for
+     * that statement alone -- an IF's test, not its THEN or ELSE, a
+     * DO's specification, not its group: each of those statements
+     * comes through here with its own */
+    on = st_on;
+    off = st_off;
+    if (s->k == S_PROC || s->k == S_BEGIN || s->k == S_PACKAGE) st_on = st_off = 0;
+    else { st_on = s->cpon; st_off = s->cpoff; }
+    w_stmt2(s);
+    st_on = on;
+    st_off = off;
+}
+
+static void w_stmt2(Ast *s) {
     DynSave save;
     switch (s->k) {
     case S_ASSIGN: case S_CALL: case S_PUT: case S_RETURN: case S_GET: case S_OPEN: case S_CLOSE:

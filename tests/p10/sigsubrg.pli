@@ -1,0 +1,22 @@
+ SIGSUBR: PROC OPTIONS(MAIN);
+    /* SIGNAL of a checkout condition: a null statement where it is
+       disabled, the condition (ONCODE 520, 350) where enabled */
+    DCL ONCODE BUILTIN;
+    DCL N FIXED BIN(31);
+    N = 0;
+    ON SUBSCRIPTRANGE BEGIN;
+       N = N + 1;
+       PUT SKIP LIST('SUBSCRIPTRANGE', ONCODE, N);
+       GO TO NEXT1;
+    END;
+    ON STRINGRANGE BEGIN;
+       N = N + 1;
+       PUT SKIP LIST('STRINGRANGE', ONCODE, N);
+    END;
+    SIGNAL SUBSCRIPTRANGE;
+    SIGNAL STRINGRANGE;
+    PUT SKIP LIST('DISABLED: NOTHING', N);
+ (SUBRG): SIGNAL SUBSCRIPTRANGE;
+ (STRG): NEXT1: SIGNAL STRINGRANGE;
+    PUT SKIP LIST('DONE', N);
+ END SIGSUBR;

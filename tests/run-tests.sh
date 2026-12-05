@@ -60,6 +60,8 @@ for dn in "${names[@]}"; do
     # or that it is card images: /* MARGINS: 2,72 */ (columns 73-80
     # sequence numbers, a token running on from 72 into column 2)
     mg=$(sed -n '1s/.*MARGINS: \([0-9]*,[0-9]*\) .*/--margins=\1/p' "$src")
+    # or the conditions IBM's PREFIX option enables: /* PREFIX: SUBRG */
+    mg="$mg $(sed -n '1s/.*PREFIX: \([A-Z,]*\) .*/--prefix=\1/p' "$src")"
     if ! "$PDIR/compile.sh" $mg "$src" ${more[@]+"${more[@]}"} -o "$W/$n.s32x" >/dev/null 2>"$W/$n.cerr"; then
         report "$dn" 1 "compile: $(head -1 "$W/$n.cerr")"
         continue

@@ -1,0 +1,16 @@
+
+STRINGRANGE                        350                       1 
+/EF/ 
+STRINGRANGE                        350                       2 
+/AB/ 
+STRINGRANGE                        350                       3 
+// 
+STRINGRANGE                        350                       4 
+/ABCDEF/ 
+/BCD/                                4 
+STRINGRANGE                        350                       5 
+/ABCDWX/                             5 
+STRINGRANGE                        350                       6 
+'10'B 
+STRINGRANGE                        350                       7 
+NULL IS FALSE                        7 

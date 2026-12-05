@@ -1,0 +1,5 @@
+ /* EXPECT: a condition prefix is not on a DECLARE */
+ R: PROCEDURE OPTIONS(MAIN);
+ (SIZE): DCL A FIXED BIN(15);
+    A = 1;
+ END R;

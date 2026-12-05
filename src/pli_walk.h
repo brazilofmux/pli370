@@ -1545,7 +1545,7 @@ static int imp_bare_builtin(const char *nm) {
     static const char *bif[] = {
         "DATE", "TIME", "DATETIME", "NULL", "SYSNULL", "EMPTY", "ONCODE", "ONSOURCE",
         "ONCHAR", "ONFILE", "ONKEY", "ONLOC", "ONCOUNT", "ONSUBCODE", "PLIRETV",
-        "PRIORITY", "STATUS", "COMPLETION", "ONFIELD", NULL };
+        "PRIORITY", "STATUS", "COMPLETION", "ONFIELD", "DATAFIELD", NULL };
     int i;
     for (i = 0; bif[i]; i++)
         if (strcmp(nm, bif[i]) == 0) return 1;
@@ -1715,7 +1715,7 @@ static void imp_one(Ast *n, Blk *b, int ctx) {
         if (n->cv) imp_one(n->cv, b, IMP_VAR);
         imp_list(n->args, b);
         imp_list(n->body, b);
-        if (n->els) imp_one(n->els, b, IMP_VAR);
+        imp_list(n->els, b);     /* IF's ELSE; DO's further specifications */
         return;
     }
 }

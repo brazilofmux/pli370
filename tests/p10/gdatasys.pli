@@ -1,0 +1,8 @@
+ GDATSYS: PROC OPTIONS(MAIN);
+    /* NAME without an ON-unit: a comment, the field skipped, and the
+       GET goes on */
+    DCL (A, B) FIXED BIN(15);
+    A = 0; B = 0;
+    GET DATA(A, B);
+    PUT SKIP LIST(A, B);
+ END GDATSYS;

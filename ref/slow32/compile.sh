@@ -18,13 +18,16 @@ ROOT="$(cd "$HERE/.." && pwd)"
 : "${S32_AS:=$ROOT/tools/assembler/slow32asm}"
 : "${S32_LD:=$ROOT/tools/linker/s32-ld}"
 : "${S32_RT:=$ROOT/runtime}"
-USAGE="usage: compile.sh [--strict] prog.pli [more.pli ...] [-o prog.s32x]"
+USAGE="usage: compile.sh [--strict] [--margins=L,R] [--prefix=c,...] prog.pli [more.pli ...] [-o prog.s32x]"
 # --strict: Subset G alone, refusing what pli takes beyond it
+# --margins=L,R: card images, columns L-R the text (IBM's: 2,72)
+# --prefix=c,...: IBM's PREFIX option, the conditions named enabled
+#   wherever no prefix of the program disables them
 srcs=(); out=""; strict=()
 while [ $# -gt 0 ]; do
     case "$1" in
         -o) [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }; out="$2"; shift ;;
-        --strict) strict=(--strict) ;;
+        --strict|--margins=*|--prefix=*) strict+=("$1") ;;
         *.pli|*.pl1|*.PLI|*.PL1) srcs+=("$1") ;;
         *) echo "compile.sh: what is $1?" >&2; exit 2 ;;
     esac
@@ -38,7 +41,7 @@ trap 'rm -rf "${W:?}"' EXIT
 objs=(); i=0
 for src in "${srcs[@]}"; do
     o="$W/$i"; i=$((i + 1))
-    "$S32_PLI" ${strict[@]+"${strict[@]}"} "$src" "$o.s"
+    "$S32_PLI" ${strict[@]+"${strict[@]}"} "$src" "$o.s" || exit 1
     "$S32_AS" "$o.s" "$o.s32o" >"$o.log" 2>&1 || { cat "$o.log" >&2; exit 1; }
     objs+=("$o.s32o")
 done

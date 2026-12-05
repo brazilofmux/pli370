@@ -1,0 +1,13 @@
+ GDATSUB: PROC OPTIONS(MAIN);
+    /* GET DATA: a known array's name with subscripts of the wrong
+       number or outside its bounds is NAME's (PL/I for MVS & VM);
+       PL/I (F) raises ERROR there (IHE026I) */
+    DCL (ONCODE, DATAFIELD) BUILTIN;
+    DCL X(2,3) FIXED DEC(6,2);
+    ON NAME(SYSIN) BEGIN;
+       PUT SKIP LIST('NAME', ONCODE, DATAFIELD);
+    END;
+    X = 0;
+    GET DATA(X);
+    PUT SKIP LIST(X(1,1), X(2,3));
+ END GDATSUB;

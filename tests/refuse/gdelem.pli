@@ -1,0 +1,5 @@
+ /* EXPECT: GET DATA's list names variables, arrays and structures */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A(3) FIXED BIN(15);
+    GET DATA(A(2));
+ END R;

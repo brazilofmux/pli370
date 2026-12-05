@@ -30,6 +30,12 @@
 #define C_ERROR 8
 #define C_FINISH 9
 #define C_STORAGE 10
+/* 11 is the compiler's CONDITION(name), which comes here as an address;
+ * beyond G, IBM's checkout conditions */
+#define C_SUBSCRIPTRANGE 12
+#define C_STRINGRANGE 13
+#define C_STRINGSIZE 14
+#define C_LAST 14
 void pli_raise(int cond, int oncode, int line, const char *name, const char *detail);
 
 struct pli_file {
@@ -42,6 +48,8 @@ struct pli_file {
     int ntab;
     int tab[8];
     int t;          /* PUT-LIST's t: the next item's tab count */
+    int data;       /* in a PUT DATA: strings quoted on a PRINT file too */
+    int glue;       /* PUT DATA: the next item is a name's value, at once */
     /* P5: the file and its opening (G 8.3, 8.6) */
     int open;
     int attrs;      /* declared: F_STREAM ... below */
@@ -58,6 +66,8 @@ struct pli_file {
     int ihave;      /* a line is in ibuf */
     int iany;       /* the dataset had a symbol (8.8.1.4.1 Case 1.1.1) */
     int first_comma;
+    int gdata;      /* in a GET DATA: a ; ends an item too, and is left */
+    int gcap;       /* GET DATA: the symbols read kept, for DATAFIELD */
     /* a string file (G 8.8.1.3, 8.8.2.3): 1 input, 2 output */
     int sio;
     char *obuf;
@@ -107,6 +117,7 @@ struct pli_recds {
 #define IO_KEY 4
 #define IO_RECORD 5
 #define IO_BEGINPAGE 6
+#define IO_NAME 7       /* beyond G: GET DATA's (IBM's ONCODE 10) */
 
 struct pli_file pli_sysprint = { 0, 1, 1, 120, 60, 1, 6, { 1, 25, 49, 73, 97, 121 }, 1 };
 struct pli_file pli_sysin;
@@ -367,7 +378,10 @@ int pli_fileopen(struct pli_file *f) { return f->open != 0; }
 void pli_set_pageno(struct pli_file *f, int v, int line) { need_print(f, line, "PAGENO of a file not open for PRINT"); f->page = v; }
 
 /* the I/O statement is over */
-void pli_io_end(void) { io_cur = NULL; }
+void pli_io_end(void) {
+    if (io_cur) io_cur->data = io_cur->glue = io_cur->gdata = io_cur->gcap = 0;
+    io_cur = NULL;
+}
 
 /* --- stream input (8.8.1.6): symbols, a linemark between lines --- */
 
@@ -404,6 +418,7 @@ static int in_peek(struct pli_file *f) {
     return f->sio == 1 ? ENDDATA : LINEMARK;
 }
 
+static void gd_rawadd(int c);
 static int in_next(struct pli_file *f) {
     int c;
     c = in_peek(f);
@@ -411,6 +426,7 @@ static int in_next(struct pli_file *f) {
     f->iany = 1;
     if (c == LINEMARK) { f->ihave = 0; return c; }
     f->ipos = f->ipos + 1;
+    if (f->gcap) gd_rawadd(c);
     return c;
 }
 
@@ -536,9 +552,10 @@ int pli_get_item(struct pli_file *f, char **s, int *n) {
         f->first_comma = 0;
         if (c == ',') { in_next(f); f->first_comma = 1; }
         else if (c == ' ' || c == LINEMARK) in_next(f);
+        else if (c == ';' && f->gdata) ;
         else if (c != ENDDATA) {
             /* symbols after the quote: CONVERSION of the whole item */
-            while (c != ENDDATA && !is_delim(c) && c != ',') { tok_add(&k, c); in_next(f); c = in_peek(f); }
+            while (c != ENDDATA && !is_delim(c) && c != ',' && !(c == ';' && f->gdata)) { tok_add(&k, c); in_next(f); c = in_peek(f); }
             kind = 3;
         }
         tokb[k] = 0;
@@ -546,18 +563,156 @@ int pli_get_item(struct pli_file *f, char **s, int *n) {
         *n = k;
         return kind;
     }
-    while (c != ENDDATA && !is_delim(c) && c != ',') {
+    while (c != ENDDATA && !is_delim(c) && c != ',' && !(c == ';' && f->gdata)) {
         tok_add(&k, c);
         in_next(f);
         c = in_peek(f);
     }
     f->first_comma = 0;
     if (c == ',') { in_next(f); f->first_comma = 1; }
+    else if (c == ';' && f->gdata) ;
     else if (c != ENDDATA) in_next(f);
     tokb[k] = 0;
     *s = tokb;
     *n = k;
     return 3;
+}
+
+/* --- GET DATA (beyond G; GC28-8201-4 "Data-Directed Input Format",
+ * SC26-3114 "NAME condition") -------------------------------------
+ *
+ * The stream is element assignments, name = constant, separated by
+ * blanks or commas, a semicolon after the last.  The run time reads a
+ * name and its subscripts; the compiled code finds the element it
+ * names among those the data list covers and reads its constant as
+ * GET LIST reads an item.  A name it does not find -- or finds with
+ * subscripts of the wrong number or outside the bounds -- is NAME's:
+ * the field skipped, a comment, and on (on a string, ERROR). */
+#define GD_MAXSUB 16
+static char gd_name[300];
+static int gd_nsub;
+static int gd_subs[GD_MAXSUB];
+static char *gd_field;          /* the name part, blanks and linemarks out */
+static int gd_flen, gd_fcap;
+static char *gd_raw;            /* DATAFIELD: the field as it was read, through its delimiter */
+static int gd_rlen, gd_rcap;
+
+static void gd_rawadd(int c) {
+    if (gd_rlen + 2 >= gd_rcap) {
+        gd_rcap = gd_rcap ? gd_rcap * 2 : 128;
+        gd_raw = realloc(gd_raw, (size_t)gd_rcap);
+        if (!gd_raw) { fprintf(stderr, "pli: no storage for GET DATA\n"); exit(1); }
+    }
+    gd_raw[gd_rlen++] = (char)c;
+    gd_raw[gd_rlen] = 0;
+}
+
+static void gd_fadd(int c) {
+    if (gd_flen + 2 >= gd_fcap) {
+        gd_fcap = gd_fcap ? gd_fcap * 2 : 128;
+        gd_field = realloc(gd_field, (size_t)gd_fcap);
+        if (!gd_field) { fprintf(stderr, "pli: no storage for GET DATA\n"); exit(1); }
+    }
+    gd_field[gd_flen++] = (char)c;
+}
+
+/* the field's name part: a name, qualified, and integer subscripts */
+static int gd_parse(void) {
+    int i;
+    int k;
+    i = 0;
+    k = 0;
+    gd_nsub = 0;
+    while (i < gd_flen && gd_field[i] != '(' && k < (int)sizeof(gd_name) - 1) {
+        int c;
+        c = toupper((unsigned char)gd_field[i++]);
+        if (!(isalnum(c) || c == '_' || c == '.' || c == '#' || c == '@' || c == '$')) return 0;
+        gd_name[k++] = (char)c;
+    }
+    gd_name[k] = 0;
+    if (k == 0) return 0;
+    if (i == gd_flen) return 1;
+    i++;            /* ( */
+    for (;;) {
+        int neg;
+        long v;
+        int nd;
+        neg = 0;
+        if (i < gd_flen && (gd_field[i] == '+' || gd_field[i] == '-')) neg = gd_field[i++] == '-';
+        v = 0;
+        nd = 0;
+        while (i < gd_flen && isdigit((unsigned char)gd_field[i])) {
+            if (nd++ > 9) return 0;
+            v = v * 10 + (gd_field[i++] - '0');
+        }
+        if (nd == 0 || gd_nsub >= GD_MAXSUB) return 0;
+        gd_subs[gd_nsub++] = (int)(neg ? -v : v);
+        if (i < gd_flen && gd_field[i] == ',') { i++; continue; }
+        if (i < gd_flen && gd_field[i] == ')') { i++; break; }
+        return 0;
+    }
+    return i == gd_flen;
+}
+
+/* NAME (or ERROR on a string): the rest of the field skipped, kept
+ * as it was read through the delimiter that ends it -- a semicolon
+ * too, though it is left to end the GET (PL/I (F)'s DATAFIELD) */
+void pli_gd_noname(struct pli_file *f, int skipval) {
+    if (skipval) {
+        char *s;
+        int n;
+        f->gcap = 1;
+        (void)pli_get_item(f, &s, &n);
+        f->gcap = 0;
+    }
+    if (in_peek(f) == ';') gd_rawadd(';');
+    if (!gd_raw) gd_rawadd(0), gd_rlen = 0;
+    if (f->sio == 1) pli_raise(C_ERROR, 1018, io_line, NULL, "GET STRING DATA: a name not in the data list");
+    else raise_io(f, IO_NAME, 10, io_line, gd_raw);
+}
+
+/* the next name: 1 one read (its = passed), 0 the semicolon that
+ * ends the GET, 2 a field NAME has been raised for, -1 the data ended
+ * (ENDFILE's normal return; the GET is over) */
+int pli_get_data_name(struct pli_file *f) {
+    int c;
+    f->gdata = 1;
+    f->first_comma = 0;
+    for (;;) {
+        c = in_peek(f);
+        if (c == ' ' || c == LINEMARK || c == ',') { in_next(f); continue; }
+        break;
+    }
+    if (c == ENDDATA) { end_of_data(f); f->gdata = 0; return -1; }
+    if (c == ';') { in_next(f); f->gdata = 0; return 0; }
+    gd_flen = 0;
+    gd_rlen = 0;
+    f->gcap = 1;
+    while (c != ENDDATA && c != '=' && c != ';') {
+        if (c != ' ' && c != LINEMARK) gd_fadd(c);
+        in_next(f);
+        c = in_peek(f);
+    }
+    gd_fadd(0);
+    gd_flen--;
+    if (c != '=') { f->gcap = 0; pli_gd_noname(f, 0); return 2; }
+    in_next(f);
+    f->gcap = 0;
+    if (!gd_parse()) { pli_gd_noname(f, 1); return 2; }
+    return 1;
+}
+
+/* is the name read this one, with nsub subscripts */
+int pli_gd_is(const char *name, int nsub) {
+    return gd_nsub == nsub && strcmp(gd_name, name) == 0;
+}
+
+int pli_gd_sub(int i) { return gd_subs[i]; }
+
+/* DATAFIELD (IBM's): the field NAME was last raised for */
+char *pli_datafield(int *len) {
+    *len = gd_raw ? gd_rlen : 0;
+    return gd_raw ? gd_raw : "";
 }
 
 /* --- string files: GET STRING, PUT STRING (8.8.1.3, 8.8.2.3) --- */
@@ -683,6 +838,42 @@ void pli_put_list_end(struct pli_file *f) {
     out_symbol(f, ' ');
 }
 
+/* PUT DATA (beyond G; PL/I (F), GC28-8201-4 "Data-Directed Output
+ * Format"): items placed as PUT LIST's are, each NAME= and its value
+ * as list-directed output writes it, a string quoted even on a PRINT
+ * file; a semicolon after the last */
+void pli_put_list(struct pli_file *f);
+static void put_item(struct pli_file *f, const char *s, int n);
+void pli_put_data(struct pli_file *f) {
+    pli_put_list(f);
+    f->data = 1;
+}
+
+/* the name of the next item, its subscripts nsub ints at subs */
+void pli_put_data_name(struct pli_file *f, const char *name, int nsub, const int *subs) {
+    char buf[600];
+    int n;
+    int i;
+    n = snprintf(buf, sizeof(buf) - 40, "%s", name);
+    if (n > (int)sizeof(buf) - 40) n = (int)sizeof(buf) - 40;
+    for (i = 0; i < nsub && n < (int)sizeof(buf) - 16; i++)
+        n += snprintf(buf + n, sizeof(buf) - (size_t)n, "%s%d", i ? "," : "(", subs[i]);
+    if (nsub > 0) buf[n++] = ')';
+    buf[n++] = '=';
+    put_item(f, buf, n);
+    f->glue = 1;
+}
+
+/* a numeric character (PICTURE) value: its characters, not quoted */
+void pli_put_data_pic(struct pli_file *f, const char *s, int n) {
+    put_item(f, s, n);
+}
+
+void pli_put_data_end(struct pli_file *f) {
+    out_symbol(f, ';');
+    f->data = f->glue = 0;
+}
+
 void pli_put_list(struct pli_file *f) {
     int i;
     f->t = 1;
@@ -693,6 +884,12 @@ void pli_put_list(struct pli_file *f) {
 
 static void put_item(struct pli_file *f, const char *s, int n) {
     int i;
+    if (f->glue) {
+        /* PUT DATA: a value right after its name's = */
+        f->glue = 0;
+        for (i = 0; i < n; i++) out_symbol(f, (unsigned char)s[i]);
+        return;
+    }
     if (f->print) tab(f, f->t);
     else if (f->t) out_symbol(f, ' ');
     f->t = 1;
@@ -702,9 +899,9 @@ static void put_item(struct pli_file *f, const char *s, int n) {
 
 void pli_put_char(struct pli_file *f, const char *s, int n) {
     if (n < 0) n = 0;
-    if (f->print) { put_item(f, s, n); return; }
+    if (f->print && !f->data) { put_item(f, s, n); return; }
     {
-        /* a non-print file: quoted, quotes doubled */
+        /* a non-print file, or PUT DATA: quoted, quotes doubled */
         char *b;
         int i;
         int k;
@@ -1906,11 +2103,11 @@ void pli_revert(int cond, int serial) {
 }
 
 /* an I/O condition is &f->cond[k] of a file f: which, or NULL */
-static const char *io_names[] = { "ENDFILE", "ENDPAGE", "UNDEFINEDFILE", "TRANSMIT", "KEY", "RECORD", "BEGINPAGE" };
+static const char *io_names[] = { "ENDFILE", "ENDPAGE", "UNDEFINEDFILE", "TRANSMIT", "KEY", "RECORD", "BEGINPAGE", "NAME" };
 static struct pli_file *io_file_of(int cond, int *k) {
     struct pli_file *f;
     for (f = pli_files; f; f = f->next)
-        if ((char *)(size_t)cond >= f->cond && (char *)(size_t)cond < f->cond + 7) {
+        if ((char *)(size_t)cond >= f->cond && (char *)(size_t)cond < f->cond + 8) {
             *k = (int)((char *)(size_t)cond - f->cond);
             return f;
         }
@@ -1920,7 +2117,8 @@ static struct pli_file *io_file_of(int cond, int *k) {
 
 static const char *cond_names[] = {
     "?", "CONVERSION", "FIXEDOVERFLOW", "OVERFLOW", "SIZE", "UNDERFLOW",
-    "ZERODIVIDE", "AREA", "ERROR", "FINISH", "STORAGE"
+    "ZERODIVIDE", "AREA", "ERROR", "FINISH", "STORAGE", "?",
+    "SUBSCRIPTRANGE", "STRINGRANGE", "STRINGSIZE"
 };
 
 /* the end: every open file closed, a stream output's last line ended */
@@ -1938,14 +2136,14 @@ static void comment(int cond, int oncode, int line, const char *name, const char
     {
         int k;
         struct pli_file *f;
-        if (cond > 10 && (f = io_file_of(cond, &k)) != NULL) {
+        if (cond > C_LAST && (f = io_file_of(cond, &k)) != NULL) {
             fprintf(stderr, "pli: %s(%s) %s at line %d (ONCODE %d)", io_names[k], f->name, what, line, oncode);
             if (detail) fprintf(stderr, ": %s", detail);
             fputc('\n', stderr);
             return;
         }
     }
-    if (cond > 10 || cond < 1) fprintf(stderr, "pli: CONDITION(%s) %s at line %d (ONCODE %d)", name ? name : "?", what, line, oncode);
+    if (cond > C_LAST || cond < 1 || cond == 11) fprintf(stderr, "pli: CONDITION(%s) %s at line %d (ONCODE %d)", name ? name : "?", what, line, oncode);
     else fprintf(stderr, "pli: %s %s at line %d (ONCODE %d)", cond_names[cond], what, line, oncode);
     if (detail) fprintf(stderr, ": %s", detail);
     fputc('\n', stderr);
@@ -1972,9 +2170,11 @@ static void system_action(int cond, int oncode, int line, const char *name, cons
          * nothing (Case 1), the rest a comment and ERROR (Case 5) */
         int k;
         struct pli_file *f;
-        if (cond > 10 && (f = io_file_of(cond, &k)) != NULL) {
+        if (cond > C_LAST && (f = io_file_of(cond, &k)) != NULL) {
             if (k == IO_ENDPAGE) { put_pagemark(f); return; }
             if (k == IO_BEGINPAGE) return;
+            /* NAME: a comment, and the GET goes on (IBM's) */
+            if (k == IO_NAME) { comment(cond, oncode, line, name, detail, "condition raised"); return; }
             comment(cond, oncode, line, name, detail, "condition raised");
             err_quiet = 1;
             pli_raise(C_ERROR, oncode, line, NULL, NULL);
@@ -1985,6 +2185,8 @@ static void system_action(int cond, int oncode, int line, const char *name, cons
     case C_FINISH:
         return;
     case C_UNDERFLOW:
+    case C_STRINGRANGE:     /* a comment, then the revised SUBSTR */
+    case C_STRINGSIZE:      /* a comment, then the string cut */
         comment(cond, oncode, line, name, detail, "condition raised");
         return;
     case C_ERROR:
@@ -1995,7 +2197,7 @@ static void system_action(int cond, int oncode, int line, const char *name, cons
         terminate(1, line, oncode);
         return;
     default:
-        if (cond > 10 || cond < 1) {
+        if (cond > C_LAST || cond < 1 || cond == 11) {
             comment(cond, oncode, line, name, detail, "condition raised");
             return;
         }
@@ -2027,7 +2229,7 @@ static int interrupt(int cond, int oncode, int line, const char *name, const cha
     {
         int k;
         struct pli_file *f;
-        f = cond > 10 ? io_file_of(cond, &k) : NULL;
+        f = cond > C_LAST ? io_file_of(cond, &k) : NULL;
         if (f) e.onfile = f->name;
         else if (cond == C_CONVERSION && io_cur) e.onfile = io_cur->name;
         if (f && onkey_s) {
@@ -2053,6 +2255,13 @@ static int interrupt(int cond, int oncode, int line, const char *name, const cha
             cond == C_ZERODIVIDE) {
             comment(cond, oncode, line, name, detail, "ON-unit returned normally (G 6.5.3 Step 4)");
             terminate(1, line, oncode);
+        }
+        /* SUBSCRIPTRANGE's normal return raises ERROR (IBM: the
+         * reference is undefined) */
+        if (cond == C_SUBSCRIPTRANGE) {
+            comment(cond, oncode, line, name, detail, "ON-unit returned normally");
+            err_quiet = 1;
+            pli_raise(C_ERROR, oncode, line, NULL, NULL);
         }
     } else system_action(cond, oncode, line, name, detail);
     return at;
@@ -2092,11 +2301,11 @@ char *pli_onfile(int *len) {
 }
 
 void pli_signal(int cond, int line, const char *name) {
-    static const int codes[] = { 500, 600, 310, 300, 340, 330, 320, 362, 9, 4, 454 };
-    static const int iocodes[] = { 70, 90, 80, 40, 50, 20, 91 };
+    static const int codes[] = { 500, 600, 310, 300, 340, 330, 320, 362, 9, 4, 454, 500, 520, 350, 150 };
+    static const int iocodes[] = { 70, 90, 80, 40, 50, 20, 91, 10 };
     {
         int k;
-        if (cond > 10 && io_file_of(cond, &k)) { pli_raise(cond, iocodes[k], line, NULL, NULL); return; }
+        if (cond > C_LAST && io_file_of(cond, &k)) { pli_raise(cond, iocodes[k], line, NULL, NULL); return; }
     }
     if (cond == C_CONVERSION) {
         int at;
@@ -2104,7 +2313,27 @@ void pli_signal(int cond, int line, const char *name) {
         while (on_n > at) on_pop();
         return;
     }
-    pli_raise(cond, cond >= 1 && cond <= 10 ? codes[cond] : 500, line, name, NULL);
+    pli_raise(cond, cond >= 1 && cond <= C_LAST && cond != 11 ? codes[cond] : 500, line, name, NULL);
+}
+
+/* STRINGRANGE (beyond G): SUBSTR(s, i[, j]) of a string k long with
+ * arguments outside it raises the condition; the start comes back,
+ * the length in *np, forced within the limits as IBM gives them for a
+ * normal return: m = MAX(i,1), n = MAX(0, MIN(j+MIN(i,1)-1, k-m+1)),
+ * or k-m+1 without j (k the length before the ON-unit here) */
+int pli_strg(int i, int j, int k, int hasj, int *np, int line) {
+    int m;
+    int n;
+    if (i >= 1 && j >= 0 && i - 1 <= k - j) { *np = j; return i; }
+    pli_raise(C_STRINGRANGE, 350, line, NULL, "SUBSTR outside its string");
+    m = i > 1 ? i : 1;
+    if (i > k) { *np = 0; return m; }
+    if (hasj) {
+        n = j + (i < 1 ? i : 1) - 1;
+        if (n > k - m + 1) n = k - m + 1;
+    } else n = k - m + 1;
+    *np = n > 0 ? n : 0;
+    return m;
 }
 
 /* CONVERSION with the string: on a normal return, *s and *n are the

@@ -281,6 +281,27 @@ static void process_lines(char *src, int n) {
     }
 }
 
+/* --prefix=c,c,...: IBM's PREFIX option, the conditions named enabled
+ * where no prefix of the program says otherwise; 1 if all are known */
+static int set_prefix(char *l) {
+    char nm[32];
+    int k;
+    int n;
+    while (*l) {
+        n = 0;
+        while (*l && *l != ',' && n < 31) nm[n++] = (char)toupper((unsigned char)*l++);
+        nm[n] = 0;
+        if (*l == ',') l++;
+        k = comp_cond(nm);
+        if (!k && (!strcmp(nm, "SUBSCRIPTRANGE") || !strcmp(nm, "SUBRG"))) k = C_SUBSCRIPTRANGE;
+        if (!k && (!strcmp(nm, "STRINGRANGE") || !strcmp(nm, "STRG"))) k = C_STRINGRANGE;
+        if (!k && (!strcmp(nm, "STRINGSIZE") || !strcmp(nm, "STRZ"))) k = C_STRINGSIZE;
+        if (!k) return 0;
+        pl_prefix_on |= 1 << k;
+    }
+    return 1;
+}
+
 #ifdef __MVS__
 /* PARM's MARGINS(m,n): 1 when a is one (and taken), 0 when a is not */
 static int pl_parm_margins(const char *a) {
@@ -338,6 +359,8 @@ int main(int argc, char **argv) {
     while (argc > 3 && argv[1][0] == '-' && argv[1][1] == '-') {
         if (strcmp(argv[1], "--strict") == 0) pl_strict = 1;
         else if (strcmp(argv[1], "--pp") == 0) ppout = 1;
+        else if (strncmp(argv[1], "--prefix=", 9) == 0 && set_prefix(argv[1] + 9))
+            ;
         else if (strncmp(argv[1], "--margins=", 10) == 0 &&
                  sscanf(argv[1] + 10, "%d,%d", &pl_margin_l, &pl_margin_r) == 2 &&
                  pl_margin_l >= 1 && pl_margin_r >= pl_margin_l && pl_margin_r <= 1000)
@@ -352,7 +375,7 @@ int main(int argc, char **argv) {
         argc--;
     }
     if (argc != 3) {
-        fdputs("usage: pli [--strict] [--margins=L,R] [--pp] source.pli output.s\n", 2);
+        fdputs("usage: pli [--strict] [--margins=L,R] [--pp] [--prefix=c,...] source.pli output.s\n", 2);
         return 2;
     }
     pl_inname = argv[1];

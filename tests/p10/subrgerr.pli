@@ -1,0 +1,16 @@
+ SUBRGER: PROC OPTIONS(MAIN);
+    /* a normal return from SUBSCRIPTRANGE's ON-unit raises ERROR
+       (IBM's later books; PL/I (F) leaves the reference undefined) */
+    DCL ONCODE BUILTIN;
+    DCL A(3) FIXED BIN(31), I FIXED BIN(31);
+    ON ERROR BEGIN;
+       PUT SKIP LIST('ERROR', ONCODE);
+       GO TO OUT;
+    END;
+    ON SUBRG PUT SKIP LIST('SUBSCRIPTRANGE', ONCODE);
+    I = 4;
+ (SUBRG): A(I) = 1;
+    PUT SKIP LIST('NOT REACHED');
+ OUT:
+    PUT SKIP LIST('OUT');
+ END SUBRGER;

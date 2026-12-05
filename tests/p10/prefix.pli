@@ -1,0 +1,18 @@
+ /* PREFIX: SUBRG,STRZ */
+ PREFIX: PROC OPTIONS(MAIN);
+    /* IBM's PREFIX option enables what no prefix here disables */
+    DCL ONCODE BUILTIN;
+    DCL A(2) FIXED BIN(31), I FIXED BIN(31), C CHAR(2);
+    ON SUBRG BEGIN;
+       PUT SKIP LIST('SUBSCRIPTRANGE', ONCODE);
+       GO TO NEXT;
+    END;
+    ON STRZ PUT SKIP LIST('STRINGSIZE', ONCODE);
+    I = 3;
+    A(I) = 1;
+ NEXT:
+    C = 'XYZ';
+    PUT SKIP LIST(C);
+ L: (NOSTRZ): C = 'UVW';      /* G's order either way (CH3) */
+    PUT SKIP LIST(C);
+ END PREFIX;

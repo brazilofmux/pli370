@@ -33,9 +33,13 @@ def main():
             if os.path.exists(out): os.remove(out)
             # card images: /* MARGINS: L,R */ on the first line, as the
             # runners and pli's run-tests.sh read it
+            # and the conditions IBM's PREFIX option enables: /* PREFIX: SUBRG */
             with open(src) as f:
-                m = re.search(r'MARGINS: (\d+,\d+) ', f.readline())
+                l1 = f.readline()
+            m = re.search(r'MARGINS: (\d+,\d+) ', l1)
             mg = ['--margins=' + m.group(1)] if m else []
+            m = re.search(r'PREFIX: ([A-Z,]+) ', l1)
+            mg += ['--prefix=' + m.group(1)] if m else []
             r = subprocess.run([pli] + mg + [src, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if r.returncode != 0 or not os.path.exists(out):
                 print(f'FAIL {name}: did not compile: {r.stdout.decode(errors="replace").strip()[:200]}')

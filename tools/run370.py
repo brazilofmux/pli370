@@ -89,9 +89,13 @@ def build(src, name, work):
         asm = os.path.join(work, stem + '.asm')
         if os.path.exists(asm): os.remove(asm)
         # a test of card images says so on its first line, as pli's
-        # run-tests.sh reads it: /* MARGINS: 2,72 */
-        m = re.search(r'MARGINS: (\d+,\d+) ', open(f).readline())
-        r = sh([PLI] + (['--margins=' + m.group(1)] if m else []) + [f, asm])
+        # run-tests.sh reads it: /* MARGINS: 2,72 */; and the conditions
+        # IBM's PREFIX option enables: /* PREFIX: SUBRG */
+        l1 = open(f).readline()
+        m = re.search(r'MARGINS: (\d+,\d+) ', l1)
+        x = re.search(r'PREFIX: ([A-Z,]+) ', l1)
+        r = sh([PLI] + (['--margins=' + m.group(1)] if m else []) +
+               (['--prefix=' + x.group(1)] if x else []) + [f, asm])
         if r.returncode != 0 or not os.path.exists(asm):
             return 'compile: ' + os.path.basename(f) + ': ' + r.stdout + r.stderr
         r = sh(['as370', '-o', os.path.join(work, stem + '.o'), asm])

@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `9d9839b7` on 2026-12-04: its milestones P2
+the SLOW-32 tree's commit `99d6a8b4` on 2026-12-05: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -136,8 +136,24 @@ run-time entry, `pli_eout_pic` (here `PLIEOPIC`).  `tests/p6/picchar`
 came with it; its keyed data set's DD is this side's `.dd`.  Its tests
 at `1721dd4a`: p2/strbif's `.plif` single-spaced, as PL/I (F) prints
 it (this side's run).
-`ref/slow32/libpli.c`, the run time's reference, is at `9d9839b7`
-(`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
+At `99d6a8b4` (2026-12-05), pli's P10 so far, beyond G: IBM's
+checkout conditions SUBSCRIPTRANGE, STRINGRANGE and STRINGSIZE, and
+condition prefixes on statements (`--prefix=` IBM's PREFIX option); DO
+with several specifications; SIGNAL of a disabled condition a null
+statement; PUT DATA and GET DATA, NAME(file) and DATAFIELD -- the run
+time's new entries `pli_strg`, `pli_put_data`, `pli_put_data_name`,
+`pli_put_data_pic`, `pli_put_data_end`, `pli_get_data_name`,
+`pli_gd_is`, `pli_gd_sub`, `pli_gd_noname` and `pli_datafield` (here
+`PLISTRG`, `PLIPDATA`, `PLIPDNAM`, `PLIPDPIC`, `PLIPDEND`, `PLIGDNAM`,
+`PLIGDIS`, `PLIGDSUB`, `PLIGDNON`, `PLIDATAF`).  Their PL/I (F)
+answers (the `.plif`s, p10's ORACLE-NOTES) are this side's runs.
+`tests/p10` and seven refusals came with it; three tests' assembler
+changed only in order and registers (SUBSTR's lowering), and all
+three run as before.  `tests/run370.sh` and `tools/check-asm.py` read
+a test's `/* PREFIX: c,... */` as they read MARGINS; under `CLG=1`
+such a test is skipped, PLI370's PARM having no PREFIX yet.
+`ref/slow32/libpli.c`, the run time's reference, is at `99d6a8b4`
+(P10's entries above); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
 `card_load`); before it at `37c68781`
 (`pli_retc`, `pli_retv`; at `cfdc90ed` `pli_bitput` and EXPONENT's
 `MF_` codes); before it at `6c282594`, and at `64e02e7b`
@@ -244,7 +260,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `9d9839b7`,
+The copied front end is byte-identical to its original at `99d6a8b4`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -257,12 +273,12 @@ ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.
 494fdc34e2247fbb3757c056b4a723b5c7ddc31de763425b708beb7b0142dca5  src/pli_bits.h
 446119b6a8d8a8fe196111e68964034f3443dd8c6fe7d8e20185d3466fbfabde  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-a1d9e99c25c33a4f0b1005c82d78883a4f7f4802bd7e16228070c8d4065dccab  src/pli_lower.h
-259393c97c5dfd2112e5d50ab0eb454571340ba65fd7bb0743ccab0a0c7f3884  src/pli_parse.h
+555a81efb26fbdc6ff5c8078ae22bf6c25c4d5bb733e6650b42c17546a4fa658  src/pli_lower.h
+5f968ac6d7a3d249dd863b3bc57bf173609d1f75398c5f080dd84eea7b03ba2c  src/pli_parse.h
 5d3aae70fcdbd0b8fbef894182b5c7990965eeb5963306c7aeb07a871bde9241  src/pli_pp.h
-4e4bbec1d0034729777be8c8a6859cc9105eaedb8597c32422f6d722854a76aa  src/pli_stmt.h
-05fb71c69b496814da552c07187ee9d21b700f78a1091eac67488d27305e546a  src/pli_walk.h
-3a0db2de2d4e17f196310437a3afb5630837b0813abf9a8bee4390bf74141bc4  src/pli.c
+97eccfee26ee938dc33c06e2592c82cf019f1f3ff964e24a485bccb36e0f39c3  src/pli_stmt.h
+331e7276c0b5321ff5cd838144939e252031b19147382b13515c088872286b2b  src/pli_walk.h
+333a8aa72552fc10b4e13017153e74483d98a34229997b38884f102518abab57  src/pli.c
 ```
 
 To see what pli has changed since:

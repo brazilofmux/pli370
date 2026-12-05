@@ -1,0 +1,7 @@
+ /* EXPECT: an ENTRY statement is in its procedure's own block */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY;
+    DO I = 1 TO 2;
+ S: ENTRY;
+    END;
+ END R;

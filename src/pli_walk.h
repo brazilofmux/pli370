@@ -243,6 +243,8 @@ struct Sym {
 static int is_ctl(Sym *s) { return s && !s->parent && s->at && s->at->ctl; }
 
 struct Blk {
+    int   nuparm;        /* a procedure's with ENTRY statements: its
+                          * parameters and theirs, each once */
     Blk  *up;
     Ast  *node;          /* S_PROC or S_BEGIN */
     Ast  *proc;          /* the procedure the block is in (itself for one) */
@@ -575,6 +577,8 @@ static void sym_dims(Sym *s, Attr *a, int line) {
 
 static void env_stmts(Blk *b, Ast *list);
 
+static void entry_syms(Ast *proc, Blk *b);
+
 /* --- DEFAULT (beyond G; GC33-0009-3, 81-83) -------------------------
  *
  * A block's DEFAULT statements, wherever in it they stand, hold for
@@ -832,6 +836,7 @@ static void env_stmt(Blk *b, Ast *s) {
     for (i = 0; i < s->nlbl; i++) {
         Sym *l;
         if (s->k == S_PROC) break;   /* the procedure's name: below */
+        if (s->k == S_ENTRY) break;  /* an entry constant, declared with the procedure's */
         l = new_sym(b, s->lbl[i], SK_LABEL, s->line);
         l->ty.k = TK_LABEL;
         l->proc = s;
@@ -945,8 +950,12 @@ static void env_stmt(Blk *b, Ast *s) {
         p->ty.k = TK_ENTRY;
         p->proc = s;
         p->link = proc_link(s, b);
+        entry_syms(s, b);
         break;
     }
+    case S_ENTRY:
+        if (!s->eidx) pl_error_at(s->line, "an ENTRY statement is in its procedure's own block, not in a group, a BEGIN block or an IF");
+        break;
     case S_ON:
         b->has_on = 1;
         if (s->y) env_stmt(b, s->y);     /* the ON-unit's procedure */
@@ -1003,6 +1012,28 @@ static Blk *blk_make(Ast *node, Blk *up) {
             s->sc = SC_PARAM;
             i = i + 1;
         }
+        {
+            /* ENTRY statements (IBM's): numbered, and their parameters
+             * the procedure's too, after its own -- the body's list */
+            Ast *e;
+            int k;
+            k = 0;
+            for (e = node->body; e; e = e->next) {
+                if (e->k != S_ENTRY) continue;
+                k = k + 1;
+                e->eidx = k;
+                e->eproc = node;
+                for (pa = e->args; pa; pa = pa->next) {
+                    if (blk_find(b, pa->s)) continue;
+                    s = new_sym(b, pa->s, SK_VAR, pa->line);
+                    s->pidx = i;
+                    s->sc = SC_PARAM;
+                    i = i + 1;
+                }
+            }
+            node->eidx = k;
+            b->nuparm = i;
+        }
     }
     env_stmts(b, node->body);
     lbl_arrays(b);
@@ -1037,6 +1068,9 @@ static Blk *pu_up[MAX_UNIT];       /* the block the procedure is declared in */
 static Node pu_node[MAX_UNIT];
 static int pu_n;
 static Sym *pu_thunk[MAX_UNIT];    /* a thunk unit: the procedure it calls */
+static Ast *pu_esig[MAX_UNIT];     /* an entry's stub: the entry's shape, or
+                                    * the procedure for its primary entry */
+static Ast *pu_ebody[MAX_UNIT];    /* ... and the procedure whose body it calls */
 static int pl_nunits;              /* the units the backend is given, thunks too */
 static Node pl_program;
 static Ast *pl_main;               /* the OPTIONS(MAIN) procedure */
@@ -1096,6 +1130,91 @@ static char *proc_link(Ast *proc, Blk *b) {
     }
     if (b == pl_outer) return link_spelling(proc->lbl[0]);
     return pl_strcat3(b->proc->blk->link, ".", link_spelling(proc->lbl[0]));
+}
+
+/* A procedure's ENTRY statements' names, declared where its own is:
+ * entry constants that link by their names.  Each is given its shape
+ * (entry_shapes) once the procedure's block is made. */
+static void entry_syms(Ast *proc, Blk *b) {
+    Ast *e;
+    for (e = proc->body; e; e = e->next) {
+        Sym *p;
+        if (e->k != S_ENTRY || e->nlbl != 1) continue;
+        p = new_sym(b, e->lbl[0], SK_PROC, e->line);
+        p->ty.k = TK_ENTRY;
+        p->proc = e;
+        p->link = proc_link(e, b);
+    }
+}
+
+/* An ENTRY's shape: the procedure its callers see -- its parameters,
+ * copies of the procedure's at their places in its own list, and its
+ * RETURNS -- as entry_shape makes one of a declared ENTRY.  Its stub
+ * (lower_entry_stub) calls the procedure's body. */
+static Ast *entry_sig(Ast *e, Sym *es) {
+    Ast *proc;
+    Ast *fake;
+    Blk *fb;
+    Ast *pa;
+    Ast *last;
+    int i;
+    proc = e->eproc;
+    fake = new_ast(S_PROC, e->line);
+    fake->lbl = e->lbl;
+    fake->nlbl = 1;
+    fake->ret = e->ret;
+    fake->flags = e->flags & F_RECURSIVE;
+    fake->eproc = e;
+    fake->eidx = e->eidx;
+    fb = calloc(1, sizeof(Blk));
+    if (!fb) { fdputs("pli: out of memory\n", 2); exit(1); }
+    fb->up = proc->blk->up;    /* an internal one's callers pass the link they pass it */
+    fb->node = fake;
+    fb->proc = fake;
+    fb->link = es->link;
+    fb->done = 1;
+    fake->blk = fb;
+    last = NULL;
+    i = 0;
+    for (pa = e->args; pa; pa = pa->next, i++) {
+        Sym *o;
+        Sym *ns;
+        Sym *nx;
+        Ast *a2;
+        a2 = new_ast(E_REF, pa->line);
+        a2->s = pa->s;
+        if (last) last->next = a2; else fake->args = a2;
+        last = a2;
+        o = blk_find(proc->blk, pa->s);
+        ns = new_sym(fb, pa->s, SK_VAR, pa->line);
+        if (!o) continue;
+        nx = ns->next;
+        *ns = *o;
+        ns->next = nx;
+        ns->blk = fb;
+        ns->pidx = i;
+    }
+    return fake;
+}
+
+/* the unit of a procedure with ENTRY statements: its body */
+static char *body_link(Ast *proc) {
+    return pl_strcat3(proc->blk->link, ".body", "");
+}
+
+/* every ENTRY statement's name given its shape, the blocks all made */
+static void entry_shapes(void) {
+    Blk *b;
+    for (b = pl_outer; b; b = b == pl_outer ? blk_all : b->allnext) {
+        Sym *s;
+        for (s = b->syms; s; s = s->next)
+            if (s->kind == SK_PROC && s->proc && s->proc->k == S_ENTRY && s->proc->eproc) {
+                Ast *e;
+                e = s->proc;
+                e->esig = entry_sig(e, s);
+                s->proc = e->esig;
+            }
+    }
 }
 
 /* Collect every procedure into the unit list, outermost first. */

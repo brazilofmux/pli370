@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `69faef86` on 2026-12-05: its milestones P2
+the SLOW-32 tree's commit `bb6b8c80` on 2026-12-05: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -181,8 +181,17 @@ NULLO, -1) and `p3/areas2` (registers only).  This side's `gen_data`
 writes an EXTERNAL once per assembly now, as several procedures in a
 source need (`multproc`'s TOTAL was a CSECT and a COM, which IFOX00
 refuses); `p10/ctl2` lost a second, harmless COM of its E.
+At `97840ae3` and `bb6b8c80` (2026-12-05), the ENTRY statement: a
+procedure with entries is one local unit, NAME.body (hashed, as
+HOST.NAME is), and its name and each entry's are stubs that call it.
+This side's `s370/pli_s370_main.h` gives a stub its procedure's
+storage: a RECURSIVE procedure's stubs take a frame on the PL/I stack
+(`p10/entryrec`'s COUNTDN calls itself through its stub).  Also a
+preprocessor fix (a STATEMENT procedure's keyword argument whole).
+`tests/p10/secentry`, `intentry`, `entryrec` and two refusals came
+with them; `p9/ppproc` grew a case.  No new run-time entries.
 `ref/slow32/libpli.c`, the run time's reference, is at `ccc1710f`
-(unchanged at `69faef86`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
+(unchanged at `bb6b8c80`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
 (CONTROLLED, FIXED BINARY(p,q)); before it at `99d6a8b4`
 (P10's first entries); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
 `card_load`); before it at `37c68781`
@@ -291,7 +300,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `69faef86`,
+The copied front end is byte-identical to its original at `bb6b8c80`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -305,11 +314,11 @@ c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 9931f46cb084b97f38097f3d2d0bfdbfe654d524f5b82f0dd5a4c150f37a8aa5  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
 134ec961c6255b19ad9df35cd54e6ab75c64a4c3a26517c42da2eb94f247cdbd  src/pli_lower.h
-b625b49b655e4077e20d810dcb15c34b879a9c9388ec2d30128b665e3a158495  src/pli_parse.h
-5d3aae70fcdbd0b8fbef894182b5c7990965eeb5963306c7aeb07a871bde9241  src/pli_pp.h
-0a564902d2658e60a357254d3bed974c7cf641eb741bc60dbf95511badbacb92  src/pli_stmt.h
-2522955299aae3de0206397e9402d306eee19c534b1f009cf097c8e3b0629f04  src/pli_walk.h
-333a8aa72552fc10b4e13017153e74483d98a34229997b38884f102518abab57  src/pli.c
+e0add8c2a790a050212dad61ae93b9b2439b52e50d5cbb47a45abf5e73e9721c  src/pli_parse.h
+f83f5c36c9cd3d19cffb7ed303def8763309e4ec26f4a89c9f6117b1e30cb167  src/pli_pp.h
+8f6a1a8a43f3d7115d3b42765091d25dc2d235c555eeb045cee6705c2e5dbc2a  src/pli_stmt.h
+e64bbfe0d9db126a1502e976330045816fd6ce5e6119f734f3aba520a1aeff13  src/pli_walk.h
+0d346a58e1fc9c5d54400fb59933d79ac6c39729e66c0c02b80218d84ceecad9  src/pli.c
 ```
 
 To see what pli has changed since:

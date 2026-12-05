@@ -1,0 +1,30 @@
+ /* ENTRY statements: an entry calling itself, and the procedure's
+    entries known in the same source without a declaration (PL/I (F)
+    would want each declared, inside the procedure too), and an
+    entry as an ENTRY variable's value (F has no ENTRY VARIABLE),
+    and entries RETURNS(CHARACTER(*)), of an internal procedure */
+ ENTRYREC: PROCEDURE OPTIONS(MAIN);
+    DCL E ENTRY VARIABLE;
+    PUT SKIP LIST(TWICE(21));
+    CALL HELLO;
+    PUT SKIP LIST(COUNTDN(3));
+    E = HELLO;
+    CALL E;
+    PUT SKIP LIST('<' || WORD(2) || '>', '<' || REP('XY', 3) || '>');
+ WORD: PROCEDURE(N) RETURNS(CHARACTER(*));
+    DCL (N, K) FIXED BINARY(31), T CHARACTER(*);
+    IF N = 2 THEN RETURN('TWO');
+    RETURN('MANY');
+ REP: ENTRY(T, K) RETURNS(CHARACTER(*));
+    RETURN(COPY(T, K));
+ END WORD;
+ END ENTRYREC;
+ TWICE: PROCEDURE(X) RETURNS(FIXED BINARY(31)) RECURSIVE;
+    DCL (X, Y) FIXED BINARY(31);
+    RETURN(X * 2);
+ COUNTDN: ENTRY(Y) RETURNS(FIXED BINARY(31));
+    IF Y = 0 THEN RETURN(100);
+    RETURN(COUNTDN(Y - 1) + 1);
+ HELLO: ENTRY;
+    PUT SKIP LIST('HELLO', TWICE(4));
+ END TWICE;

@@ -165,11 +165,15 @@ static int pli_s370_isochar(int code) {
  * active twice at once); otherwise it is a static area, as fort370's
  * units have, and its AUTOMATIC storage is allocated -- and its
  * INITIAL evaluated -- at each entry all the same, by the code the
- * front end makes.  The C entry, `main', is static. */
+ * front end makes.  The C entry, `main', is static.  An entry's stub
+ * (pli's ENTRY statement: the procedure's name and each entry's, each
+ * calling NAME.body) is as its procedure is: COUNTDN calling itself
+ * through its stub in a RECURSIVE procedure is that stub active twice. */
 static int s370_front_dynamic(Node *fn) {
     Ast *p;
-    if (fn->unit < 0 || fn->unit >= pu_n) return 0;
-    p = pu_ast[fn->unit];
+    if (fn->unit < 0 || fn->unit >= MAX_UNIT) return 0;
+    if (fn->unit >= pu_n) p = pu_ebody[fn->unit];
+    else p = pu_ast[fn->unit];
     return p && (p->flags & F_RECURSIVE) != 0;
 }
 

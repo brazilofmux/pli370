@@ -152,6 +152,11 @@ struct Ast {
     int   cpon, cpoff;   /* PROCEDURE, BEGIN: the computational conditions its
                           * prefix enables and disables, bit 1<<C_* */
     Dft  *dft;           /* DEFAULT: its rules */
+    int   eidx;          /* ENTRY: its number in its procedure, 1 on;
+                          * PROCEDURE: how many ENTRY statements it has */
+    int   eblk;          /* ENTRY: where the body goes on, being lowered */
+    Ast  *eproc;         /* ENTRY: its procedure; an entry's shape: the ENTRY */
+    Ast  *esig;          /* ENTRY: its shape, the procedure callers see */
 };
 
 /* --- Declarations --------------------------------------------------- */
@@ -261,6 +266,8 @@ struct Decl {
 #define S_DELETE  50
 #define S_ITERATE 51
 #define S_DEFAULT 52   /* dft: its rules (beyond G) */
+#define S_ENTRY   53   /* a secondary entry point (IBM's): args, ret, flags
+                        * as PROCEDURE's */
 
 /* DEFAULT's rules (full PL/I's, the Optimizer's; GC33-0009-3, 81-83):
  * the names a rule's RANGE takes, or the parameter descriptors, and
@@ -1699,12 +1706,10 @@ static Ast *p_put(int line) {
 }
 
 /* PROCEDURE [(params)] [OPTIONS(...)] [RECURSIVE] [RETURNS(...)]; */
-static Ast *p_proc(int line, char **lbl, int nlbl) {
-    Ast *s;
+/* PROCEDURE's and ENTRY's: the parameters, then OPTIONS, RECURSIVE,
+ * RETURNS ... to the semicolon */
+static void p_proc_head(Ast *s, char *what) {
     Ast *last;
-    s = new_ast(S_PROC, line);
-    s->lbl = lbl;
-    s->nlbl = nlbl;
     last = NULL;
     if (accept(T_LP)) {
         for (;;) {
@@ -1747,11 +1752,21 @@ static Ast *p_proc(int line, char **lbl, int nlbl) {
             adv();
             s->ret = p_returns();
         } else if (is_kw2("EXTERNAL", "EXT")) {
-            p_error("EXTERNAL on PROCEDURE is not yet taken (P3)");
+            char m[80];
+            sprintf(m, "EXTERNAL on %s is not yet taken (P3)", what);
+            p_error(m);
             adv();
             if (tk() == T_LP) tp = match_paren(tp);
         } else break;
     }
+}
+
+static Ast *p_proc(int line, char **lbl, int nlbl) {
+    Ast *s;
+    s = new_ast(S_PROC, line);
+    s->lbl = lbl;
+    s->nlbl = nlbl;
+    p_proc_head(s, "PROCEDURE");
     if (!expect(T_SEMI, "; after PROCEDURE")) skip_stmt();
     s->body = p_body(s);
     return s;
@@ -2149,6 +2164,15 @@ static Ast *p_stmt(void) {
             return s;
         }
         if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("ENTRY") && tk_at(tp + 1) != T_EQ) {
+        /* NAME: ENTRY [(parameters)] [RETURNS(...)] [OPTIONS(...)];
+         * a second way into the procedure (IBM's; G App. D leaves it out) */
+        p_beyond("the ENTRY statement is not Subset G (G App. D)");
+        adv();
+        s = new_ast(S_ENTRY, line);
+        p_proc_head(s, "ENTRY");
+        if (!expect(T_SEMI, "; after ENTRY")) skip_stmt();
+        if (nlbl != 1) p_error("an ENTRY statement has one label, its name");
     } else if (is_kw2("PROCEDURE", "PROC")) {
         adv();
         s = p_proc(line, lbl, nlbl);

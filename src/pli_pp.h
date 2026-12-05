@@ -1657,7 +1657,10 @@ static int pp_text_args(PPCur *c, PPSym *p, PVal *a, int depth) {
                 if (ch == '\'') { PPCur t; t = *c; pt_next(&t); *c = t; continue; }
                 if (ch == '/' && c->i + 1 < n && s[c->i + 1] == '*') { pc_skipblank(c); continue; }
                 if (ch == '(') depthp++;
-                if (depthp == 0 && (ch == ',' || ch == ')')) {
+                /* a keyword argument is the whole text in its
+                 * parentheses, commas and all: PARMS(A,B,C) is "A,B,C"
+                 * (CBT's macros build parameter lists from it) */
+                if (depthp == 0 && (ch == ')' || (ch == ',' && kwi < 0))) {
                     PPOut o;
                     PPCur sub;
                     PPSrc ss;

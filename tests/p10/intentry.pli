@@ -1,0 +1,28 @@
+ /* ENTRY statements in an internal procedure: each entry is called
+    with the static link the procedure is, and reaches its parent's
+    variables (IBM's; beyond G, App. D).  Names from I to N and
+    FIXED BINARY(15) results: PL/I (F) types a call by the name's
+    default attributes, not the RETURNS (IEM0567I); and variables for
+    arguments, F passing a constant as a dummy of its own type */
+ INTENTRY: PROCEDURE OPTIONS(MAIN);
+    DCL (BASE, A5, A7, A1K) FIXED BINARY(31);
+    BASE = 100; A5 = 5; A7 = 7; A1K = 1000;
+    PUT SKIP LIST(KADD(A5), KSUB(A7));
+    CALL KSET(A1K);
+    PUT SKIP LIST(KADD(A5), BASE);
+    CALL INNER;
+ KADD: PROCEDURE(X) RETURNS(FIXED BINARY(15));
+    DCL (X, Y, Z) FIXED BINARY(31);
+    RETURN(BASE + X);
+ KSUB: ENTRY(Y) RETURNS(FIXED BINARY(15));
+    RETURN(BASE - Y);
+ KSET: ENTRY(Z);
+    BASE = Z;
+ END KADD;
+ INNER: PROCEDURE;
+    /* from a sibling: the link is the main procedure's */
+    A5 = 42; A7 = 2;
+    CALL KSET(A5);
+    PUT SKIP LIST('INNER', KSUB(A7), BASE);
+ END INNER;
+ END INTENTRY;

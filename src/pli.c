@@ -463,6 +463,7 @@ int main(int argc, char **argv) {
         ext->ty.k = TK_ENTRY;
         ext->proc = root;
         ext->link = proc_link(root, pl_outer);
+        entry_syms(root, pl_outer);
         unit_add(root, pl_outer);
     } else {
         /* a package: its declarations and procedures in one block */
@@ -471,6 +472,7 @@ int main(int argc, char **argv) {
         units_in(root->body, pk);
     }
     implicit_decls(root);
+    entry_shapes();
     if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
     uplevel_layout();
 
@@ -487,18 +489,48 @@ int main(int argc, char **argv) {
 
     /* the units: every procedure, then the C entry if there is a MAIN;
      * a procedure linking by HOST.NAME or PACKAGE.NAME is local */
+    /* a procedure with ENTRY statements is its body, NAME.body, local;
+     * its name and each entry's are stubs that call it */
     {
         int nu;
-        nu = pu_n + (pl_main ? 1 : 0);
+        int ns;
+        int j;
+        ns = 0;
+        for (i = 0; i < pu_n; i++)
+            if (pu_ast[i]->eidx) ns = ns + 1 + pu_ast[i]->eidx;
+        nu = pu_n + ns + (pl_main ? 1 : 0);
+        if (nu > MAX_UNIT) { pl_error_at(1, "too many procedures"); fdputs("pli: compilation failed\n", 2); return 1; }
         pl_nunits = nu;
+        j = pu_n;
+        for (i = 0; i < pu_n; i++) {
+            Ast *e;
+            if (!pu_ast[i]->eidx) continue;
+            pu_esig[j] = pu_ast[i];
+            pu_ebody[j] = pu_ast[i];
+            pu_node[j].name = pu_ast[i]->blk->link;
+            j = j + 1;
+            for (e = pu_ast[i]->body; e; e = e->next)
+                if (e->k == S_ENTRY && e->esig) {
+                    pu_esig[j] = e->esig;
+                    pu_ebody[j] = pu_ast[i];
+                    pu_node[j].name = e->esig->blk->link;
+                    j = j + 1;
+                }
+        }
         for (i = 0; i < nu; i++) {
             pu_node[i].unit = i;
             pu_node[i].next = i + 1 < nu ? &pu_node[i + 1] : NULL;
             pu_node[i].body = NULL;
             pu_node[i].is_varargs = 0;
-            if (i < pu_n) {
+            if (i < pu_n && pu_ast[i]->eidx) {
+                pu_node[i].name = body_link(pu_ast[i]);
+                pu_node[i].is_static = 1;
+            } else if (i < pu_n) {
                 pu_node[i].name = pu_ast[i]->blk->link;
                 pu_node[i].is_static = strchr(pu_ast[i]->blk->link, '.') != NULL;
+            } else if (i < pu_n + ns) {
+                pu_ast[i] = NULL;
+                pu_node[i].is_static = strchr(pu_node[i].name, '.') != NULL;
             } else {
                 pu_ast[i] = NULL;
                 pu_node[i].name = "main";

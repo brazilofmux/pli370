@@ -49,6 +49,10 @@ The run time (PLIRT) changed: reinstall it with the compiler.
 - **DO over a chain.**  The front end is pli at `69faef86`: DO with
   a control variable not arithmetic, `DO P = HEAD REPEAT P->NEXT
   WHILE(P ^= NULL)`, as the Optimizer has it.
+- **The ENTRY statement.**  The front end is pli at `bb6b8c80`:
+  secondary entry points, in external and internal procedures, with
+  their own parameters and RETURNS (CHARACTER(*) too); an external
+  procedure's entries are external names of their own, as in PL/I (F).
 - **ISAM:** a DIRECT READ of a record in an overflow area no longer
   raises TRANSMIT (BISAM's "overflow record" flag is not an error).
 - **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the

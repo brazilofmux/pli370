@@ -1,0 +1,5 @@
+ /* STRICT EXPECT: the ENTRY statement is not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    RETURN;
+ S: ENTRY;
+ END R;

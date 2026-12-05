@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `bb6b8c80` on 2026-12-05: its milestones P2
+the SLOW-32 tree's commit `379689b8` on 2026-12-05: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -190,8 +190,20 @@ storage: a RECURSIVE procedure's stubs take a frame on the PL/I stack
 preprocessor fix (a STATEMENT procedure's keyword argument whole).
 `tests/p10/secentry`, `intentry`, `entryrec` and two refusals came
 with them; `p9/ppproc` grew a case.  No new run-time entries.
+At `9880ca60`, `a4352603` and `379689b8` (2026-12-05), the rest of
+P10 as this side asked for it: contextual external entries, a level
+1 alone, LIKE, several labels on a statement, CONDITION implicit,
+BY NAME, RETURNS of POINTER and the rest, ENTRY members; EVENT, and
+WAIT on MVS alone, through this side's `pli_s370_wait`
+(`s370/pli_s370_main.h`) and `runtime/pliwait.asm` (PLIWAIT, MVS's
+WAIT on an ECB list; `tests/s370/wait`).  Also two fixes this side
+reported or needed: a statement's labels placed before its saved
+stack top (CBT269/ADVNTOPT), and a structure member as an argument
+passed by reference.  Labels and line numbers now come first in
+every labelled statement, so 67 tests' assembler moved; all run as
+before.  `refuse/eventwt` is SLOW-32's alone here (`tests/refuse.sh`).
 `ref/slow32/libpli.c`, the run time's reference, is at `ccc1710f`
-(unchanged at `bb6b8c80`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
+(unchanged at `379689b8`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
 (CONTROLLED, FIXED BINARY(p,q)); before it at `99d6a8b4`
 (P10's first entries); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
 `card_load`); before it at `37c68781`
@@ -300,7 +312,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `bb6b8c80`,
+The copied front end is byte-identical to its original at `379689b8`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -313,11 +325,11 @@ ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 9931f46cb084b97f38097f3d2d0bfdbfe654d524f5b82f0dd5a4c150f37a8aa5  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-134ec961c6255b19ad9df35cd54e6ab75c64a4c3a26517c42da2eb94f247cdbd  src/pli_lower.h
-e0add8c2a790a050212dad61ae93b9b2439b52e50d5cbb47a45abf5e73e9721c  src/pli_parse.h
+b0afdfb486bed0ef1d800f7b0b1d3a8da52356b83c5fe8b8a0784aa5388b2a47  src/pli_lower.h
+ab3c160fc87d9073f9cd6d4c64b965f57da912a4bb27a7b20b9684d8e2590469  src/pli_parse.h
 f83f5c36c9cd3d19cffb7ed303def8763309e4ec26f4a89c9f6117b1e30cb167  src/pli_pp.h
-8f6a1a8a43f3d7115d3b42765091d25dc2d235c555eeb045cee6705c2e5dbc2a  src/pli_stmt.h
-e64bbfe0d9db126a1502e976330045816fd6ce5e6119f734f3aba520a1aeff13  src/pli_walk.h
+d0d0fd372f86f31b32620b2d4fc3b7ccfe70e27931a878567b62a1edca45da8a  src/pli_stmt.h
+40ee18f352d77e67f92c65f47b2f4f6652465808eb57841c7807fb44bdbb6875  src/pli_walk.h
 0d346a58e1fc9c5d54400fb59933d79ac6c39729e66c0c02b80218d84ceecad9  src/pli.c
 ```
 

@@ -1,0 +1,19 @@
+ /* WITH: ctxlib.pli */
+ /* A name CALLed, or used with arguments, and never declared is an
+    EXTERNAL ENTRY, as IBM's compilers declare it (beyond G, which
+    declares every name).  A function's result has the attributes of
+    its first letter: I to N FIXED BINARY(15), others FLOAT DECIMAL(6).
+    Variables for arguments: F passes a constant as a dummy of its own
+    type, which an external procedure cannot know */
+ CTXENT: PROCEDURE OPTIONS(MAIN);
+    DCL (A, B) FIXED BINARY(15), X FLOAT DECIMAL(6);
+    A = 6; B = 0; X = 5;
+    CALL ADDTO(A, B);
+    PUT SKIP LIST(B, KSQ(A), HALF(X));
+    CALL LOCAL(A);
+ LOCAL: PROCEDURE(N);
+    DCL N FIXED BINARY(15);
+    CALL ADDTO(N, B);
+    PUT SKIP LIST('LOCAL', N, B, KSQ(B));
+ END LOCAL;
+ END CTXENT;

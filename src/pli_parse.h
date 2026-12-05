@@ -238,6 +238,10 @@ struct Attr {
     char *badwhen;       /* ... and the milestone that takes it; NULL: bad is the whole reason */
     int   s370opts;      /* ENTRY OPTIONS(ASM, INTER, RETCODE ...): pli370's, 0 on SLOW-32 */
     int   ctl;           /* CONTROLLED (beyond G): sc is SC_BASED, the locator the run time's */
+    int   event;         /* EVENT (IBM's, beyond G): an MVS ECB, a word */
+    char *like;          /* LIKE s (beyond G): the structure whose members it copies, A.B qualified */
+    int   likeline;
+    int   likegen;       /* 1: LIKE written here; 2: a member LIKE made */
 };
 
 struct Decl {
@@ -266,6 +270,7 @@ struct Decl {
 #define S_DELETE  50
 #define S_ITERATE 51
 #define S_DEFAULT 52   /* dft: its rules (beyond G) */
+#define S_WAIT    54   /* WAIT(events) [(n)] (IBM's): args the events, x n or NULL */
 #define S_ENTRY   53   /* a secondary entry point (IBM's): args, ret, flags
                         * as PROCEDURE's */
 
@@ -452,6 +457,14 @@ static void p_error(char *msg) { pl_error_at(tline(), msg); }
  * a G program's meaning.  --strict refuses them with G's reasons
  * (docs/impl.md, "Beyond G"). */
 static void p_beyond(char *msg) { if (pl_strict) p_error(msg); }
+
+/* is nm one of statement s's labels (IBM's: a statement may have
+ * several, beyond G) */
+static int has_label(Ast *s, char *nm) {
+    int i;
+    for (i = 0; i < s->nlbl; i++) if (strcmp(s->lbl[i], nm) == 0) return 1;
+    return 0;
+}
 
 /* the current token is the identifier w (or its abbreviation a) */
 static int is_kw(char *w) { return tk() == T_ID && strcmp(tk_s[tp], w) == 0; }
@@ -1073,7 +1086,25 @@ static void p_attrs(Attr *a) {
             a->ctl = 1;
         }
         else if (is_kw("COMPLEX") || is_kw("CPLX")) { at_bad(a, "COMPLEX (not Subset G: G App. D.5.3)", NULL); adv(); }
-        else if (is_kw("LIKE")) { at_bad(a, "LIKE (not Subset G: G App. D.5.3)", NULL); adv(); if (tk() == T_ID) adv(); }
+        else if (is_kw("LIKE")) {
+            /* IBM's LIKE s: the members of the structure s (beyond G) */
+            p_beyond("LIKE (not Subset G: G App. D.5.3)");
+            a->likeline = tk_line[tp];
+            adv();
+            if (tk() == T_ID) {
+                char q[256];
+                snprintf(q, sizeof(q), "%s", tk_s[tp]);
+                adv();
+                while (tk() == T_DOT && tk_at(tp + 1) == T_ID) {
+                    adv();
+                    if (strlen(q) + strlen(tk_s[tp]) + 2 < sizeof(q)) { strcat(q, "."); strcat(q, tk_s[tp]); }
+                    adv();
+                }
+                a->like = strdup(q);
+                a->likegen = 1;
+                if (tk() == T_LP) p_error("LIKE names a structure, not an element of an array of them (IBM's rule)");
+            } else p_error("expected the structure LIKE copies");
+        }
         else if (is_kw("REAL")) { adv(); }
         else if (is_kw("UNION")) { adv(); a->has |= AT_UNION; }
         else if (is_kw("AREA")) {
@@ -1103,6 +1134,14 @@ static void p_attrs(Attr *a) {
             adv();
         }
         else if (is_kw("CONDITION") || is_kw("COND")) { adv(); a->has |= AT_CONDITION; }
+        else if (is_kw("EVENT")) {
+            /* IBM's EVENT: on MVS an ECB, a word WAIT waits on
+             * (beyond G; the user's ruling, 2026-12-05: declared on
+             * both targets, WAIT on MVS alone) */
+            p_beyond("EVENT is IBM's, not Subset G (G App. D.5.3)");
+            adv();
+            a->event = 1;
+        }
 #ifndef PLI_TARGET_S370
         else if (is_kw("OPTIONS")) {
             /* ENTRY ... OPTIONS(ASM, INTER, RETCODE): MVS's linkage to
@@ -1152,6 +1191,8 @@ static void merge_attr(Attr *into, Attr *from) {
     }
     if (from->bad && !into->bad) { into->bad = from->bad; into->badwhen = from->badwhen; }
     if (from->s370opts) into->s370opts = from->s370opts;
+    if (from->event) into->event = 1;
+    if (from->like) { into->like = from->like; into->likeline = from->likeline; into->likegen = from->likegen; }
 }
 
 static Decl *p_declaration(Decl **tail) {
@@ -1358,7 +1399,7 @@ static Ast *p_body(Ast *owner) {
         if (is_kw("END") && (tk_at(tp + 1) == T_SEMI || (tk_at(tp + 1) == T_ID && tk_at(tp + 2) == T_SEMI))) {
             adv();
             if (tk() == T_ID) {
-                if (owner->nlbl == 0 || strcmp(owner->lbl[0], tk_s[tp]) != 0) {
+                if (!has_label(owner, tk_s[tp])) {
                     char m[400], lb[160];
                     sprintf(m, "END %s does not close the group or block of line %s", tk_s[tp], pl_linestr(owner->line, lb));
                     p_error(m);
@@ -1799,7 +1840,7 @@ static void p_select_end(Ast *s) {
     if (is_kw("END")) {
         adv();
         if (tk() == T_ID) {
-            if (s->nlbl == 0 || strcmp(s->lbl[0], tk_s[tp]) != 0) p_error("END's label does not name this SELECT");
+            if (!has_label(s, tk_s[tp])) p_error("END's label does not name this SELECT");
             adv();
         }
         expect(T_SEMI, ";");
@@ -2113,7 +2154,9 @@ static Ast *p_stmt(void) {
         }
         break;
     }
-    if (nlbl > 1) pl_error_at(line, "a statement has one label in Subset G (G App. D.1.1)");
+    if (nlbl > 1 && pl_strict) pl_error_at(line, "a statement has one label in Subset G (G App. D.1.1)");
+    else if (nlbl > 1 && (is_kw2("PROCEDURE", "PROC") || is_kw("PACKAGE") || (is_kw("ENTRY") && tk_at(tp + 1) != T_EQ)))
+        pl_error_at(line, "several names of one PROCEDURE, ENTRY or PACKAGE are not yet taken");
     if ((cpon | cpoff) && !is_kw2("PROCEDURE", "PROC") && !is_kw("BEGIN") && !is_kw("PACKAGE")) {
         /* IBM's prefix on any statement, beyond G: it holds for that
          * statement alone (w_stmt) */
@@ -2159,9 +2202,12 @@ static Ast *p_stmt(void) {
         expect(T_EQ, "=");
         s->y = p_expr();
         if (accept(T_COMMA) && is_kw("BY")) {
-            p_error("BY NAME is not Subset G (G App. D.3.3)");
-            skip_stmt();
-            return s;
+            /* , BY NAME: IBM's (beyond G) -- the members of like names */
+            p_beyond("BY NAME is not Subset G (G App. D.3.3)");
+            adv();
+            if (!is_kw("NAME")) { p_error("expected NAME after BY"); skip_stmt(); return s; }
+            adv();
+            s->op = 1;
         }
         if (!expect(T_SEMI, ";")) skip_stmt();
     } else if (is_kw("ENTRY") && tk_at(tp + 1) != T_EQ) {
@@ -2477,6 +2523,25 @@ static Ast *p_stmt(void) {
         p_beyond("HALT is the Checkout compiler's, not Subset G");
         adv(); adv();
         s = new_ast(S_NULL, line);
+    } else if (is_kw("WAIT") && tk_at(tp + 1) == T_LP) {
+        /* WAIT(e, ...) [(n)]: IBM's, for its tasks (beyond G) */
+        Ast **tl;
+        p_beyond("WAIT is IBM's, not Subset G (G App. D.3.3)");
+        adv();
+        s = new_ast(S_WAIT, line);
+        adv();
+        tl = &s->args;
+        for (;;) {
+            *tl = p_expr();
+            if (*tl) tl = &(*tl)->next;
+            if (!accept(T_COMMA)) break;
+        }
+        if (!expect(T_RP, ")")) { skip_stmt(); return s; }
+        if (accept(T_LP)) {
+            s->x = p_expr();
+            if (!expect(T_RP, ")")) { skip_stmt(); return s; }
+        }
+        if (!expect(T_SEMI, ";")) skip_stmt();
     } else if (is_kw("ITERATE")) {
         /* ITERATE [label]: to the END of the iterative DO group (beyond G) */
         p_beyond("ITERATE is not Subset G (G 2.4.5, CH6)");

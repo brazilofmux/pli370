@@ -1,0 +1,6 @@
+ /* tests/p10/ctxcond's external procedure */
+ SIGBAD: PROCEDURE(K);
+    DCL K FIXED BINARY(15);
+    IF K = 1 THEN SIGNAL CONDITION(BADSTMT);
+    ELSE SIGNAL CONDITION(OTHER);
+ END SIGBAD;

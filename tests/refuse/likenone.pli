@@ -1,0 +1,4 @@
+ /* EXPECT: NOSUCH: LIKE names no structure */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL 1 C LIKE NOSUCH;
+ END R;

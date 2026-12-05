@@ -1,0 +1,15 @@
+ /* the external procedures tests/p10/ctxent calls undeclared */
+ ADDTO: PROCEDURE(P, Q);
+    DCL (P, Q) FIXED BINARY(15);
+    Q = Q + P * 2;
+ END ADDTO;
+*PROCESS;
+ KSQ: PROCEDURE(V) RETURNS(FIXED BINARY(15));
+    DCL V FIXED BINARY(15);
+    RETURN(V * V);
+ END KSQ;
+*PROCESS;
+ HALF: PROCEDURE(Y) RETURNS(FLOAT DECIMAL(6));
+    DCL Y FLOAT DECIMAL(6);
+    RETURN(Y / 2);
+ END HALF;

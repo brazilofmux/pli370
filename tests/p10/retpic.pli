@@ -1,0 +1,26 @@
+ /* RETURNS(POINTER) and RETURNS(PICTURE) checked by PL/I (F): external
+    procedures declared with their RETURNS, F typing an internal one's
+    calls by its name (IEM0567I).  PUT LIST of a pictured result is
+    its characters (G 8.8.2.4 Step 5) */
+ RETPIC: PROCEDURE OPTIONS(MAIN);
+    DCL (X, Y) FIXED BIN(31), V FIXED BIN(31) BASED(Q), Q POINTER;
+    DCL KWHICH ENTRY(FIXED BIN(15), POINTER, POINTER)
+       RETURNS(POINTER);
+    DCL MONEY ENTRY(FIXED BINARY(15)) RETURNS(PICTURE '$$$,$$9');
+    DCL (K1, K2, K3, K4) FIXED BINARY(15);
+    X = 11; Y = 22; K1 = 1; K2 = 2; K3 = 1234; K4 = 5;
+    Q = KWHICH(K1, ADDR(X), ADDR(Y)); PUT SKIP LIST(V);
+    Q = KWHICH(K2, ADDR(X), ADDR(Y)); PUT LIST(V);
+    PUT SKIP LIST(MONEY(K3), MONEY(K4));
+ END RETPIC;
+*PROCESS;
+ KWHICH: PROCEDURE(K, P1, P2) RETURNS(POINTER);
+    DCL K FIXED BINARY(15), (P1, P2) POINTER;
+    IF K = 1 THEN RETURN(P1);
+    RETURN(P2);
+ END KWHICH;
+*PROCESS;
+ MONEY: PROCEDURE(K) RETURNS(PICTURE '$$$,$$9');
+    DCL K FIXED BINARY(15);
+    RETURN(K);
+ END MONEY;

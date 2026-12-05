@@ -1,0 +1,31 @@
+ /* WITH: evchk.pli */
+ /* EVENT (IBM's; beyond G): declared on both targets, an MVS ECB, one
+    word, incomplete (0) when its storage is allocated.  Passed by
+    reference.  WAIT is MVS's alone (refuse/eventwt) */
+ EVENT: PROCEDURE OPTIONS(MAIN);
+    DCL E EVENT, EA(3) EVENT, ES EVENT STATIC;
+    DCL 1 S, 2 K FIXED BINARY(15), 2 SE EVENT, 2 L FIXED BINARY(15);
+    DCL EB EVENT BASED(P), EC(2) EVENT CONTROLLED;
+    DCL W FIXED BINARY(31) BASED(Q);
+    DCL (P, Q) POINTER;
+    DCL EVCHK ENTRY(EVENT, POINTER);
+    DCL (F, G) EVENT;
+    S.K = 1; S.L = 2;
+    Q = ADDR(E);   PUT SKIP LIST(W);
+    Q = ADDR(EA(3)); PUT LIST(W);
+    Q = ADDR(ES);  PUT LIST(W);
+    Q = ADDR(S.SE); PUT LIST(W, S.K, S.L);
+    ALLOCATE EB;
+    Q = P;         PUT SKIP LIST(W);
+    ALLOCATE EC;
+    Q = ADDR(EC(2)); PUT LIST(W);
+    CALL CHK(E, ADDR(E));
+    CALL CHK(EA(2), ADDR(EA(2)));
+    CALL CHK(S.SE, ADDR(S.SE));
+    CALL EVCHK(EA(1), ADDR(EA(1)));
+    Q = ADDR(G);   PUT SKIP LIST(W);
+ CHK: PROCEDURE(X, A);
+    DCL X EVENT, A POINTER;
+    PUT SKIP LIST(ADDR(X) = A);
+ END CHK;
+ END EVENT;

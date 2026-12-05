@@ -358,3 +358,18 @@ static Val pli_s370_call(Sym *p, Ast *ref, int want_value) {
     r.len = iconst(0);
     return r;
 }
+
+/* --- WAIT: MVS's, on the events' ECBs ----------------------------
+ *
+ * pli's S_WAIT (IBM's WAIT (e, ...) [(n)]; SLOW-32 refuses it, the
+ * user's ruling of 2026-12-05) hands the ECBs' addresses and the count
+ * here: a list of the addresses in the frame, and runtime/pliwait.asm
+ * (PLIWAIT) issues the WAIT.  No count is all of them. */
+static void pli_s370_wait(int n, int *ecb, int cnt) {
+    int list;
+    int i;
+    list = frame_alloc(4 * n, 4);
+    for (i = 0; i < n; i++)
+        hi_emit(HI_STORE, TY_INT, i ? addi(list, 4 * i) : list, ecb[i], 0, NULL);
+    call3("pli_wait", list, iconst(n), cnt < 0 ? iconst(n) : cnt);
+}

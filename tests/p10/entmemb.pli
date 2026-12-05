@@ -1,0 +1,34 @@
+ /* ENTRY members of structures, assigned and called through:
+    qualified or named alone, in an element of an array of structures,
+    in a BASED structure through its pointer (CBT's DENTSEL table).
+    No PL/I (F) output: F has no ENTRY variables */
+ ENTMEMB: PROCEDURE OPTIONS(MAIN);
+    DCL 1 S, 2 F ENTRY(FIXED BINARY(15)) RETURNS(FIXED BINARY(15)),
+             2 G ENTRY;
+    DCL 1 T(2), 2 H ENTRY(FIXED BINARY(15)) RETURNS(FIXED BINARY(15));
+    DCL 1 B BASED(P), 2 K FIXED BINARY(15), 2 BF ENTRY;
+    DCL P POINTER, E ENTRY VARIABLE;
+    S.F = DBL;
+    G = HI;
+    T(1).H = DBL; T(2).H = SQ;
+    PUT SKIP LIST(S.F(21), F(4), T(1).H(5), T(2).H(5));
+    CALL S.G;
+    CALL G;
+    ALLOCATE B;
+    B.K = 7;
+    P -> BF = HI;
+    CALL P -> BF;
+    E = S.G;
+    CALL E;
+ DBL: PROCEDURE(N) RETURNS(FIXED BINARY(15));
+    DCL N FIXED BINARY(15);
+    RETURN(N * 2);
+ END DBL;
+ SQ: PROCEDURE(N) RETURNS(FIXED BINARY(15));
+    DCL N FIXED BINARY(15);
+    RETURN(N * N);
+ END SQ;
+ HI: PROCEDURE;
+    PUT SKIP LIST('HI');
+ END HI;
+ END ENTMEMB;

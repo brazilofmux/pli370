@@ -1,0 +1,28 @@
+ /* WITH: membadd.pli */
+ /* A structure's member as an argument, of the parameter's type: by
+    reference (G 6.4.7), qualified or not, an element of an array of
+    structures subscripted at either name; and to an ENTRY with no
+    descriptors.  A dummy until 2026-12-05 */
+ MEMBARG: PROCEDURE OPTIONS(MAIN);
+    DCL 1 S, 2 K FIXED BINARY(15), 2 L FIXED BINARY(15);
+    DCL 1 T(2), 2 M FIXED BINARY(15), 2 C CHARACTER(4);
+    DCL MEMBADD ENTRY;
+    S.K = 1; S.L = 2; T(2).M = 5; T(1).C = 'ABCD';
+    CALL BUMP(S.K);
+    CALL BUMP(L);
+    CALL BUMP(T(2).M);
+    CALL BUMP(T.M(2));
+    CALL SETC(T(1).C);
+    PUT SKIP LIST(S.K, S.L, T(2).M, T(1).C);
+    CALL MEMBADD(S.K);
+    CALL MEMBADD(L);
+    PUT SKIP LIST(S.K, S.L);
+ BUMP: PROCEDURE(X);
+    DCL X FIXED BINARY(15);
+    X = X + 10;
+ END BUMP;
+ SETC: PROCEDURE(Y);
+    DCL Y CHARACTER(4);
+    Y = 'WXYZ';
+ END SETC;
+ END MEMBARG;

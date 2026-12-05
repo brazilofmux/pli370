@@ -1,0 +1,5 @@
+ /* EXPECT: WAIT is MVS's: SLOW-32 runs one task */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL E EVENT;
+    WAIT (E);
+ END R;

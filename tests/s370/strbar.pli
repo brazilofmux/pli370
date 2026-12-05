@@ -1,0 +1,12 @@
+ /* a long string of bars, each its own X'6A' in a DC beside the C''
+    pieces: the pieces' commas and quotes counted, so no statement
+    passes column 71 (the CBT tape's TSJESSMF, '----+----|' rulers) */
+ STRBAR: PROCEDURE OPTIONS(MAIN);
+    DCL R CHARACTER(100);
+    DCL B CHARACTER(12);
+    R = '----+----|----+----|----+----|----+----|----+----|' ||
+        '----+----|----+----|----+----|----+----|----+----|';
+    PUT SKIP EDIT(R) (A);
+    B = '||||||||||||';
+    PUT SKIP LIST(LENGTH(R), B, INDEX(R, '|'));
+ END STRBAR;

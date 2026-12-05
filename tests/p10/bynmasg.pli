@@ -1,0 +1,36 @@
+ /* A = B, BY NAME (IBM's; beyond G, App. D.3.3): the members whose
+    names every structure has, level by level, in the target's order;
+    names any of them lacks are left alone.  An element of an array
+    of structures on either side; an expression of structures */
+ BYNMASG: PROCEDURE OPTIONS(MAIN);
+    DCL 1 A,
+          2 X FIXED BINARY(15),
+          2 ONLYA FIXED BINARY(15),
+          2 SUB,
+            3 P FIXED BINARY(15),
+            3 Q FIXED BINARY(15),
+          2 Y FIXED BINARY(15),
+          2 V(3) FIXED BINARY(15);
+    DCL 1 B,
+          2 Y FIXED BINARY(15),
+          2 SUB,
+            3 Q FIXED BINARY(15),
+            3 R FIXED BINARY(15),
+          2 X FIXED BINARY(15),
+          2 ONLYB FIXED BINARY(15),
+          2 V(3) FIXED BINARY(15);
+    DCL 1 C, 2 X FIXED BINARY(15), 2 Y FIXED BINARY(15);
+    DCL 1 T(2), 2 X FIXED BINARY(15), 2 Z FIXED BINARY(15);
+    A.X = 0; A.ONLYA = 9; A.P = 8; A.Q = 0; A.Y = 0; A.V = 0;
+    B.Y = 2; B.Q = 3; B.R = 4; B.X = 1; B.ONLYB = 5; B.V = 6;
+    A = B, BY NAME;
+    PUT SKIP LIST(A.X, A.ONLYA, A.P, A.Q, A.Y);
+    PUT SKIP LIST(A.V(1), A.V(3));
+    C.X = 10; C.Y = 20;
+    A = B + C, BY NAME;
+    PUT SKIP LIST(A.X, A.Y, A.V(2), A.Q);
+    T(1).X = 0; T(1).Z = 7; T(2).X = 0; T(2).Z = 0;
+    T(2) = C, BY NAME;
+    C = T(1), BY NAME;
+    PUT SKIP LIST(T(2).X, T(2).Z, C.X, C.Y);
+ END BYNMASG;

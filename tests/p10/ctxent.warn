@@ -1,0 +1,3 @@
+ctxent.pli:11: warning: ADDTO is not declared: EXTERNAL ENTRY, as IBM's compilers declare a name CALLed (G declares every name, App. D.5.2)
+ctxent.pli:12: warning: KSQ is not declared: EXTERNAL ENTRY RETURNS(FIXED BINARY(15)), as IBM's compilers declare a name used with arguments (G declares every name, App. D.5.2)
+ctxent.pli:12: warning: HALF is not declared: EXTERNAL ENTRY RETURNS(FLOAT DECIMAL(6)), as IBM's compilers declare a name used with arguments (G declares every name, App. D.5.2)

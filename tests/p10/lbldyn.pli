@@ -1,0 +1,18 @@
+ /* A GOTO to the label of a statement that takes stack for its
+    temporaries (REPEAT's result): the label before the stack level
+    the statement saves (pli370 found it, on the CBT tape's ADVNTOPT).
+    And a label on an assignment to several targets, arrays.  No PL/I
+    (F) output: F's REPEAT takes a constant count alone */
+ LBLDYN: PROCEDURE OPTIONS(MAIN);
+    DCL N FIXED BINARY(15), (A(3), C(2)) FIXED BINARY(15);
+    N = 0;
+    GOTO L1;
+ L1: PUT SKIP LIST(REPEAT('AB', N));
+    N = N + 1;
+    IF N < 3 THEN GOTO L1;
+    N = 0;
+ L2: A, C = 7;
+    N = N + 1;
+    IF N < 2 THEN GOTO L2;
+    PUT SKIP LIST(A(1), A(3), C(2), N);
+ END LBLDYN;

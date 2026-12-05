@@ -1,0 +1,4 @@
+ctxcond.pli:10: warning: BADSTMT is not declared: CONDITION EXTERNAL, as IBM's compilers declare it implicitly (G declares every name, App. D.5.2)
+ctxcond.pli:17: warning: OTHER is not declared: CONDITION EXTERNAL, as IBM's compilers declare it implicitly (G declares every name, App. D.5.2)
+sigbad.pli:4: warning: BADSTMT is not declared: CONDITION EXTERNAL, as IBM's compilers declare it implicitly (G declares every name, App. D.5.2)
+sigbad.pli:5: warning: OTHER is not declared: CONDITION EXTERNAL, as IBM's compilers declare it implicitly (G declares every name, App. D.5.2)

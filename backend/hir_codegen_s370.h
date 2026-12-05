@@ -3591,14 +3591,15 @@ static void s370_emit_dc_string(char *label, unsigned char *s, int len) {
             int c;
             int x;
             c = s[i];
-            if ((c == '\'' || c == '&') && n + 2 > 40) break;
-            if (n + 1 > 40) break;
             x = s370_ebc_odd(c);
 #ifdef __MVS__
             if (x < 0 && pli_s370_ascii_of[c] == 0x3F && c != 0x6F) x = c;   /* the table's ASCII '?' */   /* pli370: a byte not a character, as itself */
 #else
             if (x < 0 && (c < 32 || c > 126)) x = c;   /* pli370: a byte not a character (a NUL pli counts in), as itself */
 #endif
+            if (x >= 0 && n > 0 && n + 7 > 40) break;
+            if (x < 0 && (c == '\'' || c == '&') && n + 2 > 40) break;
+            if (x < 0 && n + 1 > 40) break;
             if (x >= 0) {
                 /* pli370: X'..' for a character as370 would give
                  * another code than the system's */
@@ -3606,10 +3607,11 @@ static void s370_emit_dc_string(char *label, unsigned char *s, int len) {
                 if (n > 0) f_c(',');
                 f_s("X'"); f_c("0123456789ABCDEF"[x >> 4]); f_c("0123456789ABCDEF"[x & 15]); f_c('\'');
                 i = i + 1;
-                n = n + 4;
+                n = n + 7;      /* ',X'6A'' and the C'' it closed: as written (CBT096/TSJESSMF's
+                                 * '----+----|' rulers passed column 71 counted as 4) */
                 continue;
             }
-            if (!inc) { if (n > 0) f_c(','); f_s("C'"); inc = 1; }
+            if (!inc) { if (n > 0) { f_c(','); n = n + 3; } f_s("C'"); inc = 1; }
             if (c == '\'' || c == '&') { f_c(c); f_c(c); n = n + 1; }
 #ifdef __MVS__
             else if (!isprint(c)) f_c('?');          /* EBCDIC: printable is not 32..126 */

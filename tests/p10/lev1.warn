@@ -1,0 +1,1 @@
+lev1.pli:19: warning: Q is not declared: POINTER, as IBM's compilers declare it implicitly (G declares every name, App. D.5.2)

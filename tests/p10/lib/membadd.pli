@@ -1,0 +1,5 @@
+ /* tests/p10/membarg's external procedure, its ENTRY undescribed */
+ MEMBADD: PROCEDURE(Z);
+    DCL Z FIXED BINARY(15);
+    Z = Z + 100;
+ END MEMBADD;

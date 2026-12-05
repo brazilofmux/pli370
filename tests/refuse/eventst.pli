@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: EVENT is IBM's, not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL E EVENT;
+ END R;

@@ -1,0 +1,37 @@
+ /* LIKE s: the members of the structure s, their names and
+    attributes, under the item that says LIKE (IBM's; beyond G, App.
+    D.5.3).  At level 1 and below it, s declared after the LIKE, s a
+    minor structure by its qualified name, an array LIKE s, and s an
+    enclosing procedure's */
+ LIKE: PROCEDURE OPTIONS(MAIN);
+    DCL 1 CUR LIKE REC;
+    DCL 1 REC,
+          2 KEY CHARACTER(4),
+          2 AMT FIXED DECIMAL(7,2),
+          2 WHEN,
+            3 YY FIXED BINARY(15),
+            3 MM FIXED BINARY(15);
+    DCL 1 PAIR,
+          2 OLD LIKE REC,
+          2 NEW LIKE REC;
+    DCL 1 DAY LIKE REC.WHEN;
+    DCL 1 HIST(3) LIKE REC;
+    REC.KEY = 'AB12'; REC.AMT = 12.5; REC.YY = 1987; REC.MM = 6;
+    CUR = REC;
+    CUR.AMT = CUR.AMT * 2;
+    PUT SKIP LIST(CUR.KEY, CUR.AMT, CUR.YY, CUR.MM);
+    PAIR.OLD = REC;
+    PAIR.NEW = CUR;
+    PAIR.NEW.WHEN.MM = 7;
+    PUT SKIP LIST(PAIR.OLD.AMT, PAIR.NEW.AMT, PAIR.NEW.MM);
+    DAY = PAIR.NEW.WHEN;
+    HIST(2).AMT = DAY.YY + DAY.MM;
+    PUT SKIP LIST(DAY.YY, DAY.MM, HIST(2).AMT);
+    CALL INNER;
+ INNER: PROCEDURE;
+    DCL 1 MINE LIKE REC;
+    MINE = REC;
+    MINE.KEY = 'ZZ99';
+    PUT SKIP LIST(MINE.KEY, MINE.AMT, REC.KEY);
+ END INNER;
+ END LIKE;

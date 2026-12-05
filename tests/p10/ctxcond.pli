@@ -1,0 +1,20 @@
+ /* WITH: sigbad.pli */
+ /* A condition named in ON, SIGNAL or REVERT and never declared is
+    CONDITION EXTERNAL, as IBM's compilers declare it (beyond G, which
+    declares every name, 4.6.2 Case 7): the same condition in every
+    compilation that names it.  SIGBAD signals it, undeclared too */
+ CTXCOND: PROCEDURE OPTIONS(MAIN);
+    DCL SIGBAD ENTRY(FIXED BINARY(15));
+    DCL N FIXED BINARY(15);
+    N = 0;
+    ON CONDITION(BADSTMT) BEGIN;
+       N = N + 1;
+       PUT SKIP LIST('BADSTMT', N);
+    END;
+    CALL SIGBAD(1);
+    SIGNAL CONDITION(BADSTMT);
+    REVERT CONDITION(BADSTMT);
+    ON CONDITION(OTHER) PUT SKIP LIST('OTHER');
+    CALL SIGBAD(2);
+    PUT SKIP LIST('END', N);
+ END CTXCOND;

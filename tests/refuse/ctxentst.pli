@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: a procedure called is declared ENTRY in Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY;
+    I = 1;
+    CALL ELSEWHERE(I);
+ END R;

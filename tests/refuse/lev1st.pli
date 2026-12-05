@@ -1,0 +1,5 @@
+ /* STRICT EXPECT: a structure without members */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL 1 X FIXED BINARY(15);
+    X = 1;
+ END R;

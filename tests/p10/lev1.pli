@@ -1,0 +1,22 @@
+ /* A level 1 with no members is the name alone, as IBM's compilers
+    take it (beyond G, where a level number begins a structure).  And
+    an implicit declaration by context, wherever the context stands:
+    Q is assigned ADDR(...) before BASED(Q) makes it a POINTER */
+ LEV1: PROCEDURE OPTIONS(MAIN);
+    DCL 1 TAB(4) FIXED BINARY(15) STATIC INITIAL(10, 20, 30, 40);
+    DCL 1 S CHARACTER(12) VARYING;
+    DCL 1 X FIXED BINARY(15), 1 Y FLOAT DECIMAL(6);
+    DCL K FIXED BINARY(15);
+    S = 'LEVEL';
+    S = S || ' ONE';
+    X = 0;
+    DO K = 1 TO 4;
+       X = X + TAB(K);
+    END;
+    Y = X / 8;
+    PUT SKIP LIST(S, LENGTH(S), X, Y);
+    Q = ADDR(TAB(2));
+    DCL 1 M(2) FIXED BINARY(15) BASED(Q);
+    M(2) = M(1) + M(2);
+    PUT SKIP LIST(TAB(1), TAB(2), TAB(3), TAB(4));
+ END LEV1;

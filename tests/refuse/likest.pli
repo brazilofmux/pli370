@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: LIKE (not Subset G: G App. D.5.3) */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL 1 A, 2 B FIXED BINARY;
+    DCL 1 C LIKE A;
+    C.B = 1;
+ END R;

@@ -49,6 +49,14 @@ def main():
             # its warnings: those in NAME.warn, if there is one, else none
             # (as pli's run-tests.sh holds them)
             warns = [re.sub(r'^.*/', '', l) for l in r.stdout.decode(errors='replace').splitlines() if 'warning:' in l]
+            # and the sources it is linked with, lib/'s (/* WITH: a.pli */),
+            # whose warnings follow, as compile.sh gives them
+            m = re.search(r'WITH: (.*) \*/', l1)
+            for wsrc in (m.group(1).split() if m else []):
+                lo = os.path.join(w, 'lib.s')
+                rl = subprocess.run([pli] + mg + [os.path.join(os.path.dirname(src), 'lib', wsrc), lo],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                warns += [re.sub(r'^.*/', '', l) for l in rl.stdout.decode(errors='replace').splitlines() if 'warning:' in l]
             wf = os.path.splitext(src)[0] + '.warn'
             want = open(wf).read().splitlines() if os.path.exists(wf) else []
             if warns != want:

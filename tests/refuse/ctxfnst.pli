@@ -1,0 +1,5 @@
+ /* STRICT EXPECT: KSQ is not declared (G App. D.5.2) */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY;
+    I = KSQ(2);
+ END R;

@@ -1,0 +1,5 @@
+ /* tests/p10/event's external procedure: an EVENT by its descriptor */
+ EVCHK: PROCEDURE(X, A);
+    DCL X EVENT, A POINTER;
+    PUT SKIP LIST('EVCHK', ADDR(X) = A);
+ END EVCHK;

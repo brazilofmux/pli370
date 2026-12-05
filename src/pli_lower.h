@@ -21,6 +21,9 @@
  * machine.  The binary ones go through intern_bin, so that an S/370
  * back end can tell them apart (pli370's pli_s370_intern_bin). */
 #ifdef PLI_TARGET_S370
+/* WAIT(e, ...) [(n)]: the n ECBs' addresses (HIR values), and the
+ * count wanted or -1 for all of them (pli370's) */
+static void pli_s370_wait(int n, int *ecb, int cnt);
 static int pli_s370_intern_bin(char *b, int n);
 #define intern_bin(b, n) pli_s370_intern_bin(b, n)
 #else
@@ -977,6 +980,7 @@ static Val load_at(int addr, PTy t, Sym *s) {
         r.vhi = s && s->at && s->at->offarea ? area_addr(s->at->offarea, s->blk) : -1;
         break;
     case TK_AREA:
+    case TK_EVENT:
         r.v = addr;
         break;
     case TK_ENTRY:
@@ -1148,6 +1152,9 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         if (x.t.k != TK_OFFSET) { w_error("an OFFSET is assigned an offset (G App. D.7.2 item 9)"); return; }
         hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
         return;
+    case TK_EVENT:
+        w_error("an EVENT is not assigned: WAIT and the tasks that complete it set it (IBM's)");
+        return;
     case TK_AREA:
         if (x.t.k != TK_AREA) { w_error("an AREA is assigned an area"); return; }
         if (x.isk) call2("pli_area_init", addr, iconst(t.len));      /* EMPTY() */
@@ -1286,8 +1293,10 @@ static int need_bit(Val *xp, char *what) {
 static Val ex(Ast *e);
 static Val call_proc(Sym *p, Ast *ref, int want_value);
 static Val call_entry_var(Sym *v, Ast *ref, int want);
+static Sym *entry_member(Ast *e);
 static Val entry_value(Sym *p);
 static Val builtin(Ast *e, int *done);
+static Sym *imp_entry(Ast *r, int func);
 
 static Val v_arith(int v, PTy t) {
     Val r;
@@ -1924,6 +1933,7 @@ static Val ex_ref_val(Ast *e) {
     PTy t;
     char m[200];
     if (strcmp(e->s, "*") == 0) { w_error("* is not an expression here"); return v_bad(); }
+    if ((s = entry_member(e)) != NULL) return call_entry_var(s, e, 1);
     s = e->z ? NULL : lookup(cur_env, e->s);
     if (s && s->kind == SK_CONST) {
         /* a named constant: its VALUE, as the declared type (a
@@ -1973,6 +1983,13 @@ static Val ex_ref_val(Ast *e) {
             }
             r = builtin(e, &done);
             if (done) return r;
+            if (!pl_strict) {
+                /* IBM's: a name with arguments, no built-in, is an
+                 * external entry by its context */
+                Sym *p;
+                p = imp_entry(e, 1);
+                return call_proc(p, e, 1);
+            }
             sprintf(m, "%s is not declared (G App. D.5.2)", e->s);
             w_error(m);
             return v_bad();

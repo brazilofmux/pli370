@@ -6,13 +6,14 @@
 # what pli takes beyond Subset G, compiled without --strict and refused
 # with it.  Exit status 0 when every one holds.  SLOW32ONLY: refusals
 # of what pli370 takes and SLOW-32 never will, skipped here: entopts,
-# ENTRY OPTIONS(ASM, INTER, RETCODE), MVS's linkage.
+# ENTRY OPTIONS(ASM, INTER, RETCODE), MVS's linkage; eventwt, WAIT,
+# MVS's alone (runtime/pliwait.asm).
 set -u
 T="$(cd "$(dirname "$0")" && pwd)"
 P="$(dirname "$T")"
 W="$(mktemp -d)"
 trap 'rm -f "$W/r.s" "$W/r.err"; rmdir "$W"' EXIT
-SLOW32ONLY=" entopts "
+SLOW32ONLY=" entopts eventwt "
 bad=0; n=0; skip=0
 for f in "$T"/refuse/*.pli; do
     name=$(basename "$f" .pli)

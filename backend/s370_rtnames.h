@@ -170,6 +170,7 @@ static char *s370_rt_map[] = {
     "pli_ctl_cur",       "PLICTLC",
     "pli_ctl_free",      "PLICTLF",
     "pli_ctl_count",     "PLICTLN",
+    "pli_wait",          "PLIWAIT",     /* pli's P10: WAIT, runtime/pliwait.asm */
     "pli_area_alloc",    "PLIAALLO",
     "pli_area_free",     "PLIAFREE",
     "pli_area_init",     "PLIAINIT",

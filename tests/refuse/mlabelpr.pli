@@ -1,0 +1,6 @@
+ /* EXPECT: several names of one PROCEDURE */
+ R: PROCEDURE OPTIONS(MAIN);
+    CALL P;
+ P: Q: PROCEDURE;
+ END P;
+ END R;

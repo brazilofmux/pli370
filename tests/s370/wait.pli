@@ -1,0 +1,23 @@
+ /* WAIT on MVS (runtime/pliwait.asm): an EVENT is an ECB.  Nothing in
+    one task posts one, so the program marks its ECBs complete (X'40')
+    through a BASED overlay, as a POST would, and each WAIT ends at
+    once; with (0) none is waited for, and (5) of two is both */
+ WAITT: PROCEDURE OPTIONS(MAIN);
+    DCL (E, F) EVENT, EA(3) EVENT;
+    DCL W FIXED BINARY(31) BASED(Q), Q POINTER;
+    Q = ADDR(E);  W = 1073741824;
+    WAIT (E);
+    PUT SKIP LIST('E COMPLETE', W);
+    WAIT (F) (0);
+    PUT SKIP LIST('NONE WAITED FOR');
+    WAIT (E, F) (1);
+    PUT SKIP LIST('ONE OF TWO');
+    Q = ADDR(F);  W = 1073741824;
+    WAIT (E, F) (5);
+    PUT SKIP LIST('BOTH');
+    Q = ADDR(EA(1)); W = 1073741824;
+    Q = ADDR(EA(2)); W = 1073741824;
+    Q = ADDR(EA(3)); W = 1073741824;
+    WAIT (EA(1), EA(2), EA(3));
+    PUT SKIP LIST('ALL THREE');
+ END WAITT;

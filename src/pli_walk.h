@@ -37,6 +37,7 @@
 #define TK_AREA   12   /* AREA(n): a size word, a word in use, n bytes; len is n */
 #define TK_OFFSET 13   /* OFFSET(a): a word, from a's bytes */
 #define TK_PIC    14   /* PICTURE (G 9.6.2): its len characters; its value FIXED DECIMAL(p,q) */
+#define TK_EVENT  15   /* EVENT (IBM's): a word, an MVS ECB; 0 incomplete */
 
 /* AREA's default size (G 1.5.2 item 26): PL/I (F)'s */
 #define AREA_DEFAULT 1000
@@ -139,6 +140,7 @@ static void ty_name(PTy t, char *b) {
     case TK_AREA: strcpy(b, "AREA"); break;
     case TK_OFFSET: strcpy(b, "OFFSET"); break;
     case TK_PIC: strcpy(b, "PICTURE"); break;
+    case TK_EVENT: strcpy(b, "EVENT"); break;
     case TK_STRUCT: strcpy(b, "a structure"); break;
     default: strcpy(b, "(no type)"); break;
     }
@@ -447,6 +449,16 @@ static void sym_type(Sym *s, Attr *a, int line) {
         s->ty.k = TK_OFFSET;
         return;
     }
+    if (a->event) {
+        if (a->has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL | AT_CHAR | AT_BIT | AT_POINTER | AT_LABEL | AT_ENTRY | AT_AREA | AT_OFFSET) || a->pic) {
+            sprintf(m, "%s: EVENT is the data type alone", s->name);
+            pl_error_at(line, m);
+        }
+        if (a->init) { sprintf(m, "%s: an EVENT has no INITIAL", s->name); pl_error_at(line, m); }
+        memset(&s->ty, 0, sizeof(s->ty));
+        s->ty.k = TK_EVENT;
+        return;
+    }
     if (a->has & AT_LABEL) {
         memset(&s->ty, 0, sizeof(s->ty));
         s->ty.k = TK_LABEL;
@@ -650,7 +662,7 @@ static void dft_complete(Attr *a, Attr *d, int mode) {
     int typed;
     if (mode != DM_STRUCT) {
         typed = (a->has & (AT_ARITH | AT_CHAR | AT_BIT | AT_AREA | AT_OFFSET | AT_LABEL | AT_POINTER | AT_ENTRY |
-                           AT_FILE | AT_BUILTIN | AT_CONDITION | AT_RETURNS)) || a->pic || a->fattrs;
+                           AT_FILE | AT_BUILTIN | AT_CONDITION | AT_RETURNS)) || a->pic || a->fattrs || a->event;
         if (!typed) {
             if (d->has & (AT_CHAR | AT_BIT)) {
                 a->has |= d->has & (AT_CHAR | AT_BIT);
@@ -831,6 +843,107 @@ static void lbl_arrays(Blk *b) {
 /* Enter the declarations, labels and internal procedures one
  * statement immediately holds; for a group, those of its body too (a
  * DO group is no block: its names are the block's). */
+/* IBM's LIKE (beyond G).  The structure a LIKE names: in a DECLARE of
+ * the statements (not inside a nested block), qualified A.B as a
+ * reference is; its major structure in *majp.  NULL if none. */
+static Decl *like_in(Ast *list, char *nm, Decl **majp) {
+    Decl *d;
+    Decl *f;
+    Decl *maj;
+    char first[256];
+    char *dot;
+    snprintf(first, sizeof(first), "%s", nm);
+    dot = strchr(first, '.');
+    if (dot) *dot = 0;
+    for (; list; list = list->next) {
+        if (list->k == S_DECL && !(list->flags & 1)) {
+            maj = NULL;
+            for (d = list->decls; d; d = d->next) {
+                if (d->level <= 1) maj = d;
+                if (!d->level || strcmp(d->name, first) != 0) continue;
+                if (dot) {
+                    /* A.B.C: each name a member, at any depth, of the one before */
+                    char *rest;
+                    Decl *at;
+                    rest = nm + (dot - first) + 1;
+                    at = d;
+                    while (at && *rest) {
+                        char part[256];
+                        char *e;
+                        Decl *m;
+                        snprintf(part, sizeof(part), "%s", rest);
+                        e = strchr(part, '.');
+                        if (e) *e = 0;
+                        rest = rest + strlen(part) + (e ? 1 : 0);
+                        for (m = at->next; m && m->level > at->level; m = m->next)
+                            if (strcmp(m->name, part) == 0) break;
+                        at = m && m->level > at->level ? m : NULL;
+                    }
+                    if (!at) continue;
+                    d = at;
+                }
+                if (d->a.likegen || (d->next && d->next->level > d->level)) { *majp = maj; return d; }
+            }
+        }
+        if (list->k == S_PROC || list->k == S_BEGIN || list->k == S_PACKAGE) continue;
+        if (list->body && (f = like_in(list->body, nm, majp))) return f;
+        if (list->els && (f = like_in(list->els, nm, majp))) return f;
+        if (list->y && list->k != S_ON && (f = like_in(list->y, nm, majp))) return f;
+    }
+    return NULL;
+}
+
+/* d LIKE s: copies of s's members after d, their levels under d's
+ * (IBM's rules: s major or minor, known in d's block; neither s nor
+ * anything in its major structure has LIKE, written or made) */
+static void like_expand(Blk *b, Decl *d) {
+    Decl *t;
+    Decl *maj;
+    Decl *m;
+    Decl *x;
+    Decl **tail;
+    Decl *after;
+    Blk *bb;
+    char em[300];
+    if (d->a.likegen != 1 || !d->a.like) return;
+    if (d->next && d->next->level > d->level) {
+        pl_error_at(d->a.likeline, "a structure with LIKE has no members of its own (IBM's rule)");
+        d->a.like = NULL;
+        return;
+    }
+    t = NULL;
+    maj = NULL;
+    for (bb = b; bb && !t; bb = bb->up)
+        if (bb->node) t = like_in(bb->node->body, d->a.like, &maj);
+    if (!t) {
+        snprintf(em, sizeof(em), "%.60s: LIKE names no structure", d->a.like);
+        d->a.like = NULL;
+        pl_error_at(d->a.likeline, em);
+        return;
+    }
+    d->a.like = NULL;
+    for (m = maj; m && (m == maj || m->level > maj->level); m = m->next)
+        if (m->a.likegen || m->a.refer) {
+            snprintf(em, sizeof(em), "LIKE %.60s: a structure %s (IBM's rule)", t->name,
+                     m->a.refer ? "with a REFER" : "LIKE has made, or with a LIKE in it, is not LIKE's to copy");
+            pl_error_at(d->a.likeline, em);
+            return;
+        }
+    after = d->next;
+    tail = &d->next;
+    for (m = t->next; m && m->level > t->level; m = m->next) {
+        x = malloc(sizeof(Decl));
+        if (!x) { fdputs("pli: out of memory\n", 2); exit(1); }
+        *x = *m;
+        x->level = d->level + (m->level - t->level);
+        x->line = d->line;
+        x->a.likegen = 2;
+        *tail = x;
+        tail = &x->next;
+    }
+    *tail = after;
+}
+
 static void env_stmt(Blk *b, Ast *s) {
     int i;
     for (i = 0; i < s->nlbl; i++) {
@@ -845,6 +958,9 @@ static void env_stmt(Blk *b, Ast *s) {
     case S_DECL: {
         Decl *d;
         const_env = b;
+        if (!(s->flags & 1))
+            for (d = s->decls; d; d = d->next)
+                if (d->a.like) like_expand(b, d);
         if (s->flags & 1) {
             /* DEFINE CONSTANT: each name's VALUE, its type declared or
              * the value's own */
@@ -860,6 +976,12 @@ static void env_stmt(Blk *b, Ast *s) {
         }
         for (d = s->decls; d; d = d->next) {
             Sym *v;
+            if (d->level == 1 && !(d->next && d->next->level > 1) && !pl_strict) {
+                /* IBM's: a level 1 with no members is the name alone
+                 * (beyond G, where a level number begins a structure,
+                 * G 4.3.3) */
+                d->level = 0;
+            }
             if (d->level) {
                 /* a structure: this declaration and those deeper after it */
                 Decl *dd;
@@ -1419,6 +1541,13 @@ static Sym *struct_decl(Blk *b, Decl **dp) {
             if (d == *dp) pl_error_at(d->line, "a structure without members");
             else dft_apply(b, d->name, &d->a, DM_DATA);
             sym_type(m, &d->a, d->line);
+            if ((d->a.has & (AT_ENTRY | AT_RETURNS)) && !(d->a.has & AT_BUILTIN)) {
+                /* an ENTRY member: a value, its descriptors kept for
+                 * calls through it, as an ENTRY variable's */
+                memset(&m->ty, 0, sizeof(m->ty));
+                m->ty.k = TK_ENTRY;
+                m->edesc = entry_shape(d, b);
+            }
             sym_dims(m, &d->a, d->line);
             if (d->a.has & AT_UNION) pl_error_at(d->line, "UNION is for a structure with members");
             if (d->a.refer) {
@@ -1571,6 +1700,8 @@ static void up_ref(Ast *r, Blk *env, Ast *proc) {
             }
         }
     }
+    if (s && s->ty.k == TK_OFFSET && s->at && s->at->offarea)
+        up_tree(s->at->offarea, s->blk, proc);     /* its area, which its value carries */
     if (s && s->sc == SC_DEFINED && s->at && s->at->defref && s->blk->proc != proc)
         up_tree(s->at->defref, s->blk, proc);
     if (s && s->sc == SC_DEFINED && s->at && s->at->pos && s->blk->proc != proc)
@@ -1711,8 +1842,10 @@ static Ast *entry_shape(Decl *d, Blk *b) {
 #define IMP_VAR  0
 #define IMP_FILE 1
 #define IMP_PTR  2
+#define IMP_COND 3   /* ON, SIGNAL or REVERT CONDITION(X): IBM's CONDITION EXTERNAL */
 
 static Blk *imp_outer;
+static int imp_ctxpass;    /* the first pass: FILE and locator contexts only */
 
 /* IBM's built-ins that take no argument */
 static int imp_bare_builtin(const char *nm) {
@@ -1760,10 +1893,13 @@ static void imp_declare(char *nm, int ctx, int line) {
     } else if (ctx == IMP_PTR) {
         d->a.has = AT_POINTER;
         what = "POINTER";
+    } else if (ctx == IMP_COND) {
+        d->a.has = AT_CONDITION | AT_EXTERNAL;
+        what = "CONDITION EXTERNAL";
     } else {
         dft_apply(imp_outer, nm, &d->a, DM_VAR);
         if ((d->a.has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL | AT_CHAR | AT_BIT | AT_POINTER | AT_FILE |
-                         AT_LABEL | AT_ENTRY | AT_AREA | AT_OFFSET | AT_BUILTIN | AT_CONDITION)) || d->a.pic)
+                         AT_LABEL | AT_ENTRY | AT_AREA | AT_OFFSET | AT_BUILTIN | AT_CONDITION)) || d->a.pic || d->a.event)
             what = "what the DEFAULT statements give it";
         else if (nm[0] >= 'I' && nm[0] <= 'N') {
             d->a.has |= AT_FIXED | AT_BINARY | AT_PREC;
@@ -1795,6 +1931,7 @@ static void imp_ref(Ast *r, Blk *b, int ctx) {
     if (strcmp(r->s, "SYSPRINT") == 0 || strcmp(r->s, "SYSIN") == 0) return;
     if (ctx == IMP_FILE) { imp_declare(r->s, IMP_FILE, r->line); return; }
     if (r->hasargs || imp_bare_builtin(r->s)) return;
+    if (imp_ctxpass && ctx != IMP_PTR && ctx != IMP_COND) return;
     imp_declare(r->s, ctx, r->line);
 }
 
@@ -1840,8 +1977,10 @@ static void imp_one(Ast *n, Blk *b, int ctx) {
         } else if (n->x) imp_one(n->x, b, IMP_VAR);
         return;
     case S_ON: case S_SIGNAL: case S_REVERT:
-        for (c = n->args; c; c = c->next)
+        for (c = n->args; c; c = c->next) {
             if (c->op >= C_IO && c->x) imp_one(c->x, b, IMP_FILE);
+            if (c->op == C_NAMED && c->x) imp_one(c->x, b, IMP_COND);
+        }
         if (n->y) imp_one(n->y, b, IMP_VAR);
         return;
     case S_OPEN: case S_CLOSE:
@@ -1900,15 +2039,22 @@ static void imp_one(Ast *n, Blk *b, int ctx) {
 static void implicit_decls(Ast *root) {
     Ast *n;
     if (pl_strict || !root->blk) return;
-    if (root->k != S_PACKAGE) {
-        imp_outer = root->blk;
-        imp_one(root, root->blk, IMP_VAR);
-        return;
+    /* two passes: a name's context decides wherever it stands in the
+     * procedure (BASED(P) after P = ADDR(X) makes P a POINTER), so the
+     * FILE and locator contexts go first, the default attributes after */
+    for (imp_ctxpass = 1; imp_ctxpass >= 0; imp_ctxpass--) {
+        if (root->k != S_PACKAGE) {
+            imp_outer = root->blk;
+            imp_one(root, root->blk, IMP_VAR);
+            continue;
+        }
+        /* a package: a name is declared in the procedure that uses
+         * it, as in the procedure compiled alone (the package holds
+         * no AUTOMATIC) */
+        for (n = root->body; n; n = n->next) {
+            imp_outer = n->k == S_PROC && n->blk ? n->blk : root->blk;
+            imp_one(n, root->blk, IMP_VAR);
+        }
     }
-    /* a package: a name is declared in the procedure that uses it, as
-     * in the procedure compiled alone (the package holds no AUTOMATIC) */
-    for (n = root->body; n; n = n->next) {
-        imp_outer = n->k == S_PROC && n->blk ? n->blk : root->blk;
-        imp_one(n, root->blk, IMP_VAR);
-    }
+    imp_ctxpass = 0;
 }

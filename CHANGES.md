@@ -53,6 +53,18 @@ The run time (PLIRT) changed: reinstall it with the compiler.
   secondary entry points, in external and internal procedures, with
   their own parameters and RETURNS (CHARACTER(*) too); an external
   procedure's entries are external names of their own, as in PL/I (F).
+- **The rest of IBM's language for MVS programs.**  The front end is
+  pli at `379689b8`: a name CALLed or used with arguments, never
+  declared, is an external entry; a level 1 that is not a structure;
+  LIKE; several labels on a statement; ON CONDITION(X) with X never
+  declared; BY NAME; RETURNS of POINTER, LABEL, ENTRY, FILE, AREA,
+  OFFSET and PICTURE; ENTRY members of structures.  A structure member
+  passed as an argument is passed by reference, as it should always
+  have been (a callee's assignment to it was lost).
+- **EVENT and WAIT.**  An EVENT is an ECB; WAIT (E, ...) (N) is MVS's
+  WAIT on their list (PLIRT's new PLIWAIT), until N of them are
+  complete -- posted by a system service or an assembler routine the
+  program passed them to.
 - **Big procedures, and doubles in argument lists.**  A procedure whose
   data, spills and constants pass the 12K three data bases reach gets a
   fourth, R9 (`tests/s370/base4`; the CBT tape's MSSDUMP); past 16K
@@ -60,6 +72,10 @@ The run time (PLIRT) changed: reinstall it with the compiler.
   A double passed to the run time off a doubleword boundary in its
   argument list (`pli_math`'s x at +4) goes through a scratch
   doubleword and an MVC: STD there was IFOX00's IFO220.
+- **Long strings of bars.**  A character constant with many characters
+  written as X'..' beside its C'..' pieces (`|`, X'6A') counts those
+  pieces' commas and quotes, so no statement passes column 71
+  (`tests/s370/strbar`; the CBT tape's TSJESSMF stopped the compiler).
 - **ISAM:** a DIRECT READ of a record in an overflow area no longer
   raises TRANSMIT (BISAM's "overflow record" flag is not an error).
 - **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the

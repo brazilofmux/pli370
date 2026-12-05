@@ -295,6 +295,7 @@ void pli_select_error(int line) __asm__("PLISELER");
 void pli_no_return(int line) __asm__("PLINORET");
 void pli_eout_int(struct pli_file *f, int *fm, int v, int pd, int nb) __asm__("PLIEOINT");
 void pli_eout_dec(struct pli_file *f, int *fm, const unsigned char *a, int ad) __asm__("PLIEODEC");
+void pli_eout_pic(struct pli_file *f, int *fm, const unsigned char *a, int ad, const char *pc, int pn) __asm__("PLIEOPIC");
 void pli_eout_flt(struct pli_file *f, int *fm, double v, int pd) __asm__("PLIEOFLT");
 void pli_eout_char(struct pli_file *f, int *fm, const char *s, int n, int line) __asm__("PLIEOCHR");
 void pli_eout_bits(struct pli_file *f, int *fm, const unsigned char *a, int n) __asm__("PLIEOBIT");
@@ -3008,6 +3009,18 @@ void pli_eout_dec(struct pli_file *f, int *fm, const unsigned char *a, int ad) {
     n = pli_dec2char(c, a, ad);
     p = ad & 255;
     eout(f, fm, &x, c, n, b, num_bits(&x, (p * 332 + 99) / 100, b), 0, 0, p);
+}
+
+/* a pictured value: its FIXED DECIMAL value a for F, E, P and B, and
+ * for A and L its characters pc (CONVERT-TO-CHARACTER Case 4) -- they
+ * were the decimal value's, '      2' for PICTURE '9999' */
+void pli_eout_pic(struct pli_file *f, int *fm, const unsigned char *a, int ad, const char *pc, int pn) {
+    Dec x;
+    char b[64];
+    int p;
+    dec_unpack(&x, a, ad);
+    p = ad & 255;
+    eout(f, fm, &x, pc, pn, b, num_bits(&x, (p * 332 + 99) / 100, b), 0, 0, p);
 }
 
 void pli_eout_flt(struct pli_file *f, int *fm, double v, int pd) {

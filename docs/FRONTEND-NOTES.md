@@ -163,14 +163,12 @@ and a picture is arithmetic there (G App. D.7.2), where PL/I (F)
 accepts it and prints `0002   3.50`.  Following PL/I (F) there would be
 a dialect choice on this side; not made.
 
-## PREFIX on MVS: PARM has MARGINS but not PREFIX (2026-12-05, pli's `99d6a8b4`)
+## PREFIX on MVS: PARM PREFIX(c,...) (2026-12-05, pli's `99d6a8b4`)
 
 pli's `--prefix=c,...` (IBM's PREFIX option, which enables the
 checkout conditions where no prefix of the program disables them) is
-read from the command line only.  On MVS `main` takes PARM's
-`MARGINS(m,n)` (`pl_parm_margins`, under `__MVS__`) and nothing like
-it for PREFIX, so PLI370 on MVS cannot compile `tests/p10/prefix`
-as the host does: under `CLG=1` `tests/run370.sh` skips a test whose
-first line has `PREFIX:`, and the mvscc sweep leaves it out.  Asked
-of pli: PARM's `PREFIX(c,...)` beside MARGINS, read by the same
-`set_prefix`.  Not yet taken.
+read from the command line.  PARM's `MARGINS(m,n)` on MVS is this
+side's, `s370/select.py`'s `pl_parm_margins`, not pli's; first asked
+of pli by mistake, PREFIX(c,...) is done the same way here:
+`pl_parm_prefix` hands the list to pli's own `set_prefix`.  Nothing
+asked of pli.

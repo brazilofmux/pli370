@@ -28,8 +28,8 @@ The run time (PLIRT) changed: reinstall it with the compiler.
 - **Beyond G: IBM's checkout conditions, PUT DATA and GET DATA.**  The
   front end is pli at `99d6a8b4` (its P10 so far): SUBSCRIPTRANGE,
   STRINGRANGE and STRINGSIZE, enabled by a condition prefix on a
-  statement or by the host compiler's `--prefix=` (IBM's PREFIX option;
-  not yet in PLI370's PARM on MVS); DO with several specifications;
+  statement or by IBM's PREFIX option (PLI370's `PARM='PREFIX(c,...)'`,
+  the host compiler's `--prefix=c,...`); DO with several specifications;
   SIGNAL of a disabled condition does nothing; PUT DATA, GET DATA, the
   NAME condition and DATAFIELD, held to PL/I (F)'s runs.
 - **ISAM:** a DIRECT READ of a record in an overflow area no longer

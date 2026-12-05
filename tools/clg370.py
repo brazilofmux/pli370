@@ -188,7 +188,11 @@ def main():
         # card images (/* MARGINS: 2,72 */ on the first line): PARM's
         # MARGINS(2,72), as PL/I (F) reads them
         mg = re.search(r'MARGINS: (\d+,\d+) ', lines[0] if lines else '')
-        parm = f",PARM.PLI='MARGINS({mg.group(1)})'" if mg else ''
+        # and the conditions IBM's PREFIX option enables (/* PREFIX:
+        # SUBRG */): PLI370's PARM PREFIX(SUBRG)
+        px = re.search(r'PREFIX: ([A-Z,]+) ', lines[0] if lines else '')
+        pp = ([f'MARGINS({mg.group(1)})'] if mg else []) + ([f'PREFIX({px.group(1)})'] if px else [])
+        parm = ",PARM.PLI='" + ' '.join(pp) + "'" if pp else ''
         jcl += f"//P{k:<7} EXEC PLICLG{parm}\n//PLI.SYSIN DD *\n"
         jcl += ''.join(l + '\n' for l in lines) + "/*\n"
         if uses_inc and incs:

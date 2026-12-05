@@ -150,8 +150,9 @@ answers (the `.plif`s, p10's ORACLE-NOTES) are this side's runs.
 `tests/p10` and seven refusals came with it; three tests' assembler
 changed only in order and registers (SUBSTR's lowering), and all
 three run as before.  `tests/run370.sh` and `tools/check-asm.py` read
-a test's `/* PREFIX: c,... */` as they read MARGINS; under `CLG=1`
-such a test is skipped, PLI370's PARM having no PREFIX yet.
+a test's `/* PREFIX: c,... */` as they read MARGINS, and
+`s370/select.py` makes PARM PREFIX(c,...) pli's `--prefix=` on MVS
+(`tools/clg370.py` and `tools/mvscc.py` pass it).
 `ref/slow32/libpli.c`, the run time's reference, is at `99d6a8b4`
 (P10's entries above); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
 `card_load`); before it at `37c68781`

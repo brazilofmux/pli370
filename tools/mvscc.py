@@ -20,7 +20,9 @@ The margins (PARM MARGINS, 1 to 72 by default): --seq gives every card,
 the program's and its %INCLUDE members', a sequence number in 73-80;
 --f makes the deck PL/I (F)'s, each line a column to the right with an
 X in column 1 (a *PROCESS line as it is), and runs PLI370 with
-PARM='MARGINS(2,72)'.  Either way what PLI370 writes must be what the
+PARM='MARGINS(2,72)'.  A program whose first line is /* PREFIX: c,... */
+is compiled with PARM PREFIX(c,...) on MVS and --prefix=c,... on the
+host.  Either way what PLI370 writes must be what the
 host writes from the program as it is.
 """
 import glob, importlib.util, os, re, subprocess, sys
@@ -32,6 +34,12 @@ spec.loader.exec_module(r3)
 
 JOBNAME = 'PLI370'
 MARK = '====PLI370'
+
+def prefix_of(p):
+    """the conditions a test's first line enables: /* PREFIX: SUBRG,STRZ */"""
+    with open(p) as f:
+        m = re.search(r'PREFIX: ([A-Z,]+) ', f.readline())
+    return [m.group(1)] if m else []
 
 def main():
     args = sys.argv[1:]
@@ -91,8 +99,12 @@ def main():
                 jcl += f"./ ADD NAME={os.path.basename(f).split('.')[0].upper()[:8]}\n"
                 jcl += ''.join(l + '\n' for l in cards(f))
             jcl += "./ ENDUP\n/*\n"
+        # PARM: the margins, and the conditions IBM's PREFIX option
+        # enables (/* PREFIX: c,... */ on the program's first line)
+        parm = (['MARGINS(2,72)'] if fmt else []) + [f'PREFIX({c})' for c in prefix_of(p)]
+        # (on a card of its own: with both the EXEC card is past 71)
         jcl += (f"//C{k}       EXEC PGM=PLI370,REGION=8192K,COND=EVEN"
-                + (",PARM='MARGINS(2,72)'" if fmt else "") + "\n"
+                + (",\n//             PARM='" + ' '.join(parm) + "'" if parm else "") + "\n"
                 f"//STEPLIB  DD DSN=HERC01.PLI370.L0,DISP=SHR\n"
                 f"//SYSPUNCH DD DSN=&&PCH{k},DISP=(OLD,PASS)\n"
                 f"//SYSPRINT DD SYSOUT=Z\n"
@@ -122,7 +134,8 @@ def main():
         body = [l for l in body if l != '']
         open(os.path.join(out, name + '.asm'), 'w').write(''.join(l + '\n' for l in body))
         host = os.path.join(out, name + '.host')
-        r = subprocess.run([os.path.join(ROOT, 'out', 'pli-guest'), p, host + '.raw'], capture_output=True, text=True)
+        r = subprocess.run([os.path.join(ROOT, 'out', 'pli-guest')] + [f'--prefix={c}' for c in prefix_of(p)] +
+                           [p, host + '.raw'], capture_output=True, text=True)
         hl = [l.rstrip(' ') for l in open(host + '.raw').read().split('\n')] if os.path.exists(host + '.raw') else []
         hl = [l for l in hl if l != '']
         open(host, 'w').write(''.join(l + '\n' for l in hl))

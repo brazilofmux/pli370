@@ -45,11 +45,6 @@ for src in "$T"/p[0-9]*/*.pli "$T"/s370/*.pli; do
     if [ ! -f "$d/$n.exp370" ] && [ ! -f "$d/$n.plif" ] && [ ! -f "$d/$n.expected" ]; then
         skip=$((skip + 1)); continue
     fi
-    # CLG=1: PLI370's PARM takes MARGINS(m,n) but not IBM's PREFIX
-    # option, so a test that needs it (/* PREFIX: c,... */) is skipped
-    if [ "${CLG:-0}" = 1 ] && head -1 "$src" | grep -q 'PREFIX: '; then
-        skip=$((skip + 1)); continue
-    fi
     # NAME.in: its SYSIN, as pli's run-tests.sh gives it
     if [ -f "$d/$n.in" ]; then run+=("$src:$d/$n.in"); else run+=("$src"); fi
 done

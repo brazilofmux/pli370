@@ -154,8 +154,15 @@ instead -- MARGINS(2,72) is PL/I (F)'s, column 1 passed by too (a
 
     //RUN      EXEC PLICLG,MEM=OLDDECK,PARM.PLI='MARGINS(2,72)'
 
-PARM options, MARGINS and --strict (section 8), go in any order,
-separated by blanks.
+PARM PREFIX(c,...) is IBM's PREFIX option: the conditions named --
+SUBSCRIPTRANGE (SUBRG), STRINGRANGE (STRG), STRINGSIZE (STRZ), or
+others a prefix can name -- are enabled wherever no prefix of the
+program disables them:
+
+    //RUN      EXEC PLICLG,MEM=OLDDECK,PARM.PLI='PREFIX(SUBRG,STRG)'
+
+PARM options, MARGINS, PREFIX and --strict (section 8), go in any
+order, separated by blanks.
 
 
 4.  External procedures, compiled apart

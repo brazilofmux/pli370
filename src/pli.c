@@ -325,6 +325,27 @@ static int pl_parm_margins(const char *a) {
     return 1;
 }
 
+/* PARM's PREFIX(c,...): pli's --prefix=c,... (IBM's PREFIX option, the
+ * conditions named enabled where no prefix of the program disables
+ * them); 1 when a is one (and taken), 0 when a is not */
+static int pl_parm_prefix(const char *a) {
+    char buf[200];
+    int i;
+    int n;
+    const char *w;
+    w = "PREFIX(";
+    for (i = 0; w[i]; i++)
+        if (toupper((unsigned char)a[i]) != w[i]) return 0;
+    n = 0;
+    while (a[i] && a[i] != ')' && n < (int)sizeof(buf) - 1) buf[n++] = a[i++];
+    buf[n] = 0;
+    if (a[i] != ')' || a[i + 1] || n == 0 || !set_prefix(buf)) {
+        fdputs("pli: PARM PREFIX(c,...) wants the names of conditions\n", 2);
+        exit(1);
+    }
+    return 1;
+}
+
 #endif
 
 int main(int argc, char **argv) {
@@ -339,12 +360,13 @@ int main(int argc, char **argv) {
     ppout = 0;
 #ifdef __MVS__
     {
-        /* PARM's MARGINS(m,n), wherever it is, taken out */
+        /* PARM's MARGINS(m,n) and PREFIX(c,...), wherever they are,
+         * taken out */
         int i;
         int k;
         k = 1;
         for (i = 1; i < argc; i++)
-            if (!pl_parm_margins(argv[i])) argv[k++] = argv[i];
+            if (!pl_parm_margins(argv[i]) && !pl_parm_prefix(argv[i])) argv[k++] = argv[i];
         argc = k;
     }
     if (argc < 3) {

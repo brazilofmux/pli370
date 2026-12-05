@@ -6,9 +6,17 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
-## Unreleased
+## 2026-12-05
 
-The run time (PLIRT) changed: reinstall it with the compiler.
+Beyond Subset G, most of IBM's PL/I (F) and Optimizer language for
+MVS programs: the checkout conditions, PUT and GET DATA, CONTROLLED,
+IBM's FIXED BINARY, implicit conversions, several procedures in a
+source, the ENTRY statement, contextual external entries, LIKE, BY
+NAME, EVENT and WAIT; INDEXED files on VSAM through the ISAM
+Interface Program; and a code generator that takes bigger
+procedures.  Of the CBT tape's 908 PL/I members PLI370 compiles and
+assembles 262.  The run time (PLIRT) changed: reinstall it with the
+compiler.
 
 - **INDEXED files on VSAM, as PL/I (F) had them.**  A KEYED file whose
   DD is a KSDS with `AMP=('RECFM=F')` or `('RECFM=FB')` goes through

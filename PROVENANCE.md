@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `99d6a8b4` on 2026-12-05: its milestones P2
+the SLOW-32 tree's commit `616a0940` on 2026-12-05: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -153,8 +153,20 @@ three run as before.  `tests/run370.sh` and `tools/check-asm.py` read
 a test's `/* PREFIX: c,... */` as they read MARGINS, and
 `s370/select.py` makes PARM PREFIX(c,...) pli's `--prefix=` on MVS
 (`tools/clg370.py` and `tools/mvscc.py` pass it).
-`ref/slow32/libpli.c`, the run time's reference, is at `99d6a8b4`
-(P10's entries above); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
+At `a77d9d63`, `9d632e5b` and `616a0940` (2026-12-05), more of P10:
+CONTROLLED variables and parameters, ALLOCATE (extents, `*`, INITIAL),
+FREE and ALLOCATION, each generation from the run time's heap
+(`pli_ctl_alloc`, `pli_ctl_cur`, `pli_ctl_free`, `pli_ctl_count`, here
+`PLICTLA`, `PLICTLC`, `PLICTLF`, `PLICTLN`); and IBM's FIXED BINARY
+division and FIXED BINARY(p,q) (`pli_bin2dec`, `pli_dec2bin`, here
+`PLIB2D`, `PLID2B`).  The CONTROLLED tests' PL/I (F) answers are this
+side's runs (batch 4; p10's ORACLE-NOTES says where F's own faults
+shaped the decks).  `tests/p10/ctl`, `ctl2`, `ctlparm`, `bindiv`,
+`bindivr` and eleven refusals came with them; `refuse/ctl` went.  No
+earlier test's assembler changed.
+`ref/slow32/libpli.c`, the run time's reference, is at `616a0940`
+(CONTROLLED, FIXED BINARY(p,q)); before it at `99d6a8b4`
+(P10's first entries); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
 `card_load`); before it at `37c68781`
 (`pli_retc`, `pli_retv`; at `cfdc90ed` `pli_bitput` and EXPONENT's
 `MF_` codes); before it at `6c282594`, and at `64e02e7b`
@@ -261,7 +273,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `99d6a8b4`,
+The copied front end is byte-identical to its original at `616a0940`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -271,14 +283,14 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 6b19dd191f31ae0bd26198d5dccc77aad26793817e55ee5b9136781dc297a8be  src/gen_lexer.sh
 a23062c0bc7574e652982d8f709b36524de8b4a41aa683bf836b9c0b2aadb7ef  src/pli_lexer_gen.c
 ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.rl
-494fdc34e2247fbb3757c056b4a723b5c7ddc31de763425b708beb7b0142dca5  src/pli_bits.h
-446119b6a8d8a8fe196111e68964034f3443dd8c6fe7d8e20185d3466fbfabde  src/pli_float.h
+c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
+746aa310ad00b5cdc44be875fdc5efc0e097ad9109a6b22f6af9fa040d5ba6ab  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-555a81efb26fbdc6ff5c8078ae22bf6c25c4d5bb733e6650b42c17546a4fa658  src/pli_lower.h
-5f968ac6d7a3d249dd863b3bc57bf173609d1f75398c5f080dd84eea7b03ba2c  src/pli_parse.h
+4bf81d600d353c7cd594585f63cac49a6270293234c60f6287c23892c439a8c4  src/pli_lower.h
+d19c765afbbb45d4bd8ba6868291724c957c60b83d17c4a74300052272a3925f  src/pli_parse.h
 5d3aae70fcdbd0b8fbef894182b5c7990965eeb5963306c7aeb07a871bde9241  src/pli_pp.h
-97eccfee26ee938dc33c06e2592c82cf019f1f3ff964e24a485bccb36e0f39c3  src/pli_stmt.h
-331e7276c0b5321ff5cd838144939e252031b19147382b13515c088872286b2b  src/pli_walk.h
+923f70168348a819cb6c2f52638f4309ce2558dc865fd8329d505377f0921eb7  src/pli_stmt.h
+8b27d0950a882787905e89fa62d1f6af374bcf7b89c2a107c528be82ac14ef65  src/pli_walk.h
 333a8aa72552fc10b4e13017153e74483d98a34229997b38884f102518abab57  src/pli.c
 ```
 

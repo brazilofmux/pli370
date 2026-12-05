@@ -1,0 +1,5 @@
+ /* EXPECT: it has 2 dimensions */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL M(*,*) FIXED BIN(15) CTL;
+    ALLOCATE M(3);
+ END R;

@@ -1,0 +1,6 @@
+ /* EXPECT: a negative binary scale */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A FIXED BINARY(31), B FIXED BINARY(15,5);
+    A = 23; B = 1.5;
+    PUT LIST(A / B);
+ END R;

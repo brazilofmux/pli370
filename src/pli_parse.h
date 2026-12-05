@@ -232,6 +232,7 @@ struct Attr {
     char *bad;           /* an attribute P1 does not take yet: its name */
     char *badwhen;       /* ... and the milestone that takes it; NULL: bad is the whole reason */
     int   s370opts;      /* ENTRY OPTIONS(ASM, INTER, RETCODE ...): pli370's, 0 on SLOW-32 */
+    int   ctl;           /* CONTROLLED (beyond G): sc is SC_BASED, the locator the run time's */
 };
 
 struct Decl {
@@ -1056,7 +1057,14 @@ static void p_attrs(Attr *a) {
                 adv();
             }
         }
-        else if (is_kw("CONTROLLED") || is_kw("CTL")) { at_bad(a, "CONTROLLED (not Subset G: G App. D.5.3)", NULL); adv(); }
+        else if (is_kw("CONTROLLED") || is_kw("CTL")) {
+            /* IBM's (beyond G): generations stacked by ALLOCATE and
+             * FREE, each with its own extents */
+            p_beyond("CONTROLLED is IBM's, not Subset G (G App. D.5.3)");
+            adv();
+            a->sc = SC_BASED;
+            a->ctl = 1;
+        }
         else if (is_kw("COMPLEX") || is_kw("CPLX")) { at_bad(a, "COMPLEX (not Subset G: G App. D.5.3)", NULL); adv(); }
         else if (is_kw("LIKE")) { at_bad(a, "LIKE (not Subset G: G App. D.5.3)", NULL); adv(); if (tk() == T_ID) adv(); }
         else if (is_kw("REAL")) { adv(); }
@@ -1117,7 +1125,7 @@ static void merge_attr(Attr *into, Attr *from) {
     into->has |= from->has;
     if (from->has & AT_PREC) { into->p = from->p; into->q = from->q; }
     if (from->lenx || from->lenstar) { into->lenx = from->lenx; into->lenstar = from->lenstar; }
-    if (from->sc) into->sc = from->sc;
+    if (from->sc) { into->sc = from->sc; into->ctl = from->ctl; }
     if (from->init) into->init = from->init;
     if (from->ret) into->ret = from->ret;
     if (from->based) into->based = from->based;
@@ -2361,8 +2369,56 @@ static Ast *p_stmt(void) {
         last = NULL;
         for (;;) {
             Ast *it;
+            if (alloc && tk() == T_NUM) { p_error("ALLOCATE of a structure described by level numbers is not yet taken"); skip_stmt(); break; }
             if (tk() != T_ID) { p_error("expected a name"); skip_stmt(); break; }
-            it = p_ref();
+            if (alloc) {
+                /* a CONTROLLED variable's bounds, lengths and INITIAL
+                 * may follow its name (IBM's, beyond G): bounds in args
+                 * (E_PAIR, x the lower or NULL, y the upper; op 1 for
+                 * *), hasargs 2; CHAR or BIT (op 1, 2; 4 for *) and its
+                 * length in els; INITIAL (op 8) its items in wh */
+                it = new_ast(E_REF, tline());
+                it->s = tk_s[tp];
+                adv();
+                if (tk() == T_LP) {
+                    Ast *lastb;
+                    lastb = NULL;
+                    adv();
+                    it->hasargs = 2;
+                    for (;;) {
+                        Ast *b;
+                        b = new_ast(E_PAIR, tline());
+                        if (tk() == T_STAR && (tk_at(tp + 1) == T_COMMA || tk_at(tp + 1) == T_RP)) { adv(); b->op = 1; }
+                        else {
+                            b->y = p_expr();
+                            if (accept(T_COLON)) { b->x = b->y; b->y = p_expr(); }
+                        }
+                        if (lastb) lastb->next = b; else it->args = b;
+                        lastb = b;
+                        if (!accept(T_COMMA)) break;
+                    }
+                    expect(T_RP, ")");
+                }
+                for (;;) {
+                    if (is_kw2("CHARACTER", "CHAR") || is_kw("BIT")) {
+                        it->op |= is_kw("BIT") ? 2 : 1;
+                        adv();
+                        if (expect(T_LP, "( and a length")) {
+                            if (tk() == T_STAR && tk_at(tp + 1) == T_RP) { adv(); it->op |= 4; }
+                            else it->els = p_expr();
+                            expect(T_RP, ")");
+                        }
+                    } else if (is_kw2("INITIAL", "INIT")) {
+                        adv();
+                        it->op |= 8;
+                        if (expect(T_LP, "( after INITIAL")) it->wh = p_init_items();
+                    } else if (is_kw("AREA") || is_kw("GRAPHIC")) {
+                        p_error("ALLOCATE with AREA or GRAPHIC is not yet taken");
+                        adv();
+                        if (tk() == T_LP) tp = match_paren(tp);
+                    } else break;
+                }
+            } else it = p_ref();
             for (;;) {
                 if (alloc && is_kw("SET") && tk_at(tp + 1) == T_LP) {
                     adv(); adv(); it->y = p_ref(); expect(T_RP, ")");

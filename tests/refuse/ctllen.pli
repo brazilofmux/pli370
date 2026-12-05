@@ -1,0 +1,5 @@
+ /* EXPECT: a length other than its declared constant is not yet */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL S CHAR(5) CTL;
+    ALLOCATE S CHAR(6);
+ END R;

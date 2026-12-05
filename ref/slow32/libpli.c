@@ -1336,6 +1336,56 @@ void pli_int2dec(unsigned char *r, int rd, int v) {
     dec_pack(r, rd, &x);
 }
 
+/* IBM's FIXED BINARY(p,q), v holding the value times 2**q: to FIXED
+ * DECIMAL exactly (q binary places are q decimal ones), then cut to
+ * the target's scale as any fixed conversion is (G 9.6.1.2) */
+void pli_bin2dec(unsigned char *r, int rd, int v, int q) {
+    Dec x;
+    unsigned int u;
+    unsigned long long f;
+    unsigned long long mask;
+    unsigned char fr[32];
+    int i;
+    memset(&x, 0, sizeof(x));
+    u = v < 0 ? 0u - (unsigned int)v : (unsigned int)v;
+    mask = (1ull << q) - 1;
+    f = u & mask;
+    for (i = 0; i < q; i++) {
+        f = f * 10;
+        fr[i] = (unsigned char)(f >> q);
+        f = f & mask;
+    }
+    for (i = q - 1; i >= 0; i--) x.d[x.n++] = fr[i];
+    u = (unsigned int)((unsigned long long)u >> q);
+    while (u) { x.d[x.n++] = (unsigned char)(u % 10); u = u / 10; }
+    x.q = q;
+    x.neg = v < 0;
+    dec_trim(&x);
+    dec_pack(r, rd, &x);
+}
+
+/* FIXED DECIMAL to IBM's FIXED BINARY(p,q): the value times 2**q,
+ * truncated toward zero */
+int pli_dec2bin(const unsigned char *a, int ad, int q) {
+    Dec x;
+    unsigned long long ip;
+    unsigned long long f;
+    unsigned long long pw;
+    int i;
+    dec_unpack(&x, a, ad);
+    ip = 0;
+    for (i = x.n - 1; i >= x.q; i--) ip = ip * 10 + x.d[i];
+    f = 0;
+    pw = 1;
+    for (i = x.q - 1; i >= 0; i--) { f = f * 10 + (i < x.n ? x.d[i] : 0); pw = pw * 10; }
+    for (i = 0; i < q; i++) {
+        f = f * 2;
+        ip = ip * 2 + (f >= pw);
+        if (f >= pw) f = f - pw;
+    }
+    return x.neg ? -(int)(unsigned int)ip : (int)(unsigned int)ip;
+}
+
 int pli_dec2char(char *buf, const unsigned char *a, int ad) {
     Dec x;
     int q;
@@ -2496,6 +2546,43 @@ void *pli_alloc(int n, int line) {
 void pli_free(void *p, int line) {
     if (!p) raise_error("FREE of the null pointer", line);
     free(p);
+}
+
+/* CONTROLLED (IBM's, beyond G): each generation a header -- the one
+ * below it, then what the compiled code keeps there, its extents --
+ * and the data after it; the variable's anchor word the current one */
+void *pli_ctl_alloc(void **anchor, int hdr, int n, int line) {
+    void **g;
+    if (n < 0 || hdr + n < 0) raise_error("ALLOCATE: more storage than there can be", line);
+    g = pli_alloc(hdr + n, line);
+    g[0] = *anchor;
+    *anchor = g;
+    return g;
+}
+
+/* the current generation, for an extent ALLOCATE takes from it */
+void *pli_ctl_cur(void **anchor, int line) {
+    if (!*anchor) raise_error("ALLOCATE: an asterisk takes the current generation's extent, and there is none", line);
+    return *anchor;
+}
+
+/* FREE: the generation below is current; none, no action (SC26-3114-01) */
+void pli_ctl_free(void **anchor, int line) {
+    void **g;
+    (void)line;
+    g = *anchor;
+    if (!g) return;
+    *anchor = g[0];
+    free(g);
+}
+
+/* ALLOCATION: how many generations */
+int pli_ctl_count(void **anchor) {
+    void **g;
+    int n;
+    n = 0;
+    for (g = *anchor; g; g = g[0]) n++;
+    return n;
 }
 
 /* AREA (G 7.3, App. A.2 item 2): a word of size, a word of bytes in

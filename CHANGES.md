@@ -32,6 +32,10 @@ The run time (PLIRT) changed: reinstall it with the compiler.
   the host compiler's `--prefix=c,...`); DO with several specifications;
   SIGNAL of a disabled condition does nothing; PUT DATA, GET DATA, the
   NAME condition and DATAFIELD, held to PL/I (F)'s runs.
+- **CONTROLLED, and IBM's FIXED BINARY.**  The front end is pli at
+  `616a0940`: CONTROLLED variables and parameters, ALLOCATE with
+  extents, `*` and INITIAL, FREE and ALLOCATION; FIXED BINARY(p,q)
+  and IBM's FIXED BINARY division.
 - **ISAM:** a DIRECT READ of a record in an overflow area no longer
   raises TRANSMIT (BISAM's "overflow record" flag is not an error).
 - **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the

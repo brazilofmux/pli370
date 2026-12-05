@@ -173,6 +173,16 @@ static Val to_flt(Val x, PTy t) {
         return flt_const((double)x.kv / (double)pow10ll(x.t.q), t);
 #endif
     }
+    if (x.t.k == TK_FIXBIN && x.t.q) {
+        /* IBM's scaled binary: the word, then times 2**-q, exactly */
+        Val w;
+        PTy u;
+        u = x.t;
+        u.q = 0;
+        if (h_kind[x.v] == HI_ICONST) return flt_const(ldexp((double)h_val[x.v], -x.t.q), t);
+        w = to_flt(v_arith(x.v, u), t);
+        return flt_arith2(T_STAR, w, flt_const(ldexp(1.0, -x.t.q), t), t);
+    }
     if (x.t.k == TK_FIXBIN) {
         if (h_kind[x.v] == HI_ICONST) return flt_const((double)h_val[x.v], t);
         if (!flt_long(t)) return v_flt(hi_emit(HI_FCVT_ItoF, TY_FLOAT, x.v, -1, 0, NULL), -1, t);
@@ -257,6 +267,15 @@ static Val flt_to_char(Val x) {
 static Val char_to_arith(Val x, PTy t) {
     int args[5];
     int tags[5];
+    if (t.k == TK_FIXBIN && t.q) {
+        /* to IBM's scaled binary through FIXED DECIMAL(N,d): every
+         * place left from the integer digits, so that the truncation
+         * to q binary places is the exact value's (2**-q has q decimal
+         * places, and q <= d is the usual case) */
+        int ip;
+        ip = dig_bin2dec(t.p - t.q) + 1;
+        return char_to_arith(x, ty_fixdec(N_FIXDEC, imax(0, N_FIXDEC - ip)));
+    }
     if (t.k == TK_FIXBIN) {
         args[0] = x.v; args[1] = x.len; args[2] = iconst(pl_rtline(wl_line));
         return v_arith(call_n("pli_char2int", 3, args), ty_fixbin(N_FIXBIN));
@@ -540,6 +559,10 @@ static Val ex_power(Val x, Val y) {
     if (y.t.k == TK_FIXDEC && y.isk && y.t.q == 0 && y.kv > 0 && y.kv < 64) yk = (int)y.kv;
     if (y.t.k == TK_FIXBIN && h_kind[y.v] == HI_ICONST && h_val[y.v] > 0 && h_val[y.v] < 64) yk = h_val[y.v];
     if (ty_fixed(x.t) && yk > 0 && (x.t.p + 1) * yk - 1 <= nmax(x.t.k)) {
+        if (x.t.k == TK_FIXBIN && x.t.q * yk > N_FIXBIN) {
+            w_error("this ** would have a binary scale past 31: not yet taken");
+            return v_bad();
+        }
         PTy rt;
         Val r;
         int i;

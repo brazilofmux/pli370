@@ -121,6 +121,8 @@ static char *s370_rt_map[] = {
     "pli_dec_cmp",       "PLIDECMP",
     "pli_dec2int",       "PLID2I",
     "pli_int2dec",       "PLII2D",
+    "pli_bin2dec",       "PLIB2D",      /* pli's P10: FIXED BINARY(p,q) */
+    "pli_dec2bin",       "PLID2B",
     "pli_dec2char",      "PLID2C",
     "pli_dec2dbl",       "PLID2F",
     "pli_dbl2dec",       "PLIF2D",
@@ -162,6 +164,11 @@ static char *s370_rt_map[] = {
     "pli_datetime",      "PLIDATIM",
     "pli_alloc",         "PLIALLOC",
     "pli_free",          "PLIFREE",
+    /* pli's P10: CONTROLLED */
+    "pli_ctl_alloc",     "PLICTLA",
+    "pli_ctl_cur",       "PLICTLC",
+    "pli_ctl_free",      "PLICTLF",
+    "pli_ctl_count",     "PLICTLN",
     "pli_area_alloc",    "PLIAALLO",
     "pli_area_free",     "PLIAFREE",
     "pli_area_init",     "PLIAINIT",

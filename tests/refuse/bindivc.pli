@@ -1,4 +1,4 @@
- /* EXPECT: FIXED BINARY with a fraction */
+ /* STRICT EXPECT: FIXED BINARY with a fraction */
  BINDIVC: PROCEDURE OPTIONS(MAIN);
     DECLARE T FIXED;
     T = 1234;

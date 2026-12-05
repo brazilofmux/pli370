@@ -1,0 +1,18 @@
+ /* RETURNS with a binary scale (IBM's); no .plif: PL/I (F) types a
+    function's value by the name's defaults unless the caller declares
+    it, which G does not allow beside the procedure (IEM0567I) */
+ BINDIVR: PROCEDURE OPTIONS(MAIN);
+    DCL A FIXED BINARY(15), X FIXED BINARY(15,4);
+    A = 17;
+    X = HALF(A);
+    PUT SKIP LIST(X, HALF(-A), SCALE(X, 3), SCALE(X, -3));
+    PUT SKIP LIST(HALF(A) + 0.25, FLOAT(HALF(A)) / 2);
+ HALF: PROCEDURE(N) RETURNS(FIXED BINARY(15,4));
+    DCL N FIXED BINARY(15);
+    RETURN(N / 2);
+ END HALF;
+ SCALE: PROCEDURE(Y, M) RETURNS(FIXED BINARY(31,8));
+    DCL Y FIXED BINARY(15,4), M FIXED BINARY(15);
+    RETURN(Y * M);
+ END SCALE;
+ END BINDIVR;

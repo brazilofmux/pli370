@@ -1,0 +1,6 @@
+ /* EXPECT: a binary scale past 31 */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A FIXED BINARY(15);
+    A = 23;
+    PUT LIST((A / 2) * (A / 2));
+ END R;

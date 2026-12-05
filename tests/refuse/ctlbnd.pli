@@ -1,0 +1,5 @@
+ /* EXPECT: bounds, lengths and INITIAL are for CONTROLLED variables */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A(3) FIXED BIN(15) BASED(P), P POINTER;
+    ALLOCATE A(5);
+ END R;

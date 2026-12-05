@@ -142,7 +142,7 @@ static Val to_bits(Val x) {
         int p;
         int place;
         switch (x.t.k) {
-        case TK_FIXBIN: p = x.t.p; break;
+        case TK_FIXBIN: p = x.t.p - x.t.q; break;
         case TK_FIXDEC: p = dig_dec2bin(imax(x.t.p - x.t.q, 0)); break;
         case TK_FLTBIN: p = x.t.p; break;
         default: p = dig_dec2bin(x.t.p); break;

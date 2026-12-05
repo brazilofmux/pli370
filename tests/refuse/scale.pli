@@ -1,4 +1,4 @@
- /* EXPECT: a scale factor is for FIXED DECIMAL alone */
+ /* STRICT EXPECT: a scale factor is for FIXED DECIMAL alone */
  R: PROCEDURE OPTIONS(MAIN);
     DCL X FIXED BINARY(15,2);
  END R;

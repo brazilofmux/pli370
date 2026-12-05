@@ -1,0 +1,8 @@
+ /* EXPECT: must be a CONTROLLED variable described as parameter */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A(3) FIXED BIN(15);
+    CALL P(A);
+ P: PROC(X);
+    DCL X(*) FIXED BIN(15) CTL;
+ END P;
+ END R;

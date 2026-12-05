@@ -88,6 +88,8 @@ static Val bit_cat(Val x, Val y);
 static int bit_compare(int op, Val x, Val y);
 static Val bit_to_char(Val x);
 static Val bit_to_fix(Val x);
+static int bin_at(Val x, int q);
+static long long dec_scaled(long long kv, int dq, int q);
 static void bit_store(int addr, PTy t, Val x);
 static Val v_bitmem(int addr, int lenv, int slen);
 static Val to_bits(Val x);
@@ -582,7 +584,15 @@ static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
                 if (item->s[i] == '1') ps_ginit_pool[base + (i >> 3)] |= (unsigned char)(0x80 >> (i & 7));
             return;
         }
-        if (!const_int(item, &v)) {
+        if (s->ty.k == TK_FIXBIN && s->ty.q) {
+            long long dv;
+            int dq;
+            if (!const_dec(item, &dv, &dq)) {
+                pl_error_at(item->line, "STATIC INITIAL takes constants");
+                return;
+            }
+            v = (int)dec_scaled(dv, dq, s->ty.q);
+        } else if (!const_int(item, &v)) {
             pl_error_at(item->line, "STATIC INITIAL takes constants");
             return;
         }
@@ -766,9 +776,61 @@ static void based_extents(Sym *s) {
     cur_loc = lsave;
 }
 
+/* CONTROLLED (beyond G): a generation's header bytes -- the one
+ * below it, each dimension's lower bound and extent, a string's length
+ * -- kept a doubleword multiple, the data after it */
+static int ctl_str(Sym *s) { return s->ty.k == TK_CHAR || s->ty.k == TK_BIT; }
+static int ctl_hdr(Sym *s) { return (4 + 8 * s->ndim + (ctl_str(s) ? 4 : 0) + 7) & ~7; }
+
+/* the address of its anchor, a STATIC word holding the current
+ * generation (0: none); EXTERNAL, one for every compilation.  A
+ * CONTROLLED parameter's is its argument's, passed as its address. */
+static int ctl_anchor(Sym *s) {
+    if (s->sc == SC_PARAM) {
+        sym_fresh(s);
+        if (s->blk->proc == cur_proc) return s->addr;
+        if (!s->upoff) { w_error("a CONTROLLED parameter up-level the pre-pass did not see"); return iconst(0); }
+        return hi_emit(HI_LOAD, TY_INT, addi(chain_to(s->blk->proc), s->upoff), -1, 0, NULL);
+    }
+    if (!s->ctllink) {
+        char nb[32];
+        sprintf(nb, ".%d", ps_nglobals);
+        if (s->isext) s->ctllink = link_spelling(s->name);
+        else s->ctllink = pl_strcat3(s->blk->proc ? s->blk->proc->blk->link : s->blk->link, ".",
+                                     pl_strcat3(link_spelling(s->name), nb, ".ctl"));
+        s->gname = g_add(s->ctllink, 4);
+        if (s->isext) { ps_glocal[s->gname] = 0; ps_gextern[s->gname] = 1; }
+    }
+    return hi_emit(HI_GADDR, TY_INT, -1, -1, 0, s->ctllink);
+}
+
+/* the current generation's header, its extents read from it */
+static int ctl_cur(Sym *s) {
+    int b;
+    int d;
+    b = hi_emit(HI_LOAD, TY_INT, ctl_anchor(s), -1, 0, NULL);
+    for (d = 0; s->dyn && d < s->ndim; d++) {
+        s->lov[d] = hi_emit(HI_LOAD, TY_INT, addi(b, 4 + 8 * d), -1, 0, NULL);
+        s->extv[d] = hi_emit(HI_LOAD, TY_INT, addi(b, 8 + 8 * d), -1, 0, NULL);
+    }
+    if (len_dyn(s)) s->lenv = hi_emit(HI_LOAD, TY_INT, addi(b, 4 + 8 * s->ndim), -1, 0, NULL);
+    return b;
+}
+
 static int sym_addr(Sym *s) {
     sym_fresh(s);
     if (s->sc == SC_DEFINED) return defined_addr(s);
+    if (is_ctl(s)) {
+        /* its current generation (an unallocated one's: undefined,
+         * as IBM's) */
+        if (cur_loc) {
+            char m[200];
+            sprintf(m, "%s is CONTROLLED: a locator qualifies BASED variables", s->name);
+            w_error(m);
+            cur_loc = NULL;
+        }
+        return addi(ctl_cur(s), ctl_hdr(s));
+    }
     if (s->sc == SC_BASED) {
         /* its locator's value, P -> X, or its BASED(p) pointer's,
          * read in the declaring block's environment (G 4.x) */
@@ -973,7 +1035,7 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         }
         {
             int v;
-            v = to_int(x);
+            v = bin_at(x, t.q);
             if (t.p < 31 && cond_enabled(C_SIZE)) {
                 /* SIZE (G 9.6.1.2 Step 4): past 2**p in magnitude --
                  * v + 2**p not below 2**(p+1), unsigned */
@@ -1018,9 +1080,10 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         }
         if (cond_enabled(C_SIZE)) {
             /* SIZE (G 9.6.1.2 Step 4): integer digits beyond the target's */
-            if (x.t.k == TK_FIXBIN) call3("pli_size_int", x.v, ddesc(t), iconst(pl_rtline(wl_line)));
+            if (x.t.k == TK_FIXBIN) call3("pli_size_int", to_int(x), ddesc(t), iconst(pl_rtline(wl_line)));
             else call4("pli_size_dec", dec_addr(&x), ddesc(x.t), ddesc(t), iconst(pl_rtline(wl_line)));
         }
+        if (x.t.k == TK_FIXBIN && x.t.q) { call4("pli_bin2dec", addr, ddesc(t), x.v, iconst(x.t.q)); return; }
         if (x.t.k == TK_FIXBIN) { call3("pli_int2dec", addr, ddesc(t), x.v); return; }
         {
             int args[8];
@@ -1230,17 +1293,89 @@ static int dec_addr(Val *x) {
     return x->v;
 }
 
-/* CONVERT to FIXED BINARY: a decimal's fraction truncated (G 9.6.1.2) */
-static int to_int(Val x) {
-    if (x.t.k == TK_FIXBIN) return x.v;
-    if (ty_float(x.t)) return flt_to_int(x);
-    if (x.t.k == TK_BIT) return bit_to_fix(x).v;
+/* IBM's FIXED BINARY(p,q) (SC26-3114-01): a word holding the value
+ * times 2**q, 0 <= q <= 31.  Subset G has no binary scale factor (App.
+ * D.5.1); IBM's / of FIXED BINARY operands makes one, as does a
+ * declaration.  The conversions below are exact where the target
+ * holds the value and truncate toward zero where it does not, as
+ * every fixed conversion does (G 9.6.1.2). */
+
+/* kv / 10**dq times 2**q, truncated toward zero */
+static long long dec_scaled(long long kv, int dq, int q) {
+    unsigned long long u;
+    unsigned long long pw;
+    unsigned long long f;
+    unsigned long long r;
+    int i;
+    u = kv < 0 ? 0ull - (unsigned long long)kv : (unsigned long long)kv;
+    pw = (unsigned long long)pow10ll(dq);
+    r = u / pw;
+    f = u % pw;
+    for (i = 0; i < q; i++) {
+        f = f * 2;
+        r = r * 2 + (f >= pw);
+        if (f >= pw) f = f - pw;
+    }
+    return kv < 0 ? -(long long)r : (long long)r;
+}
+
+/* v / 2**q with dq decimal places, truncated toward zero */
+static long long bin_scaled_dec(long long v, int q, int dq) {
+    unsigned long long u;
+    unsigned long long f;
+    unsigned long long r;
+    unsigned long long mask;
+    int i;
+    u = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v;
+    mask = (1ull << q) - 1;
+    r = u >> q;
+    f = u & mask;
+    for (i = 0; i < dq; i++) {
+        f = f * 10;
+        r = r * 10 + (f >> q);
+        f = f & mask;
+    }
+    return v < 0 ? -(long long)r : (long long)r;
+}
+
+/* a binary word scaled by 2**from, rescaled to 2**to: a fraction
+ * dropped is truncated toward zero */
+static int bin_rescale(int v, int from, int to) {
+    int s;
+    if (from == to) return v;
+    if (to > from) {
+        if (h_kind[v] == HI_ICONST) return iconst((int)((unsigned)h_val[v] << (to - from)));
+        return bin(HI_SLL, v, iconst(to - from));
+    }
+    s = from - to;
+    if (h_kind[v] == HI_ICONST) {
+        int k;
+        k = h_val[v];
+        return iconst(k < 0 ? -(int)((0u - (unsigned)k) >> s) : k >> s);
+    }
+    /* a negative value biased by 2**s - 1 first, so the shift truncates */
+    v = bin(HI_ADD, v, bin(HI_SRL, bin(HI_SRA, v, iconst(31)), iconst(32 - s)));
+    return bin(HI_SRA, v, iconst(s));
+}
+
+/* CONVERT to FIXED BINARY with scale q: the word (G 9.6.1.2) */
+static int bin_at(Val x, int q) {
+    if (x.t.k == TK_FIXBIN) return bin_rescale(x.v, x.t.q, q);
+    if (ty_float(x.t)) {
+        if (q) x = flt_arith2(T_STAR, x, flt_const(ldexp(1.0, q), x.t), x.t);
+        return flt_to_int(x);
+    }
+    if (x.t.k == TK_BIT) return bin_rescale(bit_to_fix(x).v, 0, q);
     if (x.t.k == TK_FIXDEC) {
-        if (x.isk) return iconst((int)(x.kv / pow10ll(x.t.q)));
+        if (x.isk) return iconst((int)dec_scaled(x.kv, x.t.q, q));
+        if (q) return call3("pli_dec2bin", dec_addr(&x), ddesc(x.t), iconst(q));
         return call2("pli_dec2int", dec_addr(&x), ddesc(x.t));
     }
     return x.v;
 }
+
+/* CONVERT to FIXED BINARY: the integer, a fraction truncated */
+static int to_int(Val x) { return bin_at(x, 0); }
 
 /* CONVERT to FIXED DECIMAL at the converted precision (G 9.2.3.2) */
 static Val to_dec(Val x) {
@@ -1248,9 +1383,10 @@ static Val to_dec(Val x) {
     if (x.t.k == TK_FIXDEC) return x;
     memset(&r, 0, sizeof(r));
     r.t = ty_conv_fixed(x.t, TK_FIXDEC);
-    if (h_kind[x.v] == HI_ICONST) return v_deck(h_val[x.v], r.t);
+    if (h_kind[x.v] == HI_ICONST) return v_deck(bin_scaled_dec(h_val[x.v], x.t.q, r.t.q), r.t);
     r.v = dec_temp(r.t);
-    call3("pli_int2dec", r.v, ddesc(r.t), x.v);
+    if (x.t.q) call4("pli_bin2dec", r.v, ddesc(r.t), x.v, iconst(x.t.q));
+    else call3("pli_int2dec", r.v, ddesc(r.t), x.v);
     return r;
 }
 
@@ -1913,6 +2049,7 @@ static Val to_char_val(Val x) {
     }
     if (ty_float(x.t)) return flt_to_char(x);
     if (x.t.k == TK_BIT) return bit_to_char(x);
+    if (x.t.k == TK_FIXBIN && x.t.q) x = to_dec(x);
     d = x.t.k == TK_FIXBIN ? ty_conv_fixed(x.t, TK_FIXDEC) : x.t;
     buf = char_temp(d.p + 3);
     if (x.t.k == TK_FIXDEC) call3("pli_dec2char", buf, dec_addr(&x), ddesc(x.t));
@@ -1950,14 +2087,29 @@ static Val ex_arith2(int op, Val x, Val y) {
         break;
     case T_SLASH:
         if (k == TK_FIXBIN) {
-            /* both FIXED BINARY: 9.4.2.5's constraint; one an integral
-             * decimal: the quotient is FIXED BINARY with a scale of
-             * N-p+q-s, and a scale is FIXED DECIMAL's alone (App. D.5.1) */
-            if (x.t.k == TK_FIXBIN && y.t.k == TK_FIXBIN)
-                w_error("/ between FIXED BINARY operands is not Subset G (G 9.4.2.5): DIVIDE or MOD");
-            else
-                w_error("this / is FIXED BINARY with a fraction, not Subset G (G 9.4.2.5, App. D.5.1): DIVIDE or MOD");
-            return v_bad();
+            /* G 9.4.2.5 forbids it: the quotient is FIXED BINARY(N,
+             * N-p+q-s), and a scale is FIXED DECIMAL's alone (App.
+             * D.5.1).  IBM takes it: the dividend shifted left N-p
+             * places, which it holds, and divided (SC26-3114-01) */
+            int u;
+            int w;
+            if (pl_strict) {
+                if (x.t.k == TK_FIXBIN && y.t.k == TK_FIXBIN)
+                    w_error("/ between FIXED BINARY operands is not Subset G (G 9.4.2.5): DIVIDE or MOD");
+                else
+                    w_error("this / is FIXED BINARY with a fraction, not Subset G (G 9.4.2.5, App. D.5.1): DIVIDE or MOD");
+                return v_bad();
+            }
+            r.p = N_FIXBIN;
+            r.q = N_FIXBIN - a.p + a.q - b.q;
+            if (r.q < 0) {
+                w_error("this / would have a negative binary scale: not yet taken");
+                return v_bad();
+            }
+            u = bin_rescale(bin_at(x, a.q), a.q, r.q + b.q);
+            w = bin_at(y, b.q);
+            check_zdiv(w);
+            return v_arith(bin(HI_DIV, u, w), r);
         }
         r.p = N_FIXDEC;
         r.q = N_FIXDEC - a.p + a.q - b.q;
@@ -1972,8 +2124,12 @@ static Val ex_arith2(int op, Val x, Val y) {
     if (k == TK_FIXBIN) {
         int xv;
         int yv;
-        xv = to_int(x);
-        yv = to_int(y);
+        if (op == T_STAR && r.q > N_FIXBIN) {
+            w_error("this * would have a binary scale past 31: not yet taken");
+            return v_bad();
+        }
+        xv = bin_at(x, op == T_STAR ? a.q : r.q);
+        yv = bin_at(y, op == T_STAR ? b.q : r.q);
         return v_arith(bin(op == T_PLUS ? HI_ADD : op == T_MINUS ? HI_SUB : HI_MUL, xv, yv), r);
     }
     x = to_dec(x);
@@ -2025,7 +2181,11 @@ static Val ex_compare(int op, Val x, Val y) {
         return v_bit(flt_compare(op, x, y));
     if (ty_fixed(x.t) && ty_fixed(y.t)) {
         int c;
-        if (common_k(x.t, y.t) == TK_FIXBIN) return v_bit(bin(cmp_op(op), to_int(x), to_int(y)));
+        if (common_k(x.t, y.t) == TK_FIXBIN) {
+            int q;
+            q = imax(x.t.k == TK_FIXBIN ? x.t.q : 0, y.t.k == TK_FIXBIN ? y.t.q : 0);
+            return v_bit(bin(cmp_op(op), bin_at(x, q), bin_at(y, q)));
+        }
         x = to_dec(x);
         y = to_dec(y);
         c = call4("pli_dec_cmp", dec_addr(&x), ddesc(x.t), dec_addr(&y), ddesc(y.t));

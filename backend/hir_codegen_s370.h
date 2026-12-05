@@ -425,7 +425,7 @@ static char *s370_gname(char *name) {
 
 static int s370_area_lbl;     /* Snnnnn, the area */
 static int s370_near_limit;   /* bytes the data bases reach */
-static int s370_nbases;       /* 1: R13; 2: +R11; 3: +R10 */
+static int s370_nbases;       /* 1: R13; 2: +R11; 3: +R10; 4: +R9 */
 static int s370_ncb;          /* code bases past R12: 0, or 1 (s370_cb_reg) */
 static int s370_cb_reg(void) { return 12 - s370_nbases; }
 static int s370_area_size;    /* running size during layout */
@@ -1780,6 +1780,27 @@ static int s370_arg_adcon(int v, int disp0, char *out) {
 
 /* The label of the list with this text, made if new; -1 if the table
  * is full. */
+/* A floating argument stored into a C call's parameter list.  The
+ * list begins on a doubleword (the pool's DS F before a list with
+ * doubles, the DS 0D before the dynamic one), but a double follows
+ * whatever words precede it: pli_math(fn, x, y, line) has x at +4.
+ * STD there is IFOX00's IFO220 (alignment), so a double off a
+ * doubleword goes through the header's floating scratch and an MVC,
+ * which takes any alignment.  No FPR is parked in FTMP between
+ * instructions (s370_borrow_fpr returns it at once). */
+static void s370_store_fp_arg(int r, int dbl, int pl, int off) {
+    if (!dbl || (off & 7) == 0) {
+        f_reset(); f_s(s370_r(r)); f_c(','); f_s(s370_lab('P', pl)); f_c('+'); f_n(off);
+        asm_ins(dbl ? "STD" : "STE", s370_line, 4);
+        return;
+    }
+    if (s370_fpr_saved >= 0) cg_die("floating argument with an FPR parked", -1);
+    f_reset(); f_s(s370_r(r)); f_c(','); f_s(s370_hdr(S370_HDR_FTMP));
+    asm_ins("STD", s370_line, 4);
+    f_reset(); f_s(s370_lab('P', pl)); f_c('+'); f_n(off); f_s("(8),"); f_s(s370_hdr(S370_HDR_FTMP));
+    asm_ins("MVC", s370_line, 6);
+}
+
 static int s370_cl_find(char *text, int n, int vl, int dw) {
     int i;
     int len;
@@ -2053,13 +2074,11 @@ static void s370_ccall(int i) {
                 dbl = ty_is_double(h_ty[v]);
                 wide = dbl || libm;
                 if (pass == 0 && ra_reg[v] >= 0) {
-                    f_reset(); f_s(s370_r(ra_reg[v])); f_c(','); f_s(s370_lab('P', pl)); f_c('+'); f_n(off);
-                    asm_ins(dbl ? "STD" : "STE", s370_line, 4);
+                    s370_store_fp_arg(ra_reg[v], dbl, pl, off);
                 } else if (pass == 1 && ra_reg[v] < 0) {
                     if (!s370_fmem(v, mem)) cg_die("floating argument", v);
                     f_reset(); f_s("0,"); f_s(mem); asm_ins(dbl ? "LD" : "LE", s370_line, 4);
-                    f_reset(); f_s("0,"); f_s(s370_lab('P', pl)); f_c('+'); f_n(off);
-                    asm_ins(dbl ? "STD" : "STE", s370_line, 4);
+                    s370_store_fp_arg(0, dbl, pl, off);
                 }
                 if (pass == 1 && !dbl && wide && !stat) {
                     f_reset(); f_s(s370_lab('P', pl)); f_c('+'); f_n(off + 4); f_s("(4),"); f_s(s370_lab('P', pl)); f_c('+'); f_n(off + 4);
@@ -3651,6 +3670,7 @@ static void s370_emit_area(void) {
     while (i < s370_ntmp) { asm_stmt(s370_lab('W', s370_tmp_labels[i]), "DS", "D"); off = off + 8; i = i + 1; }
     /* the parameter list, and jump tables */
     if (s370_plist_lbl >= 0) {
+        if (off & 7) cg_die("parameter list off a doubleword", -1);
         f_reset(); f_n(s370_plist_n); f_c('F');
         asm_stmt(s370_lab('P', s370_plist_lbl), "DS", s370_line);
         off = off + 4 * s370_plist_n;
@@ -4687,7 +4707,11 @@ static void s370_gen_unit_body(Node *fn) {
         save_ts = hl_temp_stack;
         hir_regalloc();
         s370_emit_csect(fn, csect_name, 1);
-        if (!(s370_area_end_sized + 256 <= s370_near_limit || attempt >= 2 || s370_nbases >= 3)) {
+        /* pli370: a fourth data base, R9 (the second code base moving
+         * to R8), when three do not reach the area: a big unit's
+         * spills, temporaries and constant pool past 12K (the CBT
+         * tape's MSSDUMP, PRINT's 6K of them after 6.6K of data) */
+        if (!(s370_area_end_sized + 256 <= s370_near_limit || attempt >= 3 || s370_nbases >= 4)) {
             s370_nbases = s370_nbases + 1;
             s370_near_limit = 4096 * s370_nbases;
             hl_temp_stack = save_ts;
@@ -4703,6 +4727,10 @@ static void s370_gen_unit_body(Node *fn) {
     }
 
     if (getenv("F77_DUMP")) ra_dump_intervals(fn->name);
+    /* pli370: past four bases' 16K the pool and spills are out of
+     * reach, and the assembler would say so a line at a time */
+    if (s370_area_end_sized > s370_near_limit)
+        cg_die("a procedure too big: its data, spills and constants pass the 16K four data bases reach (split it)", -1);
 
     s370_emit_csect(fn, csect_name, 0);
     s370_emit_area();
@@ -4943,6 +4971,12 @@ static void s370_emit_code(Node *fn, char *csect) {
         asm_ins("LA", "10,2048(,11)", 4);
         asm_ins("LA", "10,2048(,10)", 4);
         f_reset(); f_s(s370_lab('S', s370_area_lbl)); f_s("+8192,10");
+        asm_stmt("", "USING", s370_line);
+    }
+    if (s370_nbases >= 4) {
+        asm_ins("LA", "9,2048(,10)", 4);
+        asm_ins("LA", "9,2048(,9)", 4);
+        f_reset(); f_s(s370_lab('S', s370_area_lbl)); f_s("+12288,9");
         asm_stmt("", "USING", s370_line);
     }
     f_reset(); f_s("1,"); f_s(s370_hdr(S370_HDR_PARM));

@@ -53,6 +53,13 @@ The run time (PLIRT) changed: reinstall it with the compiler.
   secondary entry points, in external and internal procedures, with
   their own parameters and RETURNS (CHARACTER(*) too); an external
   procedure's entries are external names of their own, as in PL/I (F).
+- **Big procedures, and doubles in argument lists.**  A procedure whose
+  data, spills and constants pass the 12K three data bases reach gets a
+  fourth, R9 (`tests/s370/base4`; the CBT tape's MSSDUMP); past 16K
+  the compiler says so rather than writing code IFOX00 cannot address.
+  A double passed to the run time off a doubleword boundary in its
+  argument list (`pli_math`'s x at +4) goes through a scratch
+  doubleword and an MVC: STD there was IFOX00's IFO220.
 - **ISAM:** a DIRECT READ of a record in an overflow area no longer
   raises TRANSMIT (BISAM's "overflow record" flag is not an error).
 - **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the

@@ -29,7 +29,7 @@ is not decided yet.  "S/370" is pli370's answer where it differs.
 | 33 | Standard system action for ERROR | the comment (none when ERROR came from another condition's system action, whose comment stands), FINISH, exit code 1 |
 | 38 | Representation of a dataset | a stream file is text: a linemark is a newline, a pagemark a form feed, a carriage return (SKIP(0)) a carriage return |
 | 41 | Stream dataset control items | a linemark is a newline (a carriage return before it is dropped on input), a pagemark a form feed, a carriage return a CR |
-| 42 | Determination of a dataset on opening | the title -- TITLE's, else the file's name, trailing blanks off -- names a host file, or the environment's `DD_<title>` names it when set; SYSPRINT and SYSIN without a TITLE are standard output and input.  pli370 maps the title to a DD name |
+| 42 | Determination of a dataset on opening | the title -- TITLE's, else the file's name, trailing blanks off -- names a host file, or the environment's `DD_<title>` names it when set; SYSPRINT and SYSIN without a TITLE are standard output and input; SYSIN opened RECORD reads standard input as cards, one to a line, 80 columns with blanks after a short line's characters (a longer line a longer record; a CR before the newline dropped).  pli370 maps the title to a DD name |
 | 43 | Length of a file title | 255 characters |
 | 44 | Default LINESIZE, STREAM OUTPUT | 120 |
 | 45 | Default PAGESIZE, PRINT | 60 |

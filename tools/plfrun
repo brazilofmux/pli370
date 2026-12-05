@@ -69,7 +69,9 @@ J
 # pli370: PLFDD, a file of more DD cards for GO (tools/run370.py
 # --dd-cards PROG.pli makes them from PROG.dd)
 if [ -n "${PLFDD:-}" ]; then cat "$PLFDD"; fi
-if [ -n "$inp" ]; then echo "//SYSIN    DD  *"; cat "$inp"; echo "/*"; fi
+# (an input whose last line has no newline still ends before the /*)
+if [ -n "$inp" ]; then echo "//SYSIN    DD  *"; cat "$inp"
+  [ -n "$(tail -c 1 "$inp")" ] && echo; echo "/*"; fi
 mark MARK2 END | sed "1s/\$/,COND=EVEN/"
 } > "$deck"
 PRT=${PRT:-$HOME/tk5/prt/prt00f.txt}

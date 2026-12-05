@@ -17,10 +17,14 @@ The run time (PLIRT) changed: reinstall it with the compiler.
   there what PL/I (F)'s does (`tests/s370/vsamisu.pli`, `vsamisb.pli`,
   held to PL/I (F)'s own runs on a KSDS).  Without the AMP, a KSDS is
   VSAM's directly, as before.
+- **SYSIN declared RECORD.**  The front end is pli at `5b145386`: a
+  SYSIN declared `FILE RECORD INPUT` is a record file of cards, as in
+  PL/I (F), where it had stayed a stream file.
 - **ISAM:** a DIRECT READ of a record in an overflow area no longer
   raises TRANSMIT (BISAM's "overflow record" flag is not an error).
 - **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the
-  test catalog's VSAM clusters.
+  test catalog's VSAM clusters, and ends an input whose last line has
+  no newline before its `/*` (the last card had taken the `/*` in).
 - **VSAMIO from PL/I.**  Jay Moseley's VSAMIO, the assembler routine
   MVT COBOL programs reach VSAM through, works from pli370 by ENTRY
   OPTIONS(ASSEMBLER): `tests/vsamio.sh` runs his KSDS tests,

@@ -2151,13 +2151,15 @@ static int cstr(char *s) {
 
 /* a file constant's value: the run time's file, made on first use in
  * the constant's STATIC word; SYSPRINT and SYSIN, EXTERNAL, are the run
- * time's own */
+ * time's own, with the attributes they are declared with (DECLARE SYSIN
+ * FILE RECORD INPUT: they were dropped, and SYSIN read as a stream) */
 static Val file_const(Sym *s) {
     Val r;
     memset(&r, 0, sizeof(r));
     r.t.k = TK_FILE;
     if (s->isext && (strcmp(s->name, "SYSPRINT") == 0 || strcmp(s->name, "SYSIN") == 0)) {
         r.v = hi_emit(HI_GADDR, TY_INT, -1, -1, 0, s->name[3] == 'P' ? "pli_sysprint" : "pli_sysin");
+        if (s->at && s->at->fattrs) r.v = call2("pli_file_std", r.v, iconst(s->at->fattrs));
         return r;
     }
     r.v = call3("pli_file_ref", sym_addr(s), cstr(s->name), iconst(s->at ? s->at->fattrs : 0));

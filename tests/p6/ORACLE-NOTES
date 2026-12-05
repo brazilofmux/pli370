@@ -1,7 +1,9 @@
 # Where an oracle prints other values than pli, and why.  One line per
 # NAME.ORACLE (.plif: IBM PL/I (F) on TK5; .iron: Iron Spring 1.4.1).
-# No .plif here: plfrun gives PL/I (F) no DD statements for record
-# files' titles and no SYSLIB library for %INCLUDE.  No .iron for incl:
+# No .plif here but sysinrec's: plfrun gives PL/I (F) no DD statements
+# for record files' titles and no SYSLIB library for %INCLUDE (SYSIN it
+# does give).  No .iron for incl:
 # a text-name's form is each implementation's (G 1.5.1 item 9), and
 # Iron Spring leaves TAB, declared in the nested inclusion, undefined.
 records.iron the sequential READ loop prints nothing there; RECORD has ONCODE 20 and SIZETO gives 134705616 there; the program then ends with SIGSEGV in Iron Spring's MOVE_TO_BUFFER
+sysinrec.plif card 4 is the 81-column line's first 80 columns and no RECORD is raised (TOO LONG 0): SYSIN on MVS is 80-column cards, so the line arrives cut to one; here standard input's line is a record of 81

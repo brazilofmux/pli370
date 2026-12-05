@@ -419,10 +419,10 @@ static void *open_dataset(const char *title, int attrs) {
     if (attrs & F_RECORD) return""")
 rep("""        f->rpos = -1;
         f->rdirty = (a & F_OUTPUT) != 0;
-        if (!(a & F_OUTPUT) && !rec_load(f)) {""", """        f->rpos = -1;
+        if (!(a & F_OUTPUT) && !(f->fp == stdin ? card_load(f) : rec_load(f))) {""", """        f->rpos = -1;
         qsam_begin(f, a);
         f->rdirty = (a & F_OUTPUT) != 0 && f->qsam != 2 && !f->isam && !f->bdam;
-        if (!(a & F_OUTPUT) && f->qsam != 1 && !f->isam && !f->bdam && !rec_load(f)) {""")
+        if (!(a & F_OUTPUT) && f->qsam != 1 && !f->isam && !f->bdam && !(f->fp == stdin ? card_load(f) : rec_load(f))) {""")
 rep("""static int rec_load(struct pli_file *f) {
     FILE *fp;
     int keyed;
@@ -1224,7 +1224,7 @@ rep("""    f->bdam = bdam_new;
     vsam_new = NULL;
     if (f->vsam || (a & F_KEYED) ||""")
 rep("""f->qsam != 2 && !f->isam && !f->bdam;""", """f->qsam != 2 && !f->isam && !f->bdam && !f->vsam;""")
-rep("""f->qsam != 1 && !f->isam && !f->bdam && !rec_load(f)""", """f->qsam != 1 && !f->isam && !f->bdam && !f->vsam && !rec_load(f)""")
+rep("""f->qsam != 1 && !f->isam && !f->bdam && !(f->fp""", """f->qsam != 1 && !f->isam && !f->bdam && !f->vsam && !(f->fp""")
 rep("""    else if (f->bdam) bdam_close(f);
     else if (f->fp""", """    else if (f->bdam) bdam_close(f);
     else if (f->vsam) vsam_close(f);

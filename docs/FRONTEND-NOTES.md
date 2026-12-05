@@ -125,15 +125,22 @@ PLAN.md S6) with the front end's own helpers.  PLIRETC and PLIRETV
 are pli's on both targets; the main stub now returns `pli_retv()`,
 which on MVS needed the back end to put the C main's result in R15.
 
-## SYSIN declared RECORD is still a stream (2026-12-04, open)
+## SYSIN declared RECORD was still a stream (2026-12-04, fixed at pli's `5b145386`)
 
 `DECLARE SYSIN FILE RECORD INPUT;` and a READ: PL/I (F) reads the card
-(measured on TK5); pli370 raises UNDEFINEDFILE(SYSIN) at the implicit
+(measured on TK5); pli370 raised UNDEFINEDFILE(SYSIN) at the implicit
 OPEN, or with an explicit `OPEN FILE(SYSIN);` ERROR 1009, "a record
 statement on a file not open for RECORD".  `file_const` (`pli_stmt.h`)
 makes an EXTERNAL SYSIN or SYSPRINT the run time's own `pli_sysin` or
 `pli_sysprint`, and their declared file attributes go nowhere, where
 another file constant's go to `pli_file_ref`.  A declared SYSIN is a
 file constant like any other, so the declaration's attributes should
-reach the OPEN, as PL/I (F)'s answer shows.  Reported to pli; `tests/vsamio/vsiorand.pli` reads its cards
-through a file of its own, `TITLE('SYSIN')`, meanwhile.
+reach the OPEN, as PL/I (F)'s answer shows.  Reported to pli, which
+fixed it at `5b145386`: `file_const` now passes the declaration's
+attributes to a new run-time entry, `pli_file_std` (here `PLIFSTD`,
+`backend/s370_rtnames.h`), and SYSIN as a RECORD file on standard
+input is read a card a line, blanks to 80 (`card_load`).  On MVS an
+untitled SYSIN is standard input too, so that path is this side's as
+well (`runtime/port.py` keeps it, after QSAM, ISAM, BDAM and VSAM).
+`tests/p6/sysinrec` holds it; `tests/vsamio/vsiorand.pli` reads its
+cards from SYSIN again.

@@ -203,6 +203,14 @@ struct pli_file *pli_file_ref(void **slot, const char *name, int attrs) {
     return f;
 }
 
+/* SYSPRINT or SYSIN declared with file attributes, DECLARE SYSIN FILE
+ * RECORD INPUT: the run time's own file, the declaration's attributes
+ * its own.  They went nowhere, and SYSIN stayed a stream file. */
+struct pli_file *pli_file_std(struct pli_file *f, int attrs) {
+    f->attrs = f->attrs | attrs;
+    return f;
+}
+
 /* the dataset a title names (G 8.6.1.3 Step 9, the implementation's):
  * the environment's DD_<title> if it is set, else the title itself, a
  * host file.  The one place a dataset is opened: pli370's port maps a
@@ -226,6 +234,7 @@ static void *open_dataset(const char *title, int attrs) {
 }
 
 static int rec_load(struct pli_file *f);
+static int card_load(struct pli_file *f);
 
 /* OPEN (G 8.6.1.3): the attributes completed and checked, the dataset
  * found; 0 when it fails */
@@ -279,7 +288,7 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
         if (!f->rds) { fprintf(stderr, "pli: no storage for a dataset\n"); exit(1); }
         f->rpos = -1;
         f->rdirty = (a & F_OUTPUT) != 0;
-        if (!(a & F_OUTPUT) && !rec_load(f)) {
+        if (!(a & F_OUTPUT) && !(f->fp == stdin ? card_load(f) : rec_load(f))) {
             fclose((FILE *)f->fp);
             f->fp = NULL;
             return 0;
@@ -3213,6 +3222,45 @@ static int rec_load(struct pli_file *f) {
         free(k);
         free(b);
     }
+    return 1;
+}
+
+/* SYSIN as a RECORD file, from standard input: the card reader's
+ * records, a card to each line -- 80 columns, the line's characters and
+ * blanks after them (a longer line is a longer record); a carriage
+ * return before the newline is not one of them.  rec_load would have
+ * read the first four characters as a length. */
+static int card_load(struct pli_file *f) {
+    FILE *fp;
+    char *b;
+    int cap;
+    int len;
+    int c;
+    fp = (FILE *)f->fp;
+    cap = 128;
+    b = malloc((size_t)cap);
+    if (!b) return 0;
+    for (;;) {
+        len = 0;
+        c = getc(fp);
+        if (c == EOF) break;
+        while (c != EOF && c != '\n') {
+            if (len + 1 >= cap) {
+                char *nb;
+                nb = realloc(b, (size_t)cap * 2);
+                if (!nb) { free(b); return 0; }
+                b = nb;
+                cap = cap * 2;
+            }
+            b[len++] = (char)c;
+            c = getc(fp);
+        }
+        if (len > 0 && b[len - 1] == '\r') len = len - 1;
+        while (len < 80) b[len++] = ' ';
+        rec_add(f->rds, f->rds->n, NULL, 0, b, len);
+        if (c == EOF) break;
+    }
+    free(b);
     return 1;
 }
 

@@ -1,0 +1,30 @@
+ /* SYSIN declared RECORD INPUT: the cards of standard input, one to a
+    line, 80 columns, blanks after a short line's characters.  The
+    declaration's attributes went nowhere and SYSIN stayed a stream
+    file: UNDEFINEDFILE at the implicit opening, ERROR 1009 after an
+    OPEN.  A line past 80 columns is a longer record, and READ INTO a
+    CHARACTER(80) raises RECORD.  SYSPRINT declared with attributes
+    is still the run time's own. */
+ SYSINREC: PROCEDURE OPTIONS(MAIN);
+    DECLARE SYSIN FILE RECORD INPUT;
+    DECLARE SYSPRINT FILE STREAM OUTPUT PRINT;
+    DECLARE C CHARACTER(80);
+    DECLARE (N, BAD) FIXED BINARY INITIAL(0);
+    DECLARE EOF BIT(1) INITIAL('0'B);
+    DECLARE ONCODE BUILTIN;
+    ON ENDFILE(SYSIN) EOF = '1'B;
+    ON RECORD(SYSIN) BEGIN;
+       BAD = BAD + 1;
+       PUT SKIP LIST('RECORD', ONCODE);
+    END;
+    OPEN FILE(SYSIN);
+    READ FILE(SYSIN) INTO(C);
+    DO WHILE(^EOF);
+       N = N + 1;
+       PUT SKIP EDIT(N, ' [', SUBSTR(C, 1, 12), '] ', INDEX(C, '  '),
+          ' ', SUBSTR(C, 80, 1) = ' ') (F(2), A, A, A, F(3), A, B);
+       C = (80)'*';
+       READ FILE(SYSIN) INTO(C);
+    END;
+    PUT SKIP LIST(N, 'CARDS', BAD, 'TOO LONG');
+ END SYSINREC;

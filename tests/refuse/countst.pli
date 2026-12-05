@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: COUNT is PL/I (F)'s, not Subset G's */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL N FIXED BINARY(15);
+    PUT LIST(1);
+    N = COUNT(SYSPRINT);
+ END R;

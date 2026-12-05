@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `616a0940` on 2026-12-05: its milestones P2
+the SLOW-32 tree's commit `69faef86` on 2026-12-05: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -164,7 +164,25 @@ side's runs (batch 4; p10's ORACLE-NOTES says where F's own faults
 shaped the decks).  `tests/p10/ctl`, `ctl2`, `ctlparm`, `bindiv`,
 `bindivr` and eleven refusals came with them; `refuse/ctl` went.  No
 earlier test's assembler changed.
-`ref/slow32/libpli.c`, the run time's reference, is at `616a0940`
+At `db2c0f9c`, `ebfb63ed`, `ccc1710f` and `69faef86` (2026-12-05), more of P10:
+PL/I (F)'s POLY, ERF, ERFC, COUNT and NULLO, and REPEAT of a bit
+string (`pli_count`, `pli_bitrep`, here `PLICOUNT`, `PLIBREP`); GET
+LIST leaving the linemark after a line's last item; IBM's implicit
+conversions among computational types (`--strict` refuses them); and
+several external procedures in one source, with an ENTRY declared
+bare called with arguments; DO with a control variable not arithmetic
+(`DO P = HEAD REPEAT P->NEXT`, the Optimizer's; PL/I (F) has no
+REPEAT).  `tests/p10/convspec`, `fbif`, `getskip`, `implconv`,
+`multproc`, `dorepptr` and eleven refusals came with them.  ERF and
+ERFC are PLIRT's own (`runtime/port.py`), from fort370's EXP, SQRT
+and ATAN: libc370 and fort370's library have neither.  Two tests'
+assembler changed: `p3/areas` (POINTER of an offset now tests for
+NULLO, -1) and `p3/areas2` (registers only).  This side's `gen_data`
+writes an EXTERNAL once per assembly now, as several procedures in a
+source need (`multproc`'s TOTAL was a CSECT and a COM, which IFOX00
+refuses); `p10/ctl2` lost a second, harmless COM of its E.
+`ref/slow32/libpli.c`, the run time's reference, is at `ccc1710f`
+(unchanged at `69faef86`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
 (CONTROLLED, FIXED BINARY(p,q)); before it at `99d6a8b4`
 (P10's first entries); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
 `card_load`); before it at `37c68781`
@@ -273,7 +291,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `616a0940`,
+The copied front end is byte-identical to its original at `69faef86`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -284,13 +302,13 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 a23062c0bc7574e652982d8f709b36524de8b4a41aa683bf836b9c0b2aadb7ef  src/pli_lexer_gen.c
 ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.rl
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
-746aa310ad00b5cdc44be875fdc5efc0e097ad9109a6b22f6af9fa040d5ba6ab  src/pli_float.h
+9931f46cb084b97f38097f3d2d0bfdbfe654d524f5b82f0dd5a4c150f37a8aa5  src/pli_float.h
 6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-4bf81d600d353c7cd594585f63cac49a6270293234c60f6287c23892c439a8c4  src/pli_lower.h
-d19c765afbbb45d4bd8ba6868291724c957c60b83d17c4a74300052272a3925f  src/pli_parse.h
+134ec961c6255b19ad9df35cd54e6ab75c64a4c3a26517c42da2eb94f247cdbd  src/pli_lower.h
+b625b49b655e4077e20d810dcb15c34b879a9c9388ec2d30128b665e3a158495  src/pli_parse.h
 5d3aae70fcdbd0b8fbef894182b5c7990965eeb5963306c7aeb07a871bde9241  src/pli_pp.h
-923f70168348a819cb6c2f52638f4309ce2558dc865fd8329d505377f0921eb7  src/pli_stmt.h
-8b27d0950a882787905e89fa62d1f6af374bcf7b89c2a107c528be82ac14ef65  src/pli_walk.h
+0a564902d2658e60a357254d3bed974c7cf641eb741bc60dbf95511badbacb92  src/pli_stmt.h
+2522955299aae3de0206397e9402d306eee19c534b1f009cf097c8e3b0629f04  src/pli_walk.h
 333a8aa72552fc10b4e13017153e74483d98a34229997b38884f102518abab57  src/pli.c
 ```
 

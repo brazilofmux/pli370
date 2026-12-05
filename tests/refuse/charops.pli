@@ -1,4 +1,4 @@
- /* EXPECT: two character strings or two bit strings in Subset G */
+ /* STRICT EXPECT: two character strings or two bit strings */
  R: PROCEDURE OPTIONS(MAIN);
     DCL C CHARACTER(4);
     C = 'AB' || 5;

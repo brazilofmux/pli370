@@ -171,6 +171,7 @@ struct Sym {
     Ast  *proc;          /* SK_PROC: its tree; SK_LABEL: the statement */
     int   pidx;          /* SC_PARAM: position in the parameter list */
     int   anyarg;        /* a parameter of a null descriptor: any argument */
+    int   bare;          /* SK_PROC: declared ENTRY with no descriptor list */
     int   gname;         /* SC_STATIC: index into ps_g* */
     char *link;          /* SK_PROC, SC_STATIC: the name it links by */
     char *bad;           /* SK_PROC: an ENTRY declared with an attribute refused, why (when it is called) */
@@ -1521,6 +1522,7 @@ static void entry_decl(Blk *b, Decl *d) {
         p->bad = pl_save(m, (int)strlen(m));
     }
     p->s370opts = d->a.s370opts;
+    p->bare = !d->a.hasdesc;
     p->proc = entry_shape(d, b);
     p->link = link_spelling(d->name);
 }
@@ -1596,7 +1598,7 @@ static Blk *imp_outer;
 /* IBM's built-ins that take no argument */
 static int imp_bare_builtin(const char *nm) {
     static const char *bif[] = {
-        "DATE", "TIME", "DATETIME", "NULL", "SYSNULL", "EMPTY", "ONCODE", "ONSOURCE",
+        "DATE", "TIME", "DATETIME", "NULL", "NULLO", "SYSNULL", "EMPTY", "ONCODE", "ONSOURCE",
         "ONCHAR", "ONFILE", "ONKEY", "ONLOC", "ONCOUNT", "ONSUBCODE", "PLIRETV",
         "PRIORITY", "STATUS", "COMPLETION", "ONFIELD", "DATAFIELD", NULL };
     int i;
@@ -1777,7 +1779,17 @@ static void imp_one(Ast *n, Blk *b, int ctx) {
 
 /* root: the external procedure or package, its block made */
 static void implicit_decls(Ast *root) {
+    Ast *n;
     if (pl_strict || !root->blk) return;
-    imp_outer = root->blk;
-    imp_one(root, root->blk, IMP_VAR);
+    if (root->k != S_PACKAGE) {
+        imp_outer = root->blk;
+        imp_one(root, root->blk, IMP_VAR);
+        return;
+    }
+    /* a package: a name is declared in the procedure that uses it, as
+     * in the procedure compiled alone (the package holds no AUTOMATIC) */
+    for (n = root->body; n; n = n->next) {
+        imp_outer = n->k == S_PROC && n->blk ? n->blk : root->blk;
+        imp_one(n, root->blk, IMP_VAR);
+    }
 }

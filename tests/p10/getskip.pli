@@ -1,0 +1,9 @@
+ /* GET LIST leaves a linemark after the line's last item (G 8.8.1.4.1
+    Case 2.4): GET SKIP then goes to the next line, not past it */
+ GETSKIP: PROCEDURE OPTIONS(MAIN);
+    DCL (A, B, C) FIXED BINARY(15);
+    GET LIST(A); GET SKIP; GET LIST(B);
+    PUT SKIP LIST(A, B);
+    GET LIST(C); GET SKIP(2); GET LIST(A);
+    PUT SKIP LIST(C, A);
+ END GETSKIP;

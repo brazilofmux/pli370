@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: needs an arithmetic operand, not CHARACTER(2) */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY, C CHARACTER(2);
+    C = '12';
+    I = C + 1;
+ END R;

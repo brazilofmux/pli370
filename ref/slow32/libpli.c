@@ -68,6 +68,7 @@ struct pli_file {
     int first_comma;
     int gdata;      /* in a GET DATA: a ; ends an item too, and is left */
     int gcap;       /* GET DATA: the symbols read kept, for DATAFIELD */
+    int count;      /* COUNT: the data items of the last GET or PUT */
     /* a string file (G 8.8.1.3, 8.8.2.3): 1 input, 2 output */
     int sio;
     char *obuf;
@@ -363,8 +364,12 @@ static void io_begin(struct pli_file *f, int a, int line) {
                   a & F_INPUT ? "GET from a file not open for STREAM INPUT" : "PUT to a file not open for STREAM OUTPUT");
 }
 
-void pli_put_begin(struct pli_file *f, int line) { io_begin(f, F_STREAM | F_OUTPUT, line); io_cur = f; }
-void pli_get_begin(struct pli_file *f, int line) { io_begin(f, F_STREAM | F_INPUT, line); io_cur = f; }
+void pli_put_begin(struct pli_file *f, int line) { io_begin(f, F_STREAM | F_OUTPUT, line); io_cur = f; f->count = 0; }
+void pli_get_begin(struct pli_file *f, int line) { io_begin(f, F_STREAM | F_INPUT, line); io_cur = f; f->count = 0; }
+
+/* COUNT(file) (PL/I (F), GC28-8201-4): the data items the last GET or
+ * PUT on it transmitted -- a PUT DATA item its name and value, one */
+int pli_count(struct pli_file *f) { return f->count; }
 
 /* PAGENO, LINENO, FILEOPEN (G 9.5.4.57, .41, .30; 7.6.4.3): the file
  * open, and PRINT for the first two */
@@ -475,7 +480,16 @@ static int hexval(int c) {
     return p && c ? (int)(p - dig) : -1;
 }
 
+static int get_item(struct pli_file *f, char **s, int *n);
+
 int pli_get_item(struct pli_file *f, char **s, int *n) {
+    int k;
+    k = get_item(f, s, n);
+    if (k >= 0 && !f->gdata) f->count++;
+    return k;
+}
+
+static int get_item(struct pli_file *f, char **s, int *n) {
     int c;
     int k;
     for (;;) {
@@ -547,11 +561,14 @@ int pli_get_item(struct pli_file *f, char **s, int *n) {
             }
             kind = 2;
         }
-        /* the item ends with a blank, a comma, a linemark or the end */
+        /* the item ends with a blank, a comma, a linemark or the end;
+         * a blank or a comma goes with it, a linemark stays (G 8.8.1.4.1
+         * Case 2.4), so that GET SKIP after the line's last item goes
+         * to the next line, not past it */
         c = in_peek(f);
         f->first_comma = 0;
         if (c == ',') { in_next(f); f->first_comma = 1; }
-        else if (c == ' ' || c == LINEMARK) in_next(f);
+        else if (c == ' ') in_next(f);
         else if (c == ';' && f->gdata) ;
         else if (c != ENDDATA) {
             /* symbols after the quote: CONVERSION of the whole item */
@@ -570,8 +587,7 @@ int pli_get_item(struct pli_file *f, char **s, int *n) {
     }
     f->first_comma = 0;
     if (c == ',') { in_next(f); f->first_comma = 1; }
-    else if (c == ';' && f->gdata) ;
-    else if (c != ENDDATA) in_next(f);
+    else if (c == ' ') in_next(f);      /* a linemark stays, as above */
     tokb[k] = 0;
     *s = tokb;
     *n = k;
@@ -674,7 +690,16 @@ void pli_gd_noname(struct pli_file *f, int skipval) {
 /* the next name: 1 one read (its = passed), 0 the semicolon that
  * ends the GET, 2 a field NAME has been raised for, -1 the data ended
  * (ENDFILE's normal return; the GET is over) */
+static int get_data_name(struct pli_file *f);
+
 int pli_get_data_name(struct pli_file *f) {
+    int k;
+    k = get_data_name(f);
+    if (k == 1) f->count++;
+    return k;
+}
+
+static int get_data_name(struct pli_file *f) {
     int c;
     f->gdata = 1;
     f->first_comma = 0;
@@ -884,6 +909,7 @@ void pli_put_list(struct pli_file *f) {
 
 static void put_item(struct pli_file *f, const char *s, int n) {
     int i;
+    if (!f->glue) f->count++;
     if (f->glue) {
         /* PUT DATA: a value right after its name's = */
         f->glue = 0;
@@ -1534,6 +1560,8 @@ void pli_put_flt(struct pli_file *f, int p, double x) {
 #define MF_SIGN 31
 #define MF_EXPONENT 32
 #define MF_SETEXP 33
+#define MF_ERF  34   /* PL/I (F)'s ERF and ERFC (GC28-8201-4) */
+#define MF_ERFC 35
 
 static const double pli_pi = 3.14159265358979323846;
 
@@ -1542,6 +1570,8 @@ double pli_math(int fn, double x, double y, int line) {
     switch (fn) {
     case MF_SQRT:  if (x < 0) pli_raise(C_ERROR, 1501, line, NULL, "SQRT of a negative value"); return sqrt(x);
     case MF_EXP:   return exp(x);
+    case MF_ERF:   return erf(x);
+    case MF_ERFC:  return erfc(x);
     /* EXPONENT (G 9.5.4.29): e with 2**(e-1) <= |x| < 2**e, the
      * model's base being 2 here; as a pseudo-variable (G 7.6.4.1) the
      * fraction kept and that exponent set to y */
@@ -1999,6 +2029,21 @@ int pli_copy(char *r, const char *s, int sl, int n, int line) {
     if (n < 0) raise_error("COPY with a negative count", line);
     for (i = 0; i < n; i++) memmove(r + i * sl, s, (size_t)sl);
     return n * sl;
+}
+
+/* REPEAT of bits: n copies of the sl bits at s */
+void pli_bitrep(unsigned char *r, const unsigned char *s, int sl, int n) {
+    int i;
+    int j;
+    int o;
+    o = 0;
+    for (i = 0; i < n; i++)
+        for (j = 0; j < sl; j++, o++) {
+            int b;
+            b = (s[j >> 3] >> (7 - (j & 7))) & 1;
+            if (b) r[o >> 3] = (unsigned char)(r[o >> 3] | (0x80 >> (o & 7)));
+            else r[o >> 3] = (unsigned char)(r[o >> 3] & ~(0x80 >> (o & 7)));
+        }
 }
 
 void pli_reverse(char *r, const char *s, int sl) {
@@ -3008,6 +3053,7 @@ static int num_bits(Dec *x, int nb, char *out) {
  * its decimal precision pd for CONVERT-TO-CHARACTER, nb its bits),
  * FIXED DECIMAL, FLOAT (pd its decimal precision), CHARACTER, BIT */
 void pli_eout_int(struct pli_file *f, int *fm, int v, int pd, int nb) {
+    f->count++;
     Dec x;
     char c[48];
     char b[64];
@@ -3018,6 +3064,7 @@ void pli_eout_int(struct pli_file *f, int *fm, int v, int pd, int nb) {
 }
 
 void pli_eout_dec(struct pli_file *f, int *fm, const unsigned char *a, int ad) {
+    f->count++;
     Dec x;
     char c[48];
     char b[64];
@@ -3033,6 +3080,7 @@ void pli_eout_dec(struct pli_file *f, int *fm, const unsigned char *a, int ad) {
  * for A and L its characters pc (CONVERT-TO-CHARACTER Case 4) -- they
  * were the decimal value's, '      2' for PICTURE '9999' */
 void pli_eout_pic(struct pli_file *f, int *fm, const unsigned char *a, int ad, const char *pc, int pn) {
+    f->count++;
     Dec x;
     char b[64];
     int p;
@@ -3042,6 +3090,7 @@ void pli_eout_pic(struct pli_file *f, int *fm, const unsigned char *a, int ad, c
 }
 
 void pli_eout_flt(struct pli_file *f, int *fm, double v, int pd) {
+    f->count++;
     Dec x;
     char c[64];
     char b[64];
@@ -3052,6 +3101,7 @@ void pli_eout_flt(struct pli_file *f, int *fm, double v, int pd) {
 }
 
 void pli_eout_char(struct pli_file *f, int *fm, const char *s, int n, int line) {
+    f->count++;
     Dec x;
     double fv;
     int isf;
@@ -3086,6 +3136,7 @@ void pli_eout_char(struct pli_file *f, int *fm, const char *s, int n, int line) 
 }
 
 void pli_eout_bits(struct pli_file *f, int *fm, const unsigned char *a, int n) {
+    f->count++;
     Dec x;
     char *c;
     unsigned long long v;
@@ -3258,7 +3309,16 @@ static int val_num(const char *s, int n, int d, int ise, char *out) {
 }
 
 /* one data item's input by its format item: as pli_get_item's kinds */
+static int ein(struct pli_file *f, int *fmv, char **s, int *n);
+
 int pli_ein(struct pli_file *f, int *fmv, char **s, int *n) {
+    int k;
+    k = ein(f, fmv, s, n);
+    if (k >= 0) f->count++;
+    return k;
+}
+
+static int ein(struct pli_file *f, int *fmv, char **s, int *n) {
     Fmt fm;
     int k;
     static char *vb;

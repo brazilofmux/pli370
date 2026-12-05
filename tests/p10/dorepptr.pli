@@ -1,0 +1,35 @@
+ /* DO with a control variable not arithmetic, REPEAT or alone
+    (IBM's, the Optimizer's and later, SC26-3114; beyond G 6.4.4):
+    a POINTER walking a chain.  PL/I (F) has no REPEAT */
+ DOREPPTR: PROCEDURE OPTIONS(MAIN);
+    DCL 1 NODE BASED(Q),
+          2 VAL FIXED BINARY(31),
+          2 NXT POINTER;
+    DCL (HEAD, P, Q) POINTER, I FIXED BINARY(31);
+    DCL C CHARACTER(8) VARYING, B BIT(4), NULL BUILTIN;
+    HEAD = NULL;
+    DO I = 1 TO 5;
+       ALLOCATE NODE SET(Q);
+       Q->VAL = I * I;
+       Q->NXT = HEAD;
+       HEAD = Q;
+    END;
+    DO P = HEAD REPEAT P->NXT WHILE(P ^= NULL);
+       PUT LIST(P->VAL);
+    END;
+    PUT SKIP;
+    I = 0;
+    DO P = HEAD REPEAT P->NXT UNTIL(P->NXT = NULL);
+       I = I + P->VAL;
+    END;
+    PUT SKIP LIST('SUM', I, 'LAST', P->VAL);
+    DO P = HEAD;
+       PUT SKIP LIST('ONCE', P->VAL);
+    END;
+    DO C = 'A' REPEAT C || 'B' WHILE(LENGTH(C) <= 4);
+       PUT SKIP LIST(C);
+    END;
+    DO B = '0001'B REPEAT ^B UNTIL(B = '1110'B);
+       PUT SKIP LIST(B);
+    END;
+ END DOREPPTR;

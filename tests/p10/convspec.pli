@@ -1,0 +1,10 @@
+ /* IBM's implicit conversions where PL/I (F) is not followed:
+    a blank string is 0 (G 9.6.1.8 Case 2.1; F raises CONVERSION),
+    and characters to ** are FIXED DECIMAL(15,0), so C ** 2 is FLOAT
+    by G's rule for ** (F has C ** 2 FIXED and faults on C ** 3) */
+ CONVSPEC: PROCEDURE OPTIONS(MAIN);
+    DCL (CB, C) CHARACTER(5), Z FIXED DECIMAL(7,0);
+    CB = ' '; C = '3'; Z = 3;
+    PUT SKIP LIST(CB + 1, CB = 0, CB || 'X');
+    PUT SKIP LIST(C ** 2, -C ** 2, C ** 3, Z ** 2, '2' ** 3);
+ END CONVSPEC;

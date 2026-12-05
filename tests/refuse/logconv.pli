@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: needs a BIT operand, not FIXED BINARY(15) */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY, B BIT(4);
+    I = 3;
+    B = I & '1'B;
+ END R;

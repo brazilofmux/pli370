@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: this takes a character string */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY, C CHARACTER(9) VARYING;
+    I = 3;
+    C = TRIM(I);
+ END R;

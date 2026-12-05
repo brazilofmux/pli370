@@ -253,10 +253,74 @@ static double pli_dec_hfp(const unsigned char *d, int n, int neg, int e10) {
  * no domain; pli_math does that before it calls. */
 #include "f77m.h"       /* and its mapping of the libm names to them */
 
+/* PL/I (F)'s ERF and ERFC (pli's MF_ERF, MF_ERFC): libc370 has no erf
+ * and fort370's library none either.  1/sqrt(pi) from fort370's cores,
+ * not a decimal constant cc370 would convert.  erf: e**(-x*x) times a
+ * series of positive terms only, sum of 2**n x**(2n+1) / (1*3*...*
+ * (2n+1)), so nothing cancels.  erfc past 0.5: the continued fraction
+ * x + (1/2)/(x + 1/(x + (3/2)/(x + ...))), evaluated by Lentz's method;
+ * below it 1 - erf, which loses no digit there (erfc >= 0.47).
+ * erf below 0.5 is the series, above it 1 - erfc.  Past 6 erf is 1 to HFP's 14 hex digits; past 13 erfc is below HFP's
+ * least value and is 0. */
+static double pli_rsqpi(void) {
+    return 1.0 / f77m_sqrt(4.0 * f77m_atan(1.0));
+}
+
+static double pli_erf_pos(double x) {      /* 0 <= x <= 6 */
+    double t, s, x2;
+    int n;
+    x2 = x * x;
+    t = x; s = x;
+    for (n = 0; n < 400; n++) {
+        t = t * 2.0 * x2 / (double)(2 * n + 3);
+        s = s + t;
+        if (t < s * 1e-17) break;
+    }
+    return 2.0 * pli_rsqpi() * f77m_exp(-x2) * s;
+}
+
+static double pli_erfc_cf(double x) {      /* 0.5 <= x <= 13 */
+    double f, c, d, a, del;
+    int k;
+    /* erfc(x) = e**(-x*x)/sqrt(pi) / (x + a1/(x + a2/(x + ...))),
+     * a_k = k/2 */
+    f = x; c = x; d = 0.0;
+    for (k = 1; k < 5000; k++) {
+        a = (double)k * 0.5;
+        d = x + a * d;
+        if (d == 0.0) d = 1e-70;
+        c = x + a / c;
+        if (c == 0.0) c = 1e-70;
+        d = 1.0 / d;
+        del = c * d;
+        f = f * del;
+        if (del - 1.0 < 1e-17 && 1.0 - del < 1e-17) break;
+    }
+    return pli_rsqpi() * f77m_exp(-x * x) / f;
+}
+
+static double pli_erf(double x) {
+    double a;
+    a = x < 0 ? -x : x;
+    if (a > 6.0) a = 1.0;
+    else if (a > 0.5) a = 1.0 - pli_erfc_cf(a);
+    else a = pli_erf_pos(a);
+    return x < 0 ? -a : a;
+}
+
+static double pli_erfc(double x) {
+    if (x < 0) return 2.0 - pli_erfc(-x);
+    if (x > 13.0) return 0.0;
+    if (x < 0.5) return 1.0 - pli_erf_pos(x);
+    return pli_erfc_cf(x);
+}
+
 /* f77_fmt_f's text: up to 76 integer digits */
 static char pli_fbuf[320];
 '''
 rep('#include <time.h>\n', HFP_HELPERS)
+rep('    case MF_ERF:   return erf(x);\n    case MF_ERFC:  return erfc(x);\n',
+    '    case MF_ERF:   return pli_erf(x);\n    case MF_ERFC:  return pli_erfc(x);\n')
 rep('''            v = 0;
             for (k = x->n - 1; k >= 0; k--) v = v * 10 + x->d[k];
             *fv = (neg ? -v : v) * pow(10.0, (double)(esign * e - x->q));''',

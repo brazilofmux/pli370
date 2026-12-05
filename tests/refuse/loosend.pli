@@ -1,0 +1,5 @@
+ /* EXPECT: after a procedure's END, another external procedure */
+ R: PROCEDURE OPTIONS(MAIN);
+    PUT LIST(1);
+ END R;
+ PUT LIST(2);

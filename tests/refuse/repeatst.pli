@@ -1,0 +1,5 @@
+ /* STRICT EXPECT: REPEAT is PL/I (F)'s, not Subset G's */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL C CHARACTER(4);
+    C = REPEAT('AB', 1);
+ END R;

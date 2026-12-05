@@ -1,0 +1,7 @@
+ /* STRICT EXPECT: the control variable of DO ... TO, BY or REPEAT */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL (P, H) POINTER;
+    H = NULL();
+    DO P = H REPEAT H WHILE(P ^= NULL());
+    END;
+ END R;

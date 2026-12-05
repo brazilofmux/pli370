@@ -4999,8 +4999,19 @@ static void gen_data(void) {
              * compilation's: a COM section, which the linkage editor
              * makes one of across compilations, and the CSECT of the
              * compilation that has the INITIAL, if one does */
-            int n;
+            int n, j, dup;
+            /* several procedures in one source (pli's P10): the name
+             * once in the assembly -- no COM where this compilation
+             * has its CSECT, one COM for all its declarations */
+            dup = 0;
+            for (j = 0; j < ps_nglobals && !dup; j++)
+                if (j != i && strcmp(ps_gname[j], ps_gname[i]) == 0
+                    && (!ps_gextern[j] || j < i)) dup = 1;
+            if (dup) { i = i + 1; continue; }
             n = ps_gsize[i] > 0 ? ps_gsize[i] : 4;
+            for (j = i + 1; j < ps_nglobals; j++)
+                if (ps_gextern[j] && strcmp(ps_gname[j], ps_gname[i]) == 0 && ps_gsize[j] > n)
+                    n = ps_gsize[j];
             asm_stmt(s370_extname(ps_gname[i]), "COM", "");
             asm_stmt("", "DS", "0D");
             if (n > 65535) { f_reset(); f_n((n + 7) / 8); f_c('D'); }

@@ -145,6 +145,7 @@ static char *s370_rt_map[] = {
     "pli_bit2char",      "PLIB2C",
     "pli_char2bit",      "PLIC2B",
     "pli_bitindex",      "PLIBINDX",
+    "pli_bitrep",        "PLIBREP",     /* pli's P10: REPEAT of a bit string */
     "pli_every",         "PLIEVERY",
     "pli_bool",          "PLIBOOL",
     "pli_cmove",         "PLICMOVE",
@@ -207,6 +208,7 @@ static char *s370_rt_map[] = {
     "pli_pageno",        "PLIPAGEN",
     "pli_set_pageno",    "PLISPAGE",
     "pli_lineno",        "PLILINEN",
+    "pli_count",         "PLICOUNT",    /* pli's P10: COUNT(file) */
     "pli_sfile_in",      "PLISFIN",
     "pli_sfile_out",     "PLISFOUT",
     "pli_sfile_len",     "PLISFLEN",

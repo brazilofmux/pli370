@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: with no descriptor list: no arguments in Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL S ENTRY, I FIXED BINARY;
+    I = 1;
+    CALL S(I);
+ END R;

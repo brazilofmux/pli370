@@ -516,6 +516,8 @@ static int flt_compare(int op, Val x, Val y) {
 #define MF_SIGN 31
 #define MF_EXPONENT 32   /* the run time's: libpli.c */
 #define MF_SETEXP 33
+#define MF_ERF  34   /* PL/I (F)'s, not G's */
+#define MF_ERFC 35
 
 static Val flt_math(int fn, Val x, Val *y, PTy rt) {
     int args[6];
@@ -545,7 +547,8 @@ static struct { char *name; int fn; int nargs; } math_bifs[] = {
     { "LOG10", MF_LOG10, 1 }, { "SIN", MF_SIN, 1 }, { "COS", MF_COS, 1 }, { "TAN", MF_TAN, 1 },
     { "ASIN", MF_ASIN, 1 }, { "ACOS", MF_ACOS, 1 }, { "ATAN", MF_ATAN, 2 }, { "SINH", MF_SINH, 1 },
     { "COSH", MF_COSH, 1 }, { "TANH", MF_TANH, 1 }, { "ATANH", MF_ATANH, 1 }, { "SIND", MF_SIND, 1 },
-    { "COSD", MF_COSD, 1 }, { "TAND", MF_TAND, 1 }, { "ATAND", MF_ATAND, 2 }, { NULL, 0, 0 }
+    { "COSD", MF_COSD, 1 }, { "TAND", MF_TAND, 1 }, { "ATAND", MF_ATAND, 2 },
+    { "ERF", MF_ERF, 1 }, { "ERFC", MF_ERFC, 1 }, { NULL, 0, 0 }
 };
 
 static Val fix_to(Val x, PTy rt);

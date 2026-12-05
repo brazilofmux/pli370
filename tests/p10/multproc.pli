@@ -1,0 +1,40 @@
+ /* several external procedures in one source (IBM's; beyond G,
+    G 2.4.1): each linked by its own name, as compiled alone.
+    *PROCESS cards make it PL/I (F)'s batch of compilations, and
+    pli passes them over */
+ MULTPROC: PROCEDURE OPTIONS(MAIN);
+    DCL FACT ENTRY(FIXED BINARY(15)) RETURNS(FIXED BINARY(31));
+    DCL ADDUP EXTERNAL ENTRY;
+    DCL SHOWC ENTRY(CHARACTER(*), FIXED BINARY(15));
+    DCL TOTAL FIXED BINARY(31) STATIC EXTERNAL INITIAL(0);
+    DCL (A, B, C) FIXED BINARY(31), I FIXED BINARY(15);
+    DO I = 1 TO 6;
+       PUT SKIP LIST(I, FACT(I));
+    END;
+    A = 20; B = 22;
+    CALL ADDUP(A, B, C);
+    PUT SKIP LIST('ADDUP', C);
+    CALL SHOWC('XYZ', 7);
+    CALL SHOWC('ABCDE', 12);
+    PUT SKIP LIST('CALLS', TOTAL);
+ END MULTPROC;
+*PROCESS;
+ FACT: PROCEDURE(N) RETURNS(FIXED BINARY(31));
+    DCL N FIXED BINARY(15);
+    DCL TOTAL FIXED BINARY(31) STATIC EXTERNAL;
+    DCL (F, K) FIXED BINARY(31);
+    TOTAL = TOTAL + 1;
+    F = 1;
+    DO K = 2 TO N; F = F * K; END;
+    RETURN(F);
+ END FACT;
+*PROCESS;
+ ADDUP: PROCEDURE(X, Y, Z);
+    DCL (X, Y, Z) FIXED BINARY(31);
+    Z = X + Y;
+ END ADDUP;
+*PROCESS;
+ SHOWC: PROCEDURE(S, N);
+    DCL S CHARACTER(*), N FIXED BINARY(15);
+    PUT SKIP LIST(S, LENGTH(S), N);
+ END SHOWC;

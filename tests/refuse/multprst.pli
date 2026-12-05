@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: several external procedures in one source */
+ R: PROCEDURE OPTIONS(MAIN);
+    CALL S;
+ END R;
+ S: PROCEDURE;
+ END S;

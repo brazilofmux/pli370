@@ -89,6 +89,8 @@ static int bit_compare(int op, Val x, Val y);
 static Val bit_to_char(Val x);
 static Val bit_to_fix(Val x);
 static int bin_at(Val x, int q);
+static PTy ty_conv_flt(PTy t, int bin);
+static int ty_bin(PTy t);
 static long long dec_scaled(long long kv, int dq, int q);
 static void bit_store(int addr, PTy t, Val x);
 static Val v_bitmem(int addr, int lenv, int slen);
@@ -1202,10 +1204,63 @@ static PTy ty_fixed_k(int k, int p, int q) {
     return t;
 }
 
-static int need_arith(Val x, char *what) {
+/* IBM's implicit conversions (beyond G, which App. D.7.2 forbids; P10):
+ * an operand of the wrong kind is converted, not refused -- characters
+ * and bits to arithmetic, arithmetic and bits to characters, arithmetic
+ * and characters to bits -- each as assignment would convert it.  The
+ * converted precision of characters is FIXED DECIMAL(N,0) (G 9.2.3.2),
+ * so '2.5' + 1 is 3, as on IBM's compilers.  --strict refuses them. */
+static int ibm_conv(void) { return !pl_strict; }
+
+static Val ibm_arith(Val x) {
+    if (x.t.k == TK_CHAR) return char_to_arith(x, ty_fixdec(N_FIXDEC, 0));
+    if (x.t.k == TK_BIT) {
+        /* bits in an expression are FIXED BINARY(31) on IBM's (B+1 of
+         * a BIT(3) prints as PL/I (F)'s 31 bits do) */
+        x = bit_to_fix(x);
+        x.t = ty_fixbin(N_FIXBIN);
+    }
+    return x;
+}
+
+static Val ibm_char(Val x) {
+    if (x.t.k == TK_BIT) return bit_to_char(x);
+    if (ty_arith(x.t)) return to_char_val(x);
+    return x;
+}
+
+/* an arithmetic value where a string is wanted (LENGTH, SUBSTR, INDEX,
+ * REPEAT): a binary one its bits, a decimal one its characters, as
+ * PL/I (F) has it (LENGTH of a FIXED BINARY(15) is 15) */
+static void ibm_str(Val *x) {
+    if (!ibm_conv() || !ty_arith(x->t)) return;
+    if ((x->t.k == TK_FIXBIN || x->t.k == TK_FLTBIN) && !x->picn) *x = to_bits(*x);
+    else *x = to_char_val(*x);
+}
+
+/* where characters alone are wanted (TRANSLATE, VERIFY, TRIM, ...) */
+static void ibm_chr(Val *x) {
+    if (ibm_conv() && (ty_arith(x->t) || x->t.k == TK_BIT)) *x = ibm_char(*x);
+}
+
+/* characters beside a float: converted straight to float, of the
+ * float's base at FIXED DECIMAL(N,0)'s converted precision (PL/I (F):
+ * '2.5' = 2.5E0 is true, where '2.5' = 2.5 is false) */
+static void ibm_pair(Val *x, Val *y) {
+    if (!ibm_conv()) return;
+    if (x->t.k == TK_CHAR && ty_float(y->t))
+        *x = char_to_arith(*x, ty_conv_flt(ty_fixdec(N_FIXDEC, 0), ty_bin(y->t)));
+    else if (y->t.k == TK_CHAR && ty_float(x->t))
+        *y = char_to_arith(*y, ty_conv_flt(ty_fixdec(N_FIXDEC, 0), ty_bin(x->t)));
+}
+
+static int need_arith(Val *xp, char *what) {
     char m[160];
     char a[64];
+    Val x;
+    x = *xp;
     if (ty_arith(x.t)) return 1;
+    if (ibm_conv() && (x.t.k == TK_CHAR || x.t.k == TK_BIT)) { *xp = ibm_arith(x); return 1; }
     ty_name(x.t, a);
     if (0) sprintf(m, "%s: %s is not yet taken (P2)", what, a);
     else sprintf(m, "%s needs an arithmetic operand, not %s (G App. D.7.2)", what, a);
@@ -1213,10 +1268,13 @@ static int need_arith(Val x, char *what) {
     return 0;
 }
 
-static int need_bit(Val x, char *what) {
+static int need_bit(Val *xp, char *what) {
     char m[160];
     char a[64];
+    Val x;
+    x = *xp;
     if (x.t.k == TK_BIT) return 1;
+    if (ibm_conv() && (ty_arith(x.t) || x.t.k == TK_CHAR)) { *xp = to_bits(x); return 1; }
     ty_name(x.t, a);
     sprintf(m, "%s needs a BIT operand, not %s (G App. D.7.2)", what, a);
     w_error(m);
@@ -1680,7 +1738,7 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
             }
             x = ex(subs[k]);
             k = k + 1;
-            if (!need_arith(x, "a subscript")) continue;
+            if (!need_arith(&x, "a subscript")) continue;
             t = bin(HI_SUB, to_int(x), dim_lo(L, d));
             if (cond_enabled(C_SUBSCRIPTRANGE))
                 /* SUBSCRIPTRANGE (beyond G): t - lo not below the extent,
@@ -2212,11 +2270,30 @@ static Val ex_compare(int op, Val x, Val y) {
         if (op != T_EQ && op != T_NE) { w_error("pointers compare by = and ^= alone"); return v_bit(iconst(0)); }
         return v_bit(bin(cmp_op(op), x.v, y.v));
     }
+    if (ibm_conv()) {
+        /* IBM's: arithmetic with a string compares arithmetically, a
+         * bit string with characters as characters */
+        int sx;
+        int sy;
+        sx = x.t.k == TK_CHAR || x.t.k == TK_BIT;
+        sy = y.t.k == TK_CHAR || y.t.k == TK_BIT;
+        ibm_pair(&x, &y);
+        if (ty_arith(x.t) && ty_arith(y.t)) return ex_compare(op, x, y);
+        if (ty_arith(x.t) && sy) return ex_compare(op, x, ibm_arith(y));
+        if (sx && ty_arith(y.t)) return ex_compare(op, ibm_arith(x), y);
+        if (sx && sy) return ex_compare(op, ibm_char(x), ibm_char(y));
+    }
     ty_name(x.t, a); ty_name(y.t, b);
     if (ty_arith(x.t) && ty_arith(y.t)) sprintf(m, "comparing %s with %s is not yet taken (P2)", a, b);
     else sprintf(m, "%s and %s are not comparable: both arithmetic, both strings of a kind (G App. D.7.2)", a, b);
     w_error(m);
     return v_bit(iconst(0));
+}
+
+/* a bit string's truth: BIT(1) its bit; IBM's BIT(n) any 1 in it */
+static int bit_truth(Val x) {
+    if (!x.mem || x.t.len == 1) return bit_reg(x);
+    return call3("pli_every", x.v, x.len, iconst(1));
 }
 
 /* a value held in a frame word across blocks (SSA makes it a phi) */
@@ -2228,7 +2305,8 @@ static Val ex_shortcircuit(Ast *e) {
     Val y;
     t = frame_alloc(4, 4);
     x = ex(e->x);
-    if (!need_bit(x, e->op == T_ANDTHEN ? "&:" : "|:")) return v_bit(iconst(0));
+    if (!need_bit(&x, e->op == T_ANDTHEN ? "&:" : "|:")) return v_bit(iconst(0));
+    x = v_bit(bit_truth(x));
     hi_emit(HI_STORE, TY_INT, t, x.v, 0, NULL);
     bthen = hir_new_block();
     bend = hir_new_block();
@@ -2236,7 +2314,7 @@ static Val ex_shortcircuit(Ast *e) {
     else hi_emit(HI_BRC, TY_VOID, x.v, bend, bthen, NULL);
     begin_blk(bthen);
     y = ex(e->y);
-    if (need_bit(y, e->op == T_ANDTHEN ? "&:" : "|:")) hi_emit(HI_STORE, TY_INT, t, y.v, 0, NULL);
+    if (need_bit(&y, e->op == T_ANDTHEN ? "&:" : "|:")) hi_emit(HI_STORE, TY_INT, t, bit_truth(y), 0, NULL);
     goto_blk(bend);
     begin_blk(bend);
     return v_bit(hi_emit(HI_LOAD, TY_INT, t, -1, 0, NULL));
@@ -2247,6 +2325,12 @@ static Val ex_cat(Val x, Val y) {
     int n;
     int buf;
     if (x.t.k == TK_BIT && y.t.k == TK_BIT) return bit_cat(x, y);
+    if (ibm_conv() && (x.t.k != TK_CHAR || y.t.k != TK_CHAR) &&
+        (x.t.k == TK_CHAR || x.t.k == TK_BIT || ty_arith(x.t)) && (y.t.k == TK_CHAR || y.t.k == TK_BIT || ty_arith(y.t))) {
+        /* IBM's: not both bits, so both characters */
+        x = ibm_char(x);
+        y = ibm_char(y);
+    }
     if (x.t.k != TK_CHAR || y.t.k != TK_CHAR) {
         w_error("|| takes two character strings or two bit strings in Subset G (G App. D.7.2)");
         return v_bad();
@@ -2290,10 +2374,10 @@ static Val ex(Ast *e) {
     case E_UN:
         x = ex(e->x);
         if (e->op == T_NOT) {
-            if (!need_bit(x, "^")) return v_bit(iconst(0));
+            if (!need_bit(&x, "^")) return v_bit(iconst(0));
             return bit_not(x);
         }
-        if (!need_arith(x, e->op == T_MINUS ? "prefix -" : "prefix +")) return v_bad();
+        if (!need_arith(&x, e->op == T_MINUS ? "prefix -" : "prefix +")) return v_bad();
         if (e->op == T_MINUS) return ex_neg(x);
         x.pica = 0;         /* +K is K's arithmetic value */
         x.picn = 0;
@@ -2305,15 +2389,17 @@ static Val ex(Ast *e) {
         wl_line = e->line;
         switch (e->op) {
         case T_PLUS: case T_MINUS: case T_STAR: case T_SLASH:
-            if (!need_arith(x, "+, -, * and /") || !need_arith(y, "+, -, * and /")) return v_bad();
+            ibm_pair(&x, &y);
+            if (!need_arith(&x, "+, -, * and /") || !need_arith(&y, "+, -, * and /")) return v_bad();
             return ex_arith2(e->op, x, y);
         case T_POWER:
-            if (!need_arith(x, "**") || !need_arith(y, "**")) return v_bad();
+            ibm_pair(&x, &y);
+            if (!need_arith(&x, "**") || !need_arith(&y, "**")) return v_bad();
             return ex_power(x, y);
         case T_CAT:
             return ex_cat(x, y);
         case T_AND: case T_OR: case T_NOT:
-            if (!need_bit(x, "a logical operator") || !need_bit(y, "a logical operator")) return v_bit(iconst(0));
+            if (!need_bit(&x, "a logical operator") || !need_bit(&y, "a logical operator")) return v_bit(iconst(0));
             return bit_logic(e->op, x, y);
         default:
             if (is_cmp(e->op)) return ex_compare(e->op, x, y);
@@ -2334,6 +2420,13 @@ static int truth(Ast *e) {
     int r;
     save = dyn_begin();
     x = ex(e);
+    if (ibm_conv() && x.t.k != TK_BIT && (ty_arith(x.t) || x.t.k == TK_CHAR)) x = to_bits(x);
+    if (ibm_conv() && x.t.k == TK_BIT && x.mem && x.t.len != 1) {
+        /* IBM's: a test true if any bit is 1 */
+        r = bit_truth(x);
+        dyn_end(save);
+        return r;
+    }
     if (x.t.k != TK_BIT || (x.mem && x.t.len != 1)) {
         char m[160];
         char a[64];

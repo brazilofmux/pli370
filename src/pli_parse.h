@@ -2508,6 +2508,44 @@ static Ast *pl_parse(void) {
         pl_error_at(s->line, "a PROCEDURE or PACKAGE needs its name as its label");
         return NULL;
     }
+    if (s && s->k == S_PROC && tk() != T_EOF && !pl_strict) {
+        /* several external procedures in one source (IBM's: Enterprise
+         * PL/I takes them as a package with EXPORTS(*) and no
+         * declarations of its own; beyond G, whose unit is one
+         * procedure, G 2.4.1).  Each is linked by its own name, as if
+         * compiled alone, and the others are known to it as entries */
+        Ast *pkg;
+        Ast *last;
+        static char *pname[1] = { "PACKAGE*" };
+        pkg = new_ast(S_PACKAGE, s->line);
+        pkg->lbl = pname;
+        pkg->nlbl = 1;
+        pkg->hasargs = 2;
+        pkg->body = s;
+        last = s;
+        while (tk() != T_EOF) {
+            Ast *t;
+            int at;
+            at = tline();
+            t = p_stmt();
+            if (!t) return NULL;
+            if (t->k != S_PROC) {
+                pl_error_at(at, "after a procedure's END, another external procedure or the end of the source");
+                return NULL;
+            }
+            if (t->nlbl != 1) {
+                pl_error_at(t->line, "a PROCEDURE needs its name as its label");
+                return NULL;
+            }
+            last->next = t;
+            last = t;
+        }
+        return pkg;
+    }
+    if (s && s->k == S_PROC && tk() == T_ID && tk_at(tp + 1) == T_COLON && (kw_at(tp + 2, "PROCEDURE") || kw_at(tp + 2, "PROC"))) {
+        pl_error_at(tline(), "several external procedures in one source are not Subset G (G 2.4.1)");
+        return NULL;
+    }
     if (tk() != T_EOF) pl_error_at(tline(), "text after the program's END");
     return s;
 }

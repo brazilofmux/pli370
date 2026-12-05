@@ -36,6 +36,19 @@ The run time (PLIRT) changed: reinstall it with the compiler.
   `616a0940`: CONTROLLED variables and parameters, ALLOCATE with
   extents, `*` and INITIAL, FREE and ALLOCATION; FIXED BINARY(p,q)
   and IBM's FIXED BINARY division.
+- **PL/I (F)'s built-ins, implicit conversions, several procedures.**
+  The front end is pli at `ccc1710f`: POLY, ERF, ERFC, COUNT and
+  NULLO (ERF and ERFC PLIRT's own), and REPEAT of a bit string; IBM's implicit conversions among
+  computational types (`N || 'X'`, `C + 1`, `IF N`), as assignment
+  would convert, which `--strict` refuses; several external procedures
+  in one source, and an ENTRY declared bare called with arguments.
+  GET SKIP after GET LIST no longer skips a line too many.  A STATIC
+  EXTERNAL declared in several procedures of one source is named once
+  in the assembly (its CSECT where one has INITIAL, else one COM):
+  IFOX00 had flagged the second definition.
+- **DO over a chain.**  The front end is pli at `69faef86`: DO with
+  a control variable not arithmetic, `DO P = HEAD REPEAT P->NEXT
+  WHILE(P ^= NULL)`, as the Optimizer has it.
 - **ISAM:** a DIRECT READ of a record in an overflow area no longer
   raises TRANSMIT (BISAM's "overflow record" flag is not an error).
 - **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the

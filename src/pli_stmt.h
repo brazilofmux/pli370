@@ -151,6 +151,19 @@ static void acc_body(int i, void *p) {
     store_at(c->acc, c->rt, ex_arith2(c->op, cur, el), NULL);
 }
 
+/* POLY's: a(m) + a(m+1)*x + ... + a(n)*x**(n-m), a power kept */
+typedef struct { Sym *s; int acc; int pw; Val x; PTy rt; } PolyCx;
+
+static void poly_body(int i, void *p) {
+    PolyCx *c;
+    Val pw;
+    c = p;
+    pw = load_at(c->pw, c->rt, NULL);
+    store_at(c->acc, c->rt, ex_arith2(T_PLUS, load_at(c->acc, c->rt, NULL),
+                                      ex_arith2(T_STAR, load_at(elem_at(c->s, i), c->s->ty, c->s), pw)), NULL);
+    store_at(c->pw, c->rt, ex_arith2(T_STAR, pw, c->x), NULL);
+}
+
 /* HBOUND LBOUND DIMENSION SUM PROD (G 9.5.4), EVERY SOME: 1 if e is one */
 static int aggregate_bif(Ast *e, Val *r) {
     char *n;
@@ -195,6 +208,34 @@ static int aggregate_bif(Ast *e, Val *r) {
         store_at(c.acc, c.rt, v_deck(n[0] == 'S' ? 0 : 1, ty_fixdec(1, 0)), NULL);
         agg_begin(s);
         elem_loop(nelem_v(s), acc_body, &c);
+        agg_end(s);
+        *r = load_at(c.acc, c.rt, NULL);
+        return 1;
+    }
+    if (strcmp(n, "POLY") == 0) {
+        /* PL/I (F)'s POLY(a, x) (GC28-8201-4), x an element: float, the
+         * common type of a's and x's (an array x is not yet taken) */
+        PolyCx c;
+        Val x;
+        if (pl_strict) { w_error("POLY is PL/I (F)'s, not Subset G's"); *r = v_bad(); return 1; }
+        if (!e->hasargs || nargs_of(e) != 2 || !(s = whole_array(e->args)) || s->ndim != 1 || !ty_arith(s->ty)) {
+            w_error("POLY takes a one-dimensional arithmetic array and an element");
+            *r = v_bad();
+            return 1;
+        }
+        if (whole_array(e->args->next)) { w_error("POLY with an array x is not yet taken"); *r = v_bad(); return 1; }
+        x = ex(e->args->next);
+        if (!need_arith(&x, "POLY")) { *r = v_bad(); return 1; }
+        c.rt = flt_common(ty_float(s->ty) ? s->ty : ty_conv_flt(s->ty, ty_bin(s->ty)),
+                          ty_float(x.t) ? x.t : ty_conv_flt(x.t, ty_bin(x.t)));
+        c.s = s;
+        c.acc = frame_alloc(ty_bytes(c.rt), 8);
+        c.pw = frame_alloc(ty_bytes(c.rt), 8);
+        c.x = to_flt(x, c.rt);
+        store_at(c.acc, c.rt, v_deck(0, ty_fixdec(1, 0)), NULL);
+        store_at(c.pw, c.rt, v_deck(1, ty_fixdec(1, 0)), NULL);
+        agg_begin(s);
+        elem_loop(nelem_v(s), poly_body, &c);
         agg_end(s);
         *r = load_at(c.acc, c.rt, NULL);
         return 1;
@@ -574,11 +615,15 @@ static Val builtin(Ast *e, int *done) {
         if (strcmp(n, math_bifs[i].name) == 0) {
             PTy rt;
             int na;
-            if (!bif_args(e, 1, math_bifs[i].nargs, a) || !need_arith(a[0], n)) return v_bad();
+            if (pl_strict && (math_bifs[i].fn == MF_ERF || math_bifs[i].fn == MF_ERFC)) {
+                w_error("ERF and ERFC are PL/I (F)'s, not Subset G's");
+                return v_bad();
+            }
+            if (!bif_args(e, 1, math_bifs[i].nargs, a) || !need_arith(&a[0], n)) return v_bad();
             na = nargs_of(e);
             if (na == 2) {
                 /* ATAN(y,x), ATAND(y,x): the common base (G 9.5.4.6) */
-                if (!need_arith(a[1], n)) return v_bad();
+                if (!need_arith(&a[1], n)) return v_bad();
                 rt = flt_common(a[0].t, a[1].t);
                 return flt_math(math_bifs[i].fn == MF_ATAN ? MF_ATAN2 : MF_ATAND2, a[0], &a[1], rt);
             }
@@ -591,7 +636,7 @@ static Val builtin(Ast *e, int *done) {
         int p;
         if (!bif_args(e, 1, 2, a)) return v_bad();
         if (a[0].t.k == TK_CHAR) a[0] = char_to_arith(a[0], ty_fixdec(N_FIXDEC, 0));
-        if (!need_arith(a[0], n)) return v_bad();
+        if (!need_arith(&a[0], n)) return v_bad();
         rt = ty_conv_flt(a[0].t, ty_bin(a[0].t));
         if (nargs_of(e) == 2) {
             if (!bif_prec(a[1], &p)) return v_bad();
@@ -602,7 +647,7 @@ static Val builtin(Ast *e, int *done) {
     }
     if (strcmp(n, "MOD") == 0 || strcmp(n, "MAX") == 0 || strcmp(n, "MIN") == 0) {
         int k; PTy x; PTy y; PTy r;
-        if (!bif_args(e, 2, 2, a) || !need_arith(a[0], n) || !need_arith(a[1], n)) return v_bad();
+        if (!bif_args(e, 2, 2, a) || !need_arith(&a[0], n) || !need_arith(&a[1], n)) return v_bad();
         if (ty_float(a[0].t) || ty_float(a[1].t))
             return bif_flt(n[1] == 'O' ? MF_MOD : n[1] == 'A' ? MF_MAX : MF_MIN, flt_common(a[0].t, a[1].t), a[0], &a[1]);
         k = common_k(a[0].t, a[1].t);
@@ -636,7 +681,7 @@ static Val builtin(Ast *e, int *done) {
     }
     if (strcmp(n, "ABS") == 0) {
         int m;
-        if (!bif_args(e, 1, 1, a) || !need_arith(a[0], "ABS")) return v_bad();
+        if (!bif_args(e, 1, 1, a) || !need_arith(&a[0], "ABS")) return v_bad();
         if (ty_float(a[0].t)) return bif_flt(MF_ABS, a[0].t, a[0], NULL);
         if (a[0].t.k == TK_FIXDEC) {
             if (a[0].isk) return v_deck(a[0].kv < 0 ? -a[0].kv : a[0].kv, a[0].t);
@@ -647,7 +692,7 @@ static Val builtin(Ast *e, int *done) {
     }
     if (strcmp(n, "SIGN") == 0) {
         int c;
-        if (!bif_args(e, 1, 1, a) || !need_arith(a[0], "SIGN")) return v_bad();
+        if (!bif_args(e, 1, 1, a) || !need_arith(&a[0], "SIGN")) return v_bad();
         if (ty_float(a[0].t)) return v_arith(bin(HI_SUB, flt_compare(T_GT, a[0], v_deck(0, ty_fixdec(1, 0))),
                                                   flt_compare(T_LT, a[0], v_deck(0, ty_fixdec(1, 0)))), ty_fixbin(INT_P));
         if (a[0].t.k == TK_FIXDEC) {
@@ -661,7 +706,7 @@ static Val builtin(Ast *e, int *done) {
     }
     if (strcmp(n, "CEIL") == 0 || strcmp(n, "FLOOR") == 0 || strcmp(n, "TRUNC") == 0) {
         PTy r;
-        if (!bif_args(e, 1, 1, a) || !need_arith(a[0], n)) return v_bad();
+        if (!bif_args(e, 1, 1, a) || !need_arith(&a[0], n)) return v_bad();
         if (ty_float(a[0].t)) return bif_flt(n[0] == 'C' ? MF_CEIL : n[0] == 'F' ? MF_FLOOR : MF_TRUNC, a[0].t, a[0], NULL);
         /* G 9.5.4.12, .33, .80: min(N, max(r-s+1, 1)) digits, scale 0 */
         r = ty_fixed_k(a[0].t.k, imin(nmax(a[0].t.k), imax(a[0].t.p - a[0].t.q + 1, 1)), 0);
@@ -681,7 +726,7 @@ static Val builtin(Ast *e, int *done) {
     if (strcmp(n, "ROUND") == 0) {
         PTy r;
         int d;
-        if (!bif_args(e, 2, 2, a) || !need_arith(a[0], "ROUND") || !bif_prec(a[1], &d)) return v_bad();
+        if (!bif_args(e, 2, 2, a) || !need_arith(&a[0], "ROUND") || !bif_prec(a[1], &d)) return v_bad();
         if (ty_float(a[0].t)) {
             /* to n digits of the model (G 9.5.4.61 Case 2): min(n,N) */
             PTy rt;
@@ -700,7 +745,7 @@ static Val builtin(Ast *e, int *done) {
         strcmp(n, "MULTIPLY") == 0) {
         int k;
         PTy r;
-        if (!bif_args(e, 3, 4, a) || !need_arith(a[0], n) || !need_arith(a[1], n)) return v_bad();
+        if (!bif_args(e, 3, 4, a) || !need_arith(&a[0], n) || !need_arith(&a[1], n)) return v_bad();
         if (ty_float(a[0].t) || ty_float(a[1].t)) {
             int p;
             r = flt_common(a[0].t, a[1].t);
@@ -753,7 +798,7 @@ static Val builtin(Ast *e, int *done) {
         /* characters: their converted precision is FIXED DECIMAL(N,0)
          * (G 9.2.3.2) */
         if (a[0].t.k == TK_CHAR) a[0] = char_to_arith(a[0], ty_fixdec(N_FIXDEC, 0));
-        if (!need_arith(a[0], n)) return v_bad();
+        if (!need_arith(&a[0], n)) return v_bad();
         if (ty_float(a[0].t) && n[0] != 'F') {
             /* DECIMAL or BINARY of a float: a float of that base */
             PTy rt;
@@ -905,14 +950,37 @@ static Val builtin(Ast *e, int *done) {
         if (n[0] == 'P') {
             if (x.t.k != TK_OFFSET) { w_error("POINTER's first argument is an OFFSET"); return v_bad(); }
             r.t.k = TK_PTR;
-            r.v = bin(HI_ADD, addi(ar, 8), x.v);
+            /* the null offset (NULLO, -1) to the null pointer */
+            r.v = bin(HI_AND, bin(HI_ADD, addi(ar, 8), x.v),
+                      hi_emit(HI_NEG, TY_INT, bin(HI_SNE, x.v, iconst(-1)), -1, 0, NULL));
         } else {
             if (x.t.k != TK_PTR) { w_error("OFFSET's first argument is a POINTER, ADDR's (G App. D.7.2 item 9)"); return v_bad(); }
             r.t.k = TK_OFFSET;
-            r.v = bin(HI_SUB, x.v, addi(ar, 8));
+            /* the null pointer to the null offset, -1 */
+            r.v = bin(HI_OR, bin(HI_SUB, x.v, addi(ar, 8)),
+                      hi_emit(HI_NEG, TY_INT, bin(HI_SEQ, x.v, iconst(0)), -1, 0, NULL));
             r.vhi = ar;
         }
         return r;
+    }
+    if (strcmp(n, "NULLO") == 0) {
+        /* PL/I (F)'s null offset (GC28-8201-4): -1, as no offset into
+         * an area is; POINTER of it is NULL, OFFSET of NULL it */
+        Val r;
+        if (pl_strict) { w_error("NULLO is PL/I (F)'s, not Subset G's"); return v_bad(); }
+        if (e->hasargs && e->args) { w_error("NULLO takes no arguments"); return v_bad(); }
+        memset(&r, 0, sizeof(r));
+        r.v = iconst(-1);
+        r.vhi = -1;
+        r.t.k = TK_OFFSET;
+        return r;
+    }
+    if (strcmp(n, "COUNT") == 0) {
+        /* PL/I (F)'s COUNT(file): the data items the last GET or PUT
+         * on it transmitted */
+        if (pl_strict) { w_error("COUNT is PL/I (F)'s, not Subset G's"); return v_bad(); }
+        if (!e->hasargs || nargs_of(e) != 1) { w_error("COUNT takes a file"); return v_bad(); }
+        return v_arith(call1("pli_count", file_val(e->args, 0)), ty_fixbin(15));
     }
     if (strcmp(n, "NULL") == 0) {
         /* the null pointer value (G 9.5.4.51): address 0 */
@@ -943,6 +1011,7 @@ static Val builtin(Ast *e, int *done) {
     }
     if (strcmp(n, "LENGTH") == 0) {
         if (!bif_args(e, 1, 1, a)) return v_bad();
+        ibm_str(&a[0]);
         if (a[0].t.k == TK_BIT) return v_arith(a[0].mem ? a[0].len : iconst(1), ty_fixbin(INT_P));
         if (a[0].t.k != TK_CHAR) { w_error("LENGTH takes a string"); return v_bad(); }
         return v_arith(a[0].len, ty_fixbin(INT_P));
@@ -958,8 +1027,9 @@ static Val builtin(Ast *e, int *done) {
         Val r;
         int i;
         if (!bif_args(e, 2, 3, a)) return v_bad();
+        ibm_str(&a[0]);
         if (a[0].t.k != TK_CHAR && a[0].t.k != TK_BIT) { w_error("SUBSTR takes a string"); return v_bad(); }
-        if (!need_arith(a[1], "SUBSTR") || (nargs_of(e) == 3 && !need_arith(a[2], "SUBSTR"))) return v_bad();
+        if (!need_arith(&a[1], "SUBSTR") || (nargs_of(e) == 3 && !need_arith(&a[2], "SUBSTR"))) return v_bad();
         memset(&r, 0, sizeof(r));
         i = to_int(a[1]);
         if (a[0].t.k == TK_BIT) {
@@ -990,6 +1060,10 @@ static Val builtin(Ast *e, int *done) {
     if (strcmp(n, "INDEX") == 0 || strcmp(n, "VERIFY") == 0 || strcmp(n, "SEARCH") == 0) {
         int st;
         if (!bif_args(e, 2, 3, a)) return v_bad();
+        if (n[0] == 'I') { ibm_str(&a[0]); ibm_str(&a[1]); }
+        else { ibm_chr(&a[0]); ibm_chr(&a[1]); }
+        if (ibm_conv() && a[0].t.k != a[1].t.k) { a[0] = ibm_char(a[0]); a[1] = ibm_char(a[1]); }
+        if (nargs_of(e) == 3 && !need_arith(&a[2], n)) return v_bad();
         st = nargs_of(e) == 3 ? to_int(a[2]) : iconst(1);
         if (a[0].t.k == TK_BIT && a[1].t.k == TK_BIT && n[0] == 'I' && nargs_of(e) == 2) {
             Val x;
@@ -1013,12 +1087,18 @@ static Val builtin(Ast *e, int *done) {
     }
     if (strcmp(n, "TALLY") == 0) {
         if (!bif_args(e, 2, 2, a)) return v_bad();
+        ibm_chr(&a[0]);
+        ibm_chr(&a[1]);
         if (a[0].t.k != TK_CHAR || a[1].t.k != TK_CHAR) { w_error("TALLY takes character strings here"); return v_bad(); }
         return v_arith(call4("pli_tally", a[0].v, a[0].len, a[1].v, a[1].len), ty_fixbin(INT_P));
     }
     if (strcmp(n, "TRANSLATE") == 0 || strcmp(n, "REVERSE") == 0 || strcmp(n, "TRIM") == 0) {
         Val r;
         if (!bif_args(e, n[1] == 'E' ? 1 : n[1] == 'R' && n[2] == 'I' ? 1 : 2, n[1] == 'E' ? 1 : 3, a)) return v_bad();
+        {
+            int i;
+            for (i = 0; i < nargs_of(e); i++) ibm_chr(&a[i]);
+        }
         if (a[0].t.k != TK_CHAR) { w_error("this takes a character string"); return v_bad(); }
         memset(&r, 0, sizeof(r));
         r.v = a[0].t.len >= 0 && a[0].t.len <= 4096 ? char_temp(a[0].t.len) : dyn_alloc(a[0].len);
@@ -1051,11 +1131,46 @@ static Val builtin(Ast *e, int *done) {
             return r;
         }
     }
+    if (strcmp(n, "REPEAT") == 0) {
+        /* PL/I (F)'s REPEAT(s, i) (GC28-8201-4): s and i copies more of
+         * it, s alone for i <= 0; of characters or bits */
+        Val r;
+        int k;
+        int sl;
+        if (pl_strict) { w_error("REPEAT is PL/I (F)'s, not Subset G's"); return v_bad(); }
+        if (!bif_args(e, 2, 2, a) || !need_arith(&a[1], "REPEAT")) return v_bad();
+        ibm_str(&a[0]);
+        if (a[0].t.k != TK_CHAR && a[0].t.k != TK_BIT) { w_error("REPEAT takes a string"); return v_bad(); }
+        k = to_int(a[1]);
+        /* the copies: max(i, 0) + 1 */
+        k = addi(bin(HI_AND, k, bin(HI_XOR, bin(HI_SRA, k, iconst(31)), iconst(-1))), 1);
+        memset(&r, 0, sizeof(r));
+        if (a[0].t.k == TK_BIT) {
+            Val x;
+            int nb;
+            x = bit_mem(a[0]);
+            nb = bin(HI_MUL, x.len, k);
+            sl = (x.t.len >= 0 && h_kind[k] == HI_ICONST) ? x.t.len * h_val[k] : -1;
+            r = v_bitmem(bit_place(sl, nb), nb, sl);
+            call4("pli_bitrep", r.v, x.v, x.len, k);
+            return r;
+        }
+        sl = (a[0].t.len >= 0 && h_kind[k] == HI_ICONST) ? a[0].t.len * h_val[k] : -1;
+        r.v = sl >= 0 && sl <= 4096 ? char_temp(sl) : dyn_alloc(bin(HI_MUL, a[0].len, k));
+        {
+            int args[5];
+            args[0] = r.v; args[1] = a[0].v; args[2] = a[0].len; args[3] = k; args[4] = iconst(pl_rtline(wl_line));
+            r.len = call_n("pli_copy", 5, args);
+        }
+        r.t = ty_char(sl, sl < 0);
+        return r;
+    }
     if (strcmp(n, "COPY") == 0) {
         Val r;
         int k;
         int sl;
-        if (!bif_args(e, 2, 2, a) || !need_arith(a[1], "COPY")) return v_bad();
+        if (!bif_args(e, 2, 2, a) || !need_arith(&a[1], "COPY")) return v_bad();
+        ibm_chr(&a[0]);
         if (a[0].t.k != TK_CHAR) { w_error("COPY of a bit string is not yet taken"); return v_bad(); }
         k = to_int(a[1]);
         memset(&r, 0, sizeof(r));
@@ -1076,7 +1191,7 @@ static Val builtin(Ast *e, int *done) {
         Val r;
         int c;
         int w;
-        if (!bif_args(e, 2, 2, a) || !need_arith(a[0], n) || !need_arith(a[1], n)) return v_bad();
+        if (!bif_args(e, 2, 2, a) || !need_arith(&a[0], n) || !need_arith(&a[1], n)) return v_bad();
         c = to_int(a[0]);
         w = to_int(a[1]);
         if (h_kind[c] != HI_ICONST || h_kind[w] != HI_ICONST) { w_error("ISOCHAR's arguments are integer constants (G 9.5.4.38)"); return v_bad(); }
@@ -1119,7 +1234,7 @@ static Val builtin(Ast *e, int *done) {
     if (strcmp(n, "HIGH") == 0 || strcmp(n, "LOW") == 0) {
         Val r;
         int k;
-        if (!bif_args(e, 1, 1, a) || !need_arith(a[0], n)) return v_bad();
+        if (!bif_args(e, 1, 1, a) || !need_arith(&a[0], n)) return v_bad();
         k = to_int(a[0]);
         memset(&r, 0, sizeof(r));
         r.t = ty_char(h_kind[k] == HI_ICONST ? h_val[k] : -1, 0);
@@ -1276,7 +1391,7 @@ static void assign_substr(Ast *s) {
     if (t.k != TK_CHAR && t.k != TK_BIT) { w_error("SUBSTR as a target is of a string variable (G 7.6.4.5)"); return; }
     iv = ex(pv->args->next);
     jv = na == 3 ? ex(pv->args->next->next) : iv;
-    if (!need_arith(iv, "SUBSTR") || (na == 3 && !need_arith(jv, "SUBSTR"))) return;
+    if (!need_arith(&iv, "SUBSTR") || (na == 3 && !need_arith(&jv, "SUBSTR"))) return;
     x = ex(s->y);
     wl_line = s->line;
     i = to_int(iv);
@@ -1360,7 +1475,7 @@ static void assign_exponent(Ast *s) {
     }
     n = ex(s->y);
     wl_line = s->line;
-    if (!need_arith(n, "EXPONENT")) return;
+    if (!need_arith(&n, "EXPONENT")) return;
     n = to_flt(v_arith(to_int(n), ty_fixbin(INT_P)), ty_flt(TK_FLTBIN, N_FLTBIN));
     r = flt_math(MF_SETEXP, load_at(addr, t, ts), &n, t);
     store_at(addr, t, r, ts);
@@ -1432,6 +1547,42 @@ static Val *call_ev;
 static Val pli_s370_call(Sym *p, Ast *ref, int want_value);
 #endif
 
+/* A call to an ENTRY declared with no descriptor list (IBM's; G has it
+ * take no arguments).  A procedure of the name in the
+ * same source -- a package's, or one of several external procedures --
+ * is the one called, its parameters known; else, given arguments, each
+ * goes as it is, as to null descriptors (SC26-3114, DESCRIPTORS).
+ * G 4.6.5.9 Case 2.2. */
+static Sym *bare_entry(Sym *p, Ast *ref) {
+    Blk *b;
+    Sym *q;
+    Decl d;
+    int n;
+    int i;
+    if (!p->bare || pl_strict || call_ev) return p;
+    for (b = cur_env; b && b != pl_outer; b = b->up)
+        if (b->node && b->node->k == S_PACKAGE) {
+            q = blk_find(b, p->name);
+            if (q && q != p && q->kind == SK_PROC && !q->bare && q->proc && q->proc->blk && q->proc->blk->up == b) return q;
+            break;
+        }
+    n = nargs_of(ref);
+    if (n == 0) return p;
+    memset(&d, 0, sizeof(d));
+    d.name = p->name;
+    d.line = p->proc->line;
+    d.a.ret = p->proc->ret;
+    d.a.ndesc = n;
+    d.a.desc = calloc((size_t)n, sizeof(Attr));
+    if (!d.a.desc) { fdputs("pli: out of memory\n", 2); exit(1); }
+    for (i = 0; i < n; i++) d.a.desc[i].nulldesc = 1;
+    q = malloc(sizeof(Sym));
+    if (!q) { fdputs("pli: out of memory\n", 2); exit(1); }
+    *q = *p;
+    q->proc = entry_shape(&d, p->blk);
+    return q;
+}
+
 static Val call_proc(Sym *p, Ast *ref, int want_value) {
     Ast *callee;
     Blk *cb;
@@ -1446,12 +1597,14 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
 #ifdef PLI_TARGET_S370
     if (p->s370opts) return pli_s370_call(p, ref, want_value);
 #endif
+    p = bare_entry(p, ref);
     callee = p->proc;
     cb = callee->blk;
     np = 0;
     for (a = callee->args; a; a = a->next) np = np + 1;
     if (nargs_of(ref) != np) {
-        sprintf(m, "%s takes %d argument%s; %d given", p->name, np, np == 1 ? "" : "s", nargs_of(ref));
+        if (p->bare) sprintf(m, "%s is declared ENTRY with no descriptor list: no arguments in Subset G (G 4.6.5.9 Case 2.2)", p->name);
+        else sprintf(m, "%s takes %d argument%s; %d given", p->name, np, np == 1 ? "" : "s", nargs_of(ref));
         w_error(m);
         return v_bad();
     }
@@ -2029,7 +2182,7 @@ static void block_init(Blk *b) {
 static Val do_once(Ast *e, char *what) {
     Val x;
     x = ex(e);
-    if (!need_arith(x, what)) return v_bad();
+    if (!need_arith(&x, what)) return v_bad();
     if (x.t.k == TK_FIXDEC && !x.isk) x = dec_op(DOP_MOVE, x.t, x, NULL, 0);
     return x;
 }
@@ -2125,7 +2278,9 @@ static void spec_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
     int bhead;
     wl_line = s->line;
     if (!ref_addr(s->cv, &cvaddr, &cvt, &cs)) { w_error("the control variable is no scalar variable"); return; }
-    if (!ty_arith(cvt)) { w_error("the control variable of DO ... TO, BY or REPEAT is arithmetic (G 6.4.4)"); return; }
+    /* with REPEAT or alone, any scalar (IBM's, beyond G): a POINTER
+     * walking a chain, DO P = HEAD REPEAT P->NEXT WHILE(P ^= NULL) */
+    if (!ty_arith(cvt) && (pl_strict || s->y || s->z)) { w_error("the control variable of DO ... TO, BY or REPEAT is arithmetic (G 6.4.4)"); return; }
     start = ex(s->x);
     has_by = s->z || s->y;
     if (s->y) to = do_once(s->y, "TO");
@@ -2228,7 +2383,7 @@ static void specs_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
         wl_line = e->line;
         hi_emit(HI_STORE, TY_INT, which, iconst(k), 0, NULL);
         if (!ref_addr(s->cv, &cvaddr, &cvt, &cs)) { w_error("the control variable is no scalar variable"); return; }
-        if (!ty_arith(cvt)) { w_error("the control variable of DO ... TO, BY or REPEAT is arithmetic (G 6.4.4)"); return; }
+        if (!ty_arith(cvt) && (pl_strict || e->y || e->z)) { w_error("the control variable of DO ... TO, BY or REPEAT is arithmetic (G 6.4.4)"); return; }
         hi_emit(HI_STORE, TY_INT, sp[k].cva, cvaddr, 0, NULL);
         start = ex(e->x);
         if (e->y && !is_lit(e->y)) {
@@ -2442,8 +2597,8 @@ static void w_open(Ast *s) {
         }
         a[4] = iconst(-1);
         a[5] = iconst(-1);
-        if (o->z) { Val x; x = ex(o->z); if (need_arith(x, "LINESIZE")) a[4] = to_int(x); }
-        if (o->rep) { Val x; x = ex(o->rep); if (need_arith(x, "PAGESIZE")) a[5] = to_int(x); }
+        if (o->z) { Val x; x = ex(o->z); if (need_arith(&x, "LINESIZE")) a[4] = to_int(x); }
+        if (o->rep) { Val x; x = ex(o->rep); if (need_arith(&x, "PAGESIZE")) a[5] = to_int(x); }
         a[6] = iconst(pl_rtline(o->line));
         call_n("pli_open", 7, a);
     }
@@ -2517,7 +2672,7 @@ static int fmt_int(Ast *e, int dflt) {
     Val x;
     if (!e) return iconst(dflt);
     x = ex(e);
-    if (!need_arith(x, "a format item's value")) return iconst(dflt);
+    if (!need_arith(&x, "a format item's value")) return iconst(dflt);
     return to_int(x);
 }
 
@@ -2953,7 +3108,7 @@ static void w_get(Ast *s) {
     if (s->flags & 2) {
         int n;
         n = iconst(1);
-        if (s->y) { Val x; x = ex(s->y); if (need_arith(x, "SKIP")) n = to_int(x); }
+        if (s->y) { Val x; x = ex(s->y); if (need_arith(&x, "SKIP")) n = to_int(x); }
         call2("pli_get_skip", f, n);
     }
     get_end = hir_new_block();
@@ -3223,7 +3378,7 @@ static void put_data_items(int f, Ast *a) {
             Val x;
             if (subs[i]->k == E_REF && strcmp(subs[i]->s, "*") == 0) { w_error("cross-sections are not taken in PUT DATA"); break; }
             x = ex(subs[i]);
-            if (!need_arith(x, "a subscript")) break;
+            if (!need_arith(&x, "a subscript")) break;
             sv[i] = to_int(x);
             memset(&hv[i], 0, sizeof(Ast));
             hv[i].k = E_HV;
@@ -3267,12 +3422,12 @@ static void w_put(Ast *s) {
     if (s->z) {
         Val n;
         n = ex(s->z);
-        if (need_arith(n, "LINE")) call2("pli_put_line", f, to_int(n));
+        if (need_arith(&n, "LINE")) call2("pli_put_line", f, to_int(n));
     }
     if (s->flags & 2) {
         int n;
         n = iconst(1);
-        if (s->y) { Val x; x = ex(s->y); if (need_arith(x, "SKIP")) n = to_int(x); }
+        if (s->y) { Val x; x = ex(s->y); if (need_arith(&x, "SKIP")) n = to_int(x); }
         call2("pli_put_skip", f, n);
     }
     if (s->hasargs == 2) {
@@ -3320,7 +3475,7 @@ static void w_return(Ast *s) {
         x = ex(s->x);
         wl_line = s->line;
         if (ty_float(rt)) {
-            if (!need_arith(x, "RETURN")) { emit_return(-1); return; }
+            if (!need_arith(&x, "RETURN")) { emit_return(-1); return; }
             x = to_flt(x, rt);
             proc_exit();
             hi_emit(HI_RET, 0, x.v, flt_long(rt) ? x.vhi : -1, 0, NULL);
@@ -3350,7 +3505,7 @@ static void w_return(Ast *s) {
             return;
         }
         if (!ty_fixed(rt)) { w_error("RETURNS other than arithmetic and strings is not yet taken"); emit_return(-1); return; }
-        if (!need_arith(x, "RETURN")) { emit_return(-1); return; }
+        if (!need_arith(&x, "RETURN")) { emit_return(-1); return; }
         if (rt.k == TK_FIXDEC) {
             /* into the caller's temporary, the hidden first argument */
             store_at(ret_addr, rt, x, NULL);
@@ -3543,11 +3698,11 @@ static int ctl_extent(Ast *lo, Ast *hi, int klo, int *lov) {
     lv = iconst(klo);
     if (lo) {
         l = ex(lo);
-        if (!need_arith(l, "a bound")) return -1;
+        if (!need_arith(&l, "a bound")) return -1;
         lv = to_int(l);
     }
     h = ex(hi);
-    if (!need_arith(h, "a bound")) return -1;
+    if (!need_arith(&h, "a bound")) return -1;
     *lov = lv;
     return addi(bin(HI_SUB, to_int(h), lv), 1);
 }
@@ -3635,7 +3790,7 @@ static void w_alloc_ctl(Ast *it, Sym *s) {
             if (!(it->op & 3)) cur_env = s->blk;
             l = ex((it->op & 3) ? it->els : s->lenx);
             cur_env = save;
-            if (!need_arith(l, "a length")) return;
+            if (!need_arith(&l, "a length")) return;
             lenv = to_int(l);
             /* a negative length is 0 (G 4.x, as an AUTOMATIC's) */
             lenv = bin(HI_AND, lenv, hi_emit(HI_XOR, TY_INT, bin(HI_SRA, lenv, iconst(31)), iconst(-1), 0, NULL));
@@ -3773,7 +3928,7 @@ static void w_alloc(Ast *st) {
                     for (r = s->refm; r; r = r->nextref) {
                         Val nx;
                         nx = ex(r->referx);
-                        if (!need_arith(nx, "a REFER extent")) { bad = 1; break; }
+                        if (!need_arith(&nx, "a REFER extent")) { bad = 1; break; }
                         r->allocv = to_int(nx);
                         r->allocset = 1;
                     }
@@ -3800,7 +3955,7 @@ static void w_alloc(Ast *st) {
                     cur_env = s->blk;
                     nx = ex(s->refm->referx);
                     cur_env = sv2;
-                    if (!need_arith(nx, "a REFER extent")) continue;
+                    if (!need_arith(&nx, "a REFER extent")) continue;
                     refn = to_int(nx);
                     szv = bin(HI_ADD, iconst(root_off(s->refm)), refer_bytes(s->refm, refn));
                 }
@@ -4155,7 +4310,7 @@ static void w_stmt1(Ast *s) {
             f = file_val(s->x->args, 0);
             x = ex(s->y);
             wl_line = s->line;
-            if (!need_arith(x, "PAGENO")) return;
+            if (!need_arith(&x, "PAGENO")) return;
             call3("pli_set_pageno", f, to_int(x), iconst(pl_rtline(s->line)));
             return;
         }
@@ -4216,7 +4371,7 @@ static void w_stmt1(Ast *s) {
              * status at its END, RETURN or STOP */
             Val a[1];
             if (pl_strict) { w_error("PLIRETC is IBM's, not Subset G's"); return; }
-            if (!bif_args(s->x, 1, 1, a) || !need_arith(a[0], "PLIRETC")) return;
+            if (!bif_args(s->x, 1, 1, a) || !need_arith(&a[0], "PLIRETC")) return;
             call1("pli_retc", to_int(a[0]));
             return;
         }

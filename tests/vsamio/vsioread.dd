@@ -1,0 +1,2 @@
+# a KSDS, KEYS(10 0) RECORDSIZE(80 80), defined by tests/vsamio.sh
+KSDSF01 DSN=VSTEST.PLI370.VSIOKS

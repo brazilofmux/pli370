@@ -124,3 +124,16 @@ that to the entry's `Sym`; `call_proc` hands a call to such an entry to
 PLAN.md S6) with the front end's own helpers.  PLIRETC and PLIRETV
 are pli's on both targets; the main stub now returns `pli_retv()`,
 which on MVS needed the back end to put the C main's result in R15.
+
+## SYSIN declared RECORD is still a stream (2026-12-04, open)
+
+`DECLARE SYSIN FILE RECORD INPUT;` and a READ: PL/I (F) reads the card
+(measured on TK5); pli370 raises UNDEFINEDFILE(SYSIN) at the implicit
+OPEN, or with an explicit `OPEN FILE(SYSIN);` ERROR 1009, "a record
+statement on a file not open for RECORD".  `file_const` (`pli_stmt.h`)
+makes an EXTERNAL SYSIN or SYSPRINT the run time's own `pli_sysin` or
+`pli_sysprint`, and their declared file attributes go nowhere, where
+another file constant's go to `pli_file_ref`.  A declared SYSIN is a
+file constant like any other, so the declaration's attributes should
+reach the OPEN, as PL/I (F)'s answer shows.  Reported to pli; `tests/vsamio/vsiorand.pli` reads its cards
+through a file of its own, `TITLE('SYSIN')`, meanwhile.

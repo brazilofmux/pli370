@@ -21,6 +21,12 @@ The run time (PLIRT) changed: reinstall it with the compiler.
   raises TRANSMIT (BISAM's "overflow record" flag is not an error).
 - **`tools/plfrun`** runs its job as HERC01, so PL/I (F) can open the
   test catalog's VSAM clusters.
+- **VSAMIO from PL/I.**  Jay Moseley's VSAMIO, the assembler routine
+  MVT COBOL programs reach VSAM through, works from pli370 by ENTRY
+  OPTIONS(ASSEMBLER): `tests/vsamio.sh` runs his KSDS tests,
+  translated to PL/I, and they print what his COBOL ones print.  His
+  package is not included; the script reads it from a local copy and
+  skips without one.
 
 ## 2026-12-03
 

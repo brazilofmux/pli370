@@ -645,6 +645,18 @@ The front end has hooks for it (`913839c5`), the rest is here
   the last word's bit, read a VARYING length, write a string); a
   `.asm` named on a test's `/* WITH: */` line is assembled -- as370
   on the host, IFOX00 in the CLG job -- and linked with it.
+- *A real routine*: Jay Moseley's VSAMIO, the assembler routine that
+  gave MVT COBOL programs VSAM (cobc370's reference for its own VSAM).
+  `tests/vsamio.sh` calls it from PL/I translations of his KSDS tests
+  (KSDSLOAD, KSDSREAD, KSDSRAND, in `tests/vsamio`), and they print
+  what his COBOL ones print, byte for byte but for blank lines.  His
+  package is not redistributed: the routine, the data and the cards
+  come from a copy of it (`$VSAMIO_DIR`), the answers are held as
+  SHA-256s, and without the package the tests are skipped.  One
+  difference from COBOL: VSAMIO builds its ACB at offset 36 of the
+  caller's block, and COBOL puts an 01 on a doubleword, where PL/I
+  maps a structure by its members; the PL/I block declares that work
+  area as fullwords, so offset 36 is one.
 
 ## Rules from the SLOW-32 side
 

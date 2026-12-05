@@ -1,0 +1,52 @@
+ /* VSAM's want of space as KEY conditions (port.py's vsam_fail and
+    isam_write): an RRDS's record number past the cluster's one track,
+    KEY 56, as REGIONAL(1)'s region past the extent; a full one-track
+    KSDS, KEY 57, as INDEXED's, both as VSAM and through the ISAM
+    Interface Program (ENV(INDEXED)), where PL/I (F) raises KEY 57 too
+    (EXP370-NOTES).  The clusters: tests/s370/vsamdef.jcl. */
+ VSAMFUL: PROCEDURE OPTIONS(MAIN);
+    DECLARE RF FILE RECORD DIRECT OUTPUT KEYED;
+    DECLARE KF FILE RECORD SEQUENTIAL OUTPUT KEYED;
+    DECLARE IF FILE RECORD SEQUENTIAL OUTPUT KEYED ENV(INDEXED F(76));
+    DECLARE C CHARACTER(80);
+    DECLARE D CHARACTER(76);
+    DECLARE K CHARACTER(4);
+    DECLARE I FIXED BINARY(31);
+    DECLARE ONCODE BUILTIN;
+    ON KEY(RF) PUT SKIP LIST('RRDS KEY', ONCODE);
+    ON TRANSMIT(RF) PUT SKIP LIST('RRDS TRANSMIT', ONCODE);
+    C = 'ONE';
+    WRITE FILE(RF) FROM(C) KEYFROM('1');
+    WRITE FILE(RF) FROM(C) KEYFROM('99999');
+    CLOSE FILE(RF);
+    ON KEY(KF) BEGIN;
+       PUT SKIP LIST('KSDS KEY', ONCODE, I > 100);
+       GO TO K2;
+    END;
+    ON TRANSMIT(KF) BEGIN;
+       PUT SKIP LIST('KSDS TRANSMIT', ONCODE);
+       GO TO K2;
+    END;
+    DO I = 1 TO 9999;
+       PUT STRING(K) EDIT(I) (P'9999');
+       C = K;
+       WRITE FILE(KF) FROM(C) KEYFROM(K);
+    END;
+    PUT SKIP LIST('KSDS NOT FULL');
+ K2: CLOSE FILE(KF);
+    ON KEY(IF) BEGIN;
+       PUT SKIP LIST('INDEXED KEY', ONCODE, I > 100);
+       GO TO DONE;
+    END;
+    ON TRANSMIT(IF) BEGIN;
+       PUT SKIP LIST('INDEXED TRANSMIT', ONCODE);
+       GO TO DONE;
+    END;
+    DO I = 1 TO 9999;
+       PUT STRING(K) EDIT(I) (P'9999');
+       D = K;
+       WRITE FILE(IF) FROM(D) KEYFROM(K);
+    END;
+    PUT SKIP LIST('INDEXED NOT FULL');
+ DONE: CLOSE FILE(IF);
+ END VSAMFUL;

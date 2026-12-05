@@ -31,6 +31,14 @@ The run time (PLIRT) changed: reinstall it with the compiler.
   translated to PL/I, and they print what his COBOL ones print.  His
   package is not included; the script reads it from a local copy and
   skips without one.
+- **VSAM out of space is a KEY condition.**  A WRITE that VSAM finds
+  no room for raises KEY 56 for an RRDS (a record number past the
+  cluster's space, as REGIONAL(1)'s region past the extent) and KEY 57
+  for a KSDS, directly or as an INDEXED file through the ISAM
+  Interface Program (as PL/I (F) does there), where it had raised
+  TRANSMIT 41 (`tests/s370/vsamfull.pli`, three new clusters in
+  `tests/s370/vsamdef.jcl`).  A TRANSMIT from ISAM now gives the
+  exception bytes.
 
 ## 2026-12-03
 

@@ -3984,7 +3984,15 @@ static void isam_write(struct pli_file *f, const char *src, int n, const char *k
         pli_raise(C_ERROR, 1000, line, NULL, "WRITE to an INDEXED file open SEQUENTIAL UPDATE");
         return;
     }
-    if (r) { raise_io_key(f, IO_TRANSMIT, 41, line, k, kn, "ISAM could not write"); return; }
+    /* space not found, DCBEXCD1's or DECBEXC1's X'20': KEY 57, as
+     * PL/I (F) raises it on a KSDS the interface has filled */
+    if (r & 0x2000) { raise_io_key(f, IO_KEY, 57, line, k, kn, "no space for the record"); return; }
+    if (r) {
+        char d[48];
+        sprintf(d, "ISAM could not write: exception %04X", r & 0xFFFF);
+        raise_io_key(f, IO_TRANSMIT, 41, line, k, kn, d);
+        return;
+    }
     if (n != c->lrecl) raise_io_key(f, IO_RECORD, n < c->lrecl ? 21 : 22, line, k, kn, n < c->lrecl ? "the variable is smaller than the record" : "the variable is larger than the record");
 }
 
@@ -4292,6 +4300,7 @@ int vsam_cl(struct pli_vscb *c) __asm__("PLIVSCL");
 #define VS_ASEQU 7      /* ADR,SEQ,UPD */
 /* R15 8 and the feedback code */
 #define VS_EOD 0x804
+#define VS_NOSPACE 0x81C   /* R15 8, X'1C': no space for the record */
 #define VS_DUP 0x808
 #define VS_OUTSEQ 0x80C
 #define VS_NOREC 0x810
@@ -4381,12 +4390,16 @@ static int vsam_kset(struct pli_file *f, const char *k, int kn, int line) {
 }
 
 /* a request that failed: KEY for what a key explains, else TRANSMIT
- * (40 reading, 41 writing) */
+ * (40 reading, 41 writing).  No space for a record (X'1C'): an RRDS's
+ * number past the space, KEY 56 as REGIONAL(1)'s region past the
+ * extent; a KSDS's insert, 57 as INDEXED's; an ESDS's, TRANSMIT */
 static void vsam_fail(struct pli_file *f, int r, int out, const char *k, int kn, int line) {
     char d[64];
     if (r == VS_NOREC) { raise_io_key(f, IO_KEY, 51, line, k, kn, "no record has the key"); return; }
     if (r == VS_DUP) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
     if (r == VS_OUTSEQ) { raise_io_key(f, IO_KEY, 53, line, k, kn, "the key is not after the last one"); return; }
+    if (r == VS_NOSPACE && f->vsam->kind == VS_RRDS) { raise_io_key(f, IO_KEY, 56, line, k, kn, "the record number is past the dataset's space"); return; }
+    if (r == VS_NOSPACE && f->vsam->kind == VS_KSDS) { raise_io_key(f, IO_KEY, 57, line, k, kn, "no space for the record"); return; }
     sprintf(d, "VSAM could not %s: R15 %d, feedback %d", out ? "write" : "read", r >> 8, r & 255);
     raise_io_key(f, IO_TRANSMIT, out ? 41 : 40, line, k, kn, d);
 }

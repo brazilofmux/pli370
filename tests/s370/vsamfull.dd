@@ -1,0 +1,6 @@
+# one-track clusters, REUSE, in the fixture catalog: an RRDS, and two
+# KSDSs KEYS(4 0) RECORDSIZE(80 80) without secondary space, the second
+# through the ISAM Interface Program, unblocked
+RF DSN=VSTEST.PLI370.RRF
+KF DSN=VSTEST.PLI370.KSF
+IF DSN=VSTEST.PLI370.ISF,AMP=('RECFM=F','OPTCD=L')

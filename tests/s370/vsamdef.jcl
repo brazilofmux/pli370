@@ -4,7 +4,8 @@
 //* The VSAM clusters tests/s370/vsam*.pli use (docs/PLAN.md S4),
 //* defined once: each test's OUTPUT resets its cluster (REUSE), so
 //* the tests can run again and again.  Submit with tk5-run, which
-//* fills in the password.
+//* fills in the password.  (Added later: RRF, KSF and ISF for
+//* vsamfull; a catalog that has the others needs only those three.)
 //*
 //* They go in a user catalog of their own, UCVSTEST on WORK01, which
 //* the master catalog's alias VSTEST reaches, so a test's DD needs no
@@ -42,6 +43,20 @@
          RECORDSIZE(13 13) TRACKS(3 3) REUSE VOLUMES(WORK01)) -
          DATA (NAME(VSTEST.PLI370.ISB.DATA)) -
          INDEX (NAME(VSTEST.PLI370.ISB.INDEX)) -
+         CATALOG(UCVSTEST)
+  DEFINE CLUSTER (NAME(VSTEST.PLI370.RRF) NUMBERED -
+         RECORDSIZE(80 80) TRACKS(1) REUSE VOLUMES(WORK01)) -
+         DATA (NAME(VSTEST.PLI370.RRF.DATA)) -
+         CATALOG(UCVSTEST)
+  DEFINE CLUSTER (NAME(VSTEST.PLI370.KSF) INDEXED KEYS(4 0) -
+         RECORDSIZE(80 80) TRACKS(1 0) REUSE VOLUMES(WORK01)) -
+         DATA (NAME(VSTEST.PLI370.KSF.DATA)) -
+         INDEX (NAME(VSTEST.PLI370.KSF.INDEX)) -
+         CATALOG(UCVSTEST)
+  DEFINE CLUSTER (NAME(VSTEST.PLI370.ISF) INDEXED KEYS(4 0) -
+         RECORDSIZE(80 80) TRACKS(1 0) REUSE VOLUMES(WORK01)) -
+         DATA (NAME(VSTEST.PLI370.ISF.DATA)) -
+         INDEX (NAME(VSTEST.PLI370.ISF.INDEX)) -
          CATALOG(UCVSTEST)
   LISTCAT LEVEL(VSTEST.PLI370) CATALOG(UCVSTEST)
 /*

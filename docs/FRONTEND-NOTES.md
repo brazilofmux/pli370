@@ -144,3 +144,21 @@ untitled SYSIN is standard input too, so that path is this side's as
 well (`runtime/port.py` keeps it, after QSAM, ISAM, BDAM and VSAM).
 `tests/p6/sysinrec` holds it; `tests/vsamio/vsiorand.pli` reads its
 cards from SYSIN again.
+
+## A picture converted to CHARACTER by its number (2026-12-04, fixed at pli's `9d9839b7`)
+
+`DECLARE K PICTURE '9999'; K = 2; C = K;` gave C `'      2 '`, the
+FIXED DECIMAL(4) value's conversion; PL/I (F) gives `'0002    '`
+(measured on TK5), and `'ZZZ9V.99'` holding 3.5 gives `'   3.50'`,
+length 7.  X3.74 agrees: 9.6.1.5, Case 4 (a source with
+`<pictured-numeric>` and a character-string value returns it), and 9.6.2
+(a pictured-numeric holds its value as a character string).  Found here
+by KEYFROM(K): every key came out blank, so the second record of a KSDS
+load raised KEY 53 (VSAM) or 52 (INDEXED), where PL/I (F) loaded 612.
+Reported to pli, which fixed it at `9d9839b7` (a new run-time entry,
+`pli_eout_pic`, for A and L format of a picture) with
+`tests/p6/picchar`; pli370 takes it at its next pull.  pli still
+refuses `K || J`: Subset G's string operators take character strings,
+and a picture is arithmetic there (G App. D.7.2), where PL/I (F)
+accepts it and prints `0002   3.50`.  Following PL/I (F) there would be
+a dialect choice on this side; not made.

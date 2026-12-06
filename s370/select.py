@@ -297,7 +297,7 @@ rep('#include <stdlib.h>\n',
 # the listing (s370/pli_s370_list.h): pli's hooks for its messages and
 # its statements' numbers, and the module after the back end's
 rep('#include "pli_parse.h"\n',
-    '#ifdef PLI_TARGET_S370\n#define PLI_MSG_HOOK\n#define PLI_STMT_HOOK\n#endif\n'
+    '#ifdef PLI_TARGET_S370\n#define PLI_MSG_HOOK\n#define PLI_STMT_HOOK\n#define PLI_REF_HOOK\n#endif\n'
     '#include "pli_parse.h"\n')
 rep('#include "pli_s370_main.h"\n', '#include "pli_s370_main.h"\n#include "pli_s370_list.h"\n')
 # the source as read, kept for the listing

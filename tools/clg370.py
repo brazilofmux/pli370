@@ -191,7 +191,11 @@ def main():
         # and the conditions IBM's PREFIX option enables (/* PREFIX:
         # SUBRG */): PLI370's PARM PREFIX(SUBRG)
         px = re.search(r'PREFIX: ([A-Z,]+) ', lines[0] if lines else '')
-        pp = ([f'MARGINS({mg.group(1)})'] if mg else []) + ([f'PREFIX({px.group(1)})'] if px else [])
+        # and PL/I (F)'s options (/* PARM: ATR,XREF */, as tests/listing.sh
+        # reads them): PLI370's PARM, the listing on SYSPRINT
+        po = re.search(r'PARM: ([A-Z0-9=(),]+) ', lines[0] if lines else '')
+        pp = ([f'MARGINS({mg.group(1)})'] if mg else []) + ([f'PREFIX({px.group(1)})'] if px else []) + \
+             ([po.group(1)] if po else [])
         parm = ",PARM.PLI='" + ' '.join(pp) + "'" if pp else ''
         jcl += f"//P{k:<7} EXEC PLICLG{parm}\n//PLI.SYSIN DD *\n"
         jcl += ''.join(l + '\n' for l in lines) + "/*\n"

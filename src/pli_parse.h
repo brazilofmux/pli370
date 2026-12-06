@@ -157,6 +157,8 @@ struct Ast {
     int   eblk;          /* ENTRY: where the body goes on, being lowered */
     Ast  *eproc;         /* ENTRY: its procedure; an entry's shape: the ENTRY */
     Ast  *esig;          /* ENTRY: its shape, the procedure callers see */
+    int   stno;          /* a statement, and WHEN: its number as PL/I (F)
+                          * numbers it (pl_stmt_begin) */
 };
 
 /* --- Declarations --------------------------------------------------- */
@@ -1908,6 +1910,7 @@ static Ast *p_select(Ast *s) {
             Ast *w;
             w = new_ast(S_WHEN, tline());
             pl_stmt_begin(tline());
+            w->stno = pl_nstmt;
             adv();
             if (is_kw("ANY")) { w->op = 1; adv(); }
             else if (is_kw("ALL")) { w->op = 2; adv(); }
@@ -2138,7 +2141,20 @@ static Ast *p_on(int line) {
     return s;
 }
 
+static Ast *p_stmt1(void);
+
+/* a statement, with its number: the first p_stmt1 counts is its own,
+ * those of the statements in it come after */
 static Ast *p_stmt(void) {
+    Ast *s;
+    int n0;
+    n0 = pl_nstmt;
+    s = p_stmt1();
+    if (s) s->stno = n0 + 1;
+    return s;
+}
+
+static Ast *p_stmt1(void) {
     Ast *s;
     char **lbl;
     int nlbl;

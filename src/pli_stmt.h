@@ -1358,7 +1358,12 @@ static Sym *imp_entry(Ast *r, int func) {
              func ? "used with arguments" : "CALLed");
     pl_msg_at(r->line, "warning: ", m);
     entry_decl(b, d);
-    return blk_find(b, r->s);
+    {
+        Sym *is;
+        is = blk_find(b, r->s);
+        if (is) is->implicit = 1;
+        return is;
+    }
 }
 
 /* --- pseudo-variables (G 7.6.4) ------------------------------------ */
@@ -4535,6 +4540,102 @@ static void w_record(Ast *s) {
 /* the statements whose expressions are all evaluated on one path get
  * one save of sp around them */
 static void w_stmt2(Ast *s);
+/* --- references, for a cross-reference listing (pli370's XREF) ------
+ * Under PLI_REF_HOOK each appearance of a name in a statement --
+ * variables, members (the member's Sym), labels, entries, files,
+ * builtins, a condition's file or CONDITION name, a PROCEDURE's or
+ * ENTRY's parameters -- is resolved again, quietly, after the statement
+ * is lowered (so an implicit entry exists), and given to
+ * pli_ref_hook(sym, name as written, line, statement number), once an
+ * appearance, as PL/I (F)'s XREF lists them (A = A + 1 is two).  The
+ * Sym is NULL for what has none: SYSPRINT or SYSIN undeclared, a
+ * builtin undeclared.  A GET or PUT with no FILE or STRING refers to
+ * SYSIN or SYSPRINT, at its own line.  The statements in a statement come through
+ * w_stmt themselves; a DECLARE gives none. */
+#ifdef PLI_REF_HOOK
+static void pli_ref_hook(Sym *s, char *name, int line, int stno);
+
+static void ref_expr(Ast *e, int stno);
+
+static void ref_list(Ast *e, int stno) {
+    for (; e; e = e->next) ref_expr(e, stno);
+}
+
+static void ref_expr(Ast *e, int stno) {
+    Ast *c;
+    if (!e || e->k == E_NUM || e->k == E_STR || e->k == E_BSTR) return;
+    if (e->k == E_REF) {
+        Sym *s;
+        if (e->s && strcmp(e->s, "*") != 0) {
+            resolve_quiet = 1;
+            s = resolve(e);
+            resolve_quiet = 0;
+            pli_ref_hook(s, e->s, e->line, stno);
+        }
+        for (c = e; c; c = c->z) ref_list(c->args, stno);
+        ref_expr(e->cv, stno);
+        return;
+    }
+    ref_expr(e->x, stno);
+    ref_expr(e->y, stno);
+    ref_expr(e->z, stno);
+    ref_expr(e->rep, stno);
+    ref_expr(e->wh, stno);
+    ref_expr(e->un, stno);
+    ref_expr(e->cv, stno);
+    ref_list(e->args, stno);
+}
+
+static void ref_stmt(Ast *s) {
+    Ast *a;
+    switch (s->k) {
+    case S_PROC:
+        /* its parameters, in its own block */
+        for (a = s->args; a; a = a->next)
+            if (a->k == E_REF && a->s && s->blk) pli_ref_hook(blk_find(s->blk, a->s), a->s, a->line, s->stno);
+        return;
+    case S_ENTRY:
+        for (a = s->args; a; a = a->next)
+            if (a->k == E_REF && a->s) pli_ref_hook(lookup(cur_env, a->s), a->s, a->line, s->stno);
+        return;
+    case S_BEGIN: case S_DECL: case S_PACKAGE: case S_DEFAULT: case S_NULL:
+        return;
+    case S_IF:
+        ref_expr(s->x, s->stno);
+        return;
+    case S_SELECT:
+        ref_expr(s->x, s->stno);
+        for (a = s->body; a; a = a->next)
+            if (a->k == S_WHEN) ref_list(a->args, a->stno ? a->stno : s->stno);
+        return;
+    case S_ON: case S_SIGNAL: case S_REVERT:
+        /* the condition's file, or CONDITION's name; not the condition */
+        for (a = s->args; a; a = a->next) ref_expr(a->x, s->stno);
+        return;
+    default:
+        /* GET or PUT with neither FILE nor STRING: SYSIN's or
+         * SYSPRINT's, implied (G 8.5), a reference as F's XREF has it */
+        if ((s->k == S_PUT || s->k == S_GET) && !s->x && !s->cv) {
+            char *nm;
+            nm = s->k == S_PUT ? "SYSPRINT" : "SYSIN";
+            pli_ref_hook(lookup(cur_env, nm), nm, s->line, s->stno);
+        }
+        /* a DO's specification (further ones on els), and every other
+         * statement's operands; never a body */
+        ref_expr(s->x, s->stno);
+        ref_expr(s->y, s->stno);
+        ref_expr(s->z, s->stno);
+        ref_expr(s->rep, s->stno);
+        ref_expr(s->wh, s->stno);
+        ref_expr(s->un, s->stno);
+        ref_expr(s->cv, s->stno);
+        ref_list(s->args, s->stno);
+        if (s->k == S_DO) ref_list(s->els, s->stno);
+        return;
+    }
+}
+#endif
+
 static void w_stmt(Ast *s) {
     int on;
     int off;
@@ -4547,6 +4648,9 @@ static void w_stmt(Ast *s) {
     if (s->k == S_PROC || s->k == S_BEGIN || s->k == S_PACKAGE) st_on = st_off = 0;
     else { st_on = s->cpon; st_off = s->cpoff; }
     w_stmt2(s);
+#ifdef PLI_REF_HOOK
+    ref_stmt(s);
+#endif
     st_on = on;
     st_off = off;
 }

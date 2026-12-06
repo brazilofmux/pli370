@@ -1,0 +1,34 @@
+ /* PARM: ATR,XREF */
+ /* XREF: references from every kind of statement, held to PL/I (F)'s
+    (undeclared built-ins and the standard files among them) */
+ XR3: PROCEDURE OPTIONS(MAIN);
+    DCL (I, J, N) FIXED BINARY(31);
+    DCL 1 T, 2 A FIXED BINARY(31), 2 B FIXED BINARY(31);
+    DCL ST CHARACTER(20) VARYING;
+    DCL INF FILE RECORD INPUT;
+    DCL REC CHARACTER(80);
+    DCL EOF BIT(1) INIT('0'B);
+    ON ENDFILE(INF) EOF = '1'B;
+    ON ERROR BEGIN;
+       PUT SKIP LIST('ERROR', I);
+       GO TO DONE;
+    END;
+    N = 5;
+    DO I = 1 TO N BY 1;
+       IF I > 2 THEN T.A = I; ELSE T.B = I + J;
+    END;
+    DO WHILE(^EOF);
+       READ FILE(INF) INTO(REC);
+    END;
+    GET LIST(J);
+    ST = 'ABC';
+    N = LENGTH(ST);
+    CALL P(N, T.A);
+    IF N = 0 THEN GO TO DONE;
+    PUT SKIP LIST(N, SUBSTR(ST, 1, 2));
+ DONE: ;
+ P: PROCEDURE(X, Y);
+    DCL (X, Y) FIXED BINARY(31);
+    X = X + Y;
+ END P;
+ END XR3;

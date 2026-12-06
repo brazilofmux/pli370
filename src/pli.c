@@ -63,6 +63,7 @@ static void pli_exit(int n);
 #ifdef PLI_TARGET_S370
 #define PLI_MSG_HOOK
 #define PLI_STMT_HOOK
+#define PLI_REF_HOOK
 #endif
 #include "pli_parse.h"
 #include "pli_walk.h"

@@ -178,6 +178,8 @@ struct Sym {
     char *link;          /* SK_PROC, SC_STATIC: the name it links by */
     char *bad;           /* SK_PROC: an ENTRY declared with an attribute refused, why (when it is called) */
     int   s370opts;      /* SK_PROC: ENTRY OPTIONS(ASM ...), pli370's; 0 on SLOW-32 */
+    int   implicit;      /* declared implicitly (imp_declare, imp_entry): no
+                          * DECLARE of the program's */
     /* per function being lowered */
     int   addr;          /* HIR value of its address (-1: not yet) */
     int   lenv;          /* CHARACTER(*) parameter: HIR value of its length */
@@ -1915,6 +1917,11 @@ static void imp_declare(char *nm, int ctx, int line) {
     snprintf(m, sizeof(m), "%.60s is not declared: %s, as IBM's compilers declare it implicitly (G declares every name, App. D.5.2)", nm, what);
     pl_msg_at(line, "warning: ", m);
     env_stmt(imp_outer, s);
+    {
+        Sym *is;
+        is = blk_find(imp_outer, nm);
+        if (is) is->implicit = 1;
+    }
 }
 
 static void imp_list(Ast *n, Blk *b);

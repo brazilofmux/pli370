@@ -1592,6 +1592,10 @@ static void ambiguous(char *nm) {
  * an enclosing block, or a member of a structure declared there; each
  * later component a member, at any depth, of the last -- partial
  * qualification, which must name one member. */
+/* set while a reference is resolved again for a listing (ref_visit):
+ * the statement's own walk has said what was wrong with it */
+static int resolve_quiet;
+
 static Sym *resolve(Ast *r) {
     Sym *s;
     Blk *b;
@@ -1607,7 +1611,7 @@ static Sym *resolve(Ast *r) {
         f = NULL;
         for (t = b->syms; t; t = t->next)
             if (t->ty.k == TK_STRUCT) member_find(t, r->s, &cnt, &f);
-        if (cnt > 1) ambiguous(r->s);
+        if (cnt > 1 && !resolve_quiet) ambiguous(r->s);
         s = f;
     }
     if (!s) return NULL;
@@ -1617,7 +1621,7 @@ static Sym *resolve(Ast *r) {
         if (s->ty.k != TK_STRUCT) {
             char m[200];
             sprintf(m, "%s is no structure: .%s qualifies nothing", s->name, c->s);
-            w_error(m);
+            if (!resolve_quiet) w_error(m);
             return NULL;
         }
         cnt = 0;
@@ -1626,10 +1630,10 @@ static Sym *resolve(Ast *r) {
         if (!f) {
             char m[200];
             sprintf(m, "%s has no member %s", s->name, c->s);
-            w_error(m);
+            if (!resolve_quiet) w_error(m);
             return NULL;
         }
-        if (cnt > 1) ambiguous(c->s);
+        if (cnt > 1 && !resolve_quiet) ambiguous(c->s);
         s = f;
     }
     return s;

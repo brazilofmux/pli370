@@ -342,8 +342,7 @@ static void pli_lst_options(void) {
                  pl_strict ? ",--STRICT" : "");
     }
     pli_lst_put(2, b);
-    if (pli_opt_xref)
-        pli_lst_put(1, "(XREF'S STATEMENT NUMBERS ARE STILL TO COME: PLI370 ISSUE #3)");
+
 }
 
 /* --- ATR and XREF: PL/I (F)'s attribute and cross-reference table ----
@@ -363,6 +362,102 @@ typedef struct {
     char attrs[200];
     int half;           /* a halfword FIXED BINARY: ********* */
 } PliXrEnt;
+
+/* a listing to put a table in */
+static int pli_lst_want_xr(void) {
+#ifdef __MVS__
+    return 1;
+#else
+    return pli_lst != 0;
+#endif
+}
+
+/* XREF: each appearance pli reports (pli_ref_hook, pli_stmt.h), and
+ * the standard files used undeclared, which have no Sym */
+typedef struct { Sym *s; int stno; } PliXrRef;
+static PliXrRef *pli_xr_ref;
+static int pli_xr_nref;
+static int pli_xr_capref;
+static int pli_xr_sysprint;           /* SYSPRINT used undeclared: its entry's place, +1 */
+static int pli_xr_sysin;
+static Sym pli_xr_stdfile[2];         /* their stand-ins: SYSPRINT, SYSIN */
+static Sym *pli_xr_bif[256];          /* ... and the built-ins used undeclared */
+static int pli_xr_nbif;
+
+static void pli_xr_ref_add(Sym *s, int stno) {
+    if (pli_xr_nref >= pli_xr_capref) {
+        int nc;
+        PliXrRef *nr;
+        nc = pli_xr_capref ? pli_xr_capref * 2 : 1024;
+        nr = (PliXrRef *)realloc(pli_xr_ref, (size_t)nc * sizeof *nr);
+        if (!nr) return;
+        pli_xr_ref = nr;
+        pli_xr_capref = nc;
+    }
+    pli_xr_ref[pli_xr_nref].s = s;
+    pli_xr_ref[pli_xr_nref].stno = stno;
+    pli_xr_nref++;
+}
+
+/* pli's: a name written at statement stno.  A based variable's
+ * appearance is its pointer's too, as F lists them. */
+static void pli_ref_hook(Sym *s, char *name, int line, int stno) {
+    Sym *top;
+    (void)line;
+    if (!pli_opt_xref || !pli_lst_want_xr()) return;
+    if (!s) {
+        if (!name) return;
+        if (strcmp(name, "SYSPRINT") == 0) s = &pli_xr_stdfile[0];
+        else if (strcmp(name, "SYSIN") == 0) s = &pli_xr_stdfile[1];
+        else {
+            /* a built-in used undeclared: listed as F lists it, DCL NO. blank */
+            int k;
+            for (k = 0; k < pli_xr_nbif; k++)
+                if (strcmp(pli_xr_bif[k]->name, name) == 0) break;
+            if (k == pli_xr_nbif) {
+                Sym *b;
+                if (k >= (int)(sizeof pli_xr_bif / sizeof pli_xr_bif[0])) return;
+                b = (Sym *)calloc(1, sizeof *b);
+                if (!b) return;
+                b->name = name;
+                b->kind = SK_BUILTIN;
+                b->implicit = 1;
+                pli_xr_bif[pli_xr_nbif++] = b;
+            }
+            s = pli_xr_bif[k];
+        }
+    }
+    pli_xr_ref_add(s, stno);
+    for (top = s; top->parent; top = top->parent) ;
+    if (top->sc == SC_BASED && top->at && top->at->based && top->at->based->k == E_REF && top->at->based->s && top->blk) {
+        Sym *p;
+        p = lookup(top->blk, top->at->based->s);
+        if (p && p != s) pli_xr_ref_add(p, stno);
+    }
+}
+
+static int pli_xr_refcmp(const void *a, const void *b) {
+    const PliXrRef *x;
+    const PliXrRef *y;
+    x = (const PliXrRef *)a;
+    y = (const PliXrRef *)b;
+    if (x->s != y->s) return (size_t)x->s < (size_t)y->s ? -1 : 1;
+    return x->stno - y->stno;
+}
+
+/* the first of s's references, sorted, or -1 */
+static int pli_xr_reffind(Sym *s) {
+    int lo;
+    int hi;
+    lo = 0;
+    hi = pli_xr_nref;
+    while (lo < hi) {
+        int mid;
+        mid = (lo + hi) / 2;
+        if ((size_t)pli_xr_ref[mid].s < (size_t)s) lo = mid + 1; else hi = mid;
+    }
+    return lo < pli_xr_nref && pli_xr_ref[lo].s == s ? lo : -1;
+}
 
 static PliXrEnt *pli_xr;
 static int pli_xr_n;
@@ -491,6 +586,11 @@ static void pli_xr_add(Sym *s, Sym *top, const char *in) {
     char *b;
     Sym *m;
     if (!s->name || !(isalpha((unsigned char)s->name[0]) || strchr("$#@", s->name[0]))) return;
+    {
+        const char *c;
+        for (c = s->name; *c; c++)
+            if (!((*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr("$#@_", *c))) return;
+    }
     if (pli_xr_n >= pli_xr_cap) {
         int nc;
         PliXrEnt *nx;
@@ -504,7 +604,7 @@ static void pli_xr_add(Sym *s, Sym *top, const char *in) {
     memset(e, 0, sizeof *e);
     e->s = s;
     e->name = s->name;
-    e->dcl = pli_xr_stmt(s->line);
+    e->dcl = s->implicit || s == &pli_xr_stdfile[0] || s == &pli_xr_stdfile[1] ? 0 : pli_xr_stmt(s->line);
     b = e->attrs;
     if (s->kind == SK_VAR && !s->iscond && s->ndim > 0) {
         char d[80];
@@ -559,6 +659,9 @@ static void pli_xr_add(Sym *s, Sym *top, const char *in) {
         break;
     }
     case SK_BUILTIN:
+        /* one used undeclared is a built-in only in a clean compile:
+         * with errors it may be a name never declared (GO TO NOWHERE) */
+        if (s->implicit && pl_nerr > 0) break;
         pli_xr_cat(b, "GENERIC");
         pli_xr_cat(b, "BUILT-IN FUNCTION");
         break;
@@ -612,9 +715,20 @@ static void pli_xr_collect(void) {
     for (b = pl_outer; b; b = b == pl_outer ? blk_all : b->allnext) {
         Sym *s;
         for (s = b->syms; s; s = s->next) {
-            if (s->kind == SK_BUILTIN && s->line <= 0) continue;
+            if (s->kind == SK_BUILTIN && s->line <= 0) continue;     /* pli's own; F lists those used */
             pli_xr_add(s, s, 0);
         }
+    }
+    if (pli_xr_nref > 1) qsort(pli_xr_ref, (size_t)pli_xr_nref, sizeof *pli_xr_ref, pli_xr_refcmp);
+    {
+        int k;
+        static char *nm[2] = { "SYSPRINT", "SYSIN" };
+        for (k = 0; k < 2; k++) {
+            pli_xr_stdfile[k].name = nm[k];
+            pli_xr_stdfile[k].kind = SK_FILE;
+            if (pli_xr_reffind(&pli_xr_stdfile[k]) >= 0) pli_xr_add(&pli_xr_stdfile[k], &pli_xr_stdfile[k], 0);
+        }
+        for (k = 0; k < pli_xr_nbif; k++) pli_xr_add(pli_xr_bif[k], pli_xr_bif[k], 0);
     }
     if (pli_xr_n > 1) qsort(pli_xr, (size_t)pli_xr_n, sizeof *pli_xr, pli_xr_cmp);
 }
@@ -661,9 +775,13 @@ static long pli_xr_cnelem(Sym *s) {
     return n;
 }
 
+static char pli_xr_refs[60000];
+
 static void pli_xr_print(void) {
     char b[300];
+    char *refs;
     int i;
+    refs = pli_xr_refs;
     pli_xr_collect();
     if (pli_xr_n == 0) return;
     pli_lst_eject();
@@ -683,18 +801,27 @@ static void pli_xr_print(void) {
         if (e->dcl) { char d[16]; int n; n = snprintf(d, sizeof d, "%d", e->dcl); memcpy(b, d, (size_t)n); }
         if (e->half) memcpy(b + 6, "*********", 9);
         memcpy(b + 16, e->name, strlen(e->name) > 35 ? 35 : strlen(e->name));
-        if (pli_opt_atr) {
-            b[52] = 0;
-            {
-                int k;
-                for (k = 51; k >= 0 && b[k] == ' '; k--) b[k] = 0;
-            }
-            pli_xr_field(i == 0 ? 2 : 1, b, 52, e->attrs);
-        } else {
+        {
             int k;
+            b[52] = 0;
             for (k = 51; k >= 0 && b[k] == ' '; k--) b[k] = 0;
-            pli_lst_put(i == 0 ? 2 : 1, b);
         }
+        refs[0] = 0;
+        if (pli_opt_xref) {
+            int r;
+            int n;
+            r = pli_xr_reffind(e->s);
+            n = 0;
+            for (; r >= 0 && r < pli_xr_nref && pli_xr_ref[r].s == e->s; r++) {
+                if (n + 16 >= (int)sizeof pli_xr_refs) { strcpy(refs + n, ",..."); break; }
+                n += snprintf(refs + n, sizeof pli_xr_refs - (size_t)n, n ? ",%d" : "%d", pli_xr_ref[r].stno);
+            }
+        }
+        if (pli_opt_atr) {
+            pli_xr_field(i == 0 ? 2 : 1, b, 52, e->attrs);
+            if (refs[0]) { b[0] = 0; pli_xr_field(0, b, 52, refs); }
+        } else if (refs[0]) pli_xr_field(i == 0 ? 2 : 1, b, 52, refs);
+        else pli_lst_put(i == 0 ? 2 : 1, b);
     }
     pli_lst_sub = 0;
     /* the aggregate-length table: major structures and arrays not in

@@ -3,7 +3,6 @@
 0PLI370 OPTIONS SPECIFIED ARE AS FOLLOWS--
 0     XREF,LINECNT=40
 -*OPTIONS IN EFFECT*     SOURCE,NOATR,XREF,NOLIST,LINECNT=040,SORMGIN=(002,072),FLAGW
-0(XREF'S STATEMENT NUMBERS ARE STILL TO COME: PLI370 ISSUE #3)
 1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    2
  
    STMT   LINE
@@ -28,9 +27,11 @@
  
                                                      CROSS-REFERENCE TABLE
 -DCL NO.         IDENTIFIER                          REFERENCES
--2               I
-03     ********* J
+-2               I                                   4
+0      ********* J                                   3
 01               LST1
+0                NOWHERE                             7
+0                SYSPRINT                            5,6
 -*STATISTICS*     SOURCE RECORDS =       13,PROG TEXT STMNTS =        8
 1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    4
  

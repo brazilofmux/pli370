@@ -901,7 +901,8 @@ static PVal pp_cmp(PPCtx *x) {
     }
 }
 
-static PVal pv_logic(PVal a, PVal b, int and) {
+/* op 1 is &, 0 is |, 2 is exclusive or (infix ^, as in a statement) */
+static PVal pv_logic(PVal a, PVal b, int op) {
     PVal r;
     int n;
     int i;
@@ -913,9 +914,11 @@ static PVal pv_logic(PVal a, PVal b, int and) {
     for (i = 0; i < n; i++) {
         int x;
         int y;
+        int z;
         x = i < a.n && a.s[i] == '1';
         y = i < b.n && b.s[i] == '1';
-        r.s[i] = (char)((and ? x && y : x || y) ? '1' : '0');
+        z = op == 2 ? x != y : op ? x && y : x || y;
+        r.s[i] = (char)(z ? '1' : '0');
     }
     r.s[n] = 0;
     r.n = n;
@@ -933,14 +936,17 @@ static PVal pp_and(PPCtx *x) {
     }
 }
 
+/* | and infix ^, one precedence.  A ^ before a term is prefix, in pp_prefix. */
 static PVal pp_expr(PPCtx *x) {
     PVal a;
     a = pp_and(x);
     for (;;) {
         PPCur save;
+        int k;
         save = x->cur;
-        if (pt_next(&x->cur) != T_OR) { x->cur = save; return a; }
-        a = pv_logic(a, pp_and(x), 0);
+        k = pt_next(&x->cur);
+        if (k != T_OR && k != T_NOT) { x->cur = save; return a; }
+        a = pv_logic(a, pp_and(x), k == T_NOT ? 2 : 0);
     }
 }
 

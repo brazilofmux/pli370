@@ -534,7 +534,7 @@ static Val flt_math(int fn, Val x, Val *y, PTy rt) {
         if (y) a = flt_wide(*y, &hi);
         else { Val z; z = flt_const(0.0, ty_flt(TK_FLTBIN, N_FLTBIN)); a = z.v; hi = z.vhi; }
         push_dbl(args, tags, &na, a, hi);
-        args[na] = iconst(pl_rtline(wl_line)); tags[na] = 0; na = na + 1;
+        args[na] = iconst(hw_cond_line()); tags[na] = 0; na = na + 1;
         lo = call_t("pli_math", na, args, tags, &hi);
     }
     /* OVERFLOW and UNDERFLOW of the result in its own precision; EXP

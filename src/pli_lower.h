@@ -226,6 +226,21 @@ static int cond_enabled(int k) {
     return k != C_SIZE && k != C_SUBSCRIPTRANGE && k != C_STRINGRANGE && k != C_STRINGSIZE;
 }
 
+/* The line a software raiser of a hardware condition is told.  Decimal
+ * division, MOD and the math built-ins do not go through the SPIE exit,
+ * so the statement's prefix travels in the line: bit 24 NOOVERFLOW,
+ * 25 NOUNDERFLOW, 26 NOZERODIVIDE.  The line itself is the low 24 bits. */
+static int hw_cond_line(void) {
+    int line;
+    line = pl_rtline(wl_line);
+#ifdef PLI_HW_CONDITIONS
+    if (!cond_enabled(C_OVERFLOW)) line |= 1 << 24;
+    if (!cond_enabled(C_UNDERFLOW)) line |= 1 << 25;
+    if (!cond_enabled(C_ZERODIVIDE)) line |= 1 << 26;
+#endif
+    return line;
+}
+
 /* STRINGSIZE (beyond G): a string of slen characters or bits assigned
  * to a target whose maximum is dlen, the rest cut after the ON-unit */
 static void raise_if(int cond, int k, int c);
@@ -573,6 +588,32 @@ static int elem_off(Sym *s, int idx) {
     return off;
 }
 
+/* Digits of a BIT INITIAL's arithmetic source, the way to_bits measures
+ * a FIXED DECIMAL value (one digit is four bits).  0 when the
+ * expression's precision is not here: a named constant. */
+static int bit_init_prec(Ast *e) {
+    int p;
+    int q;
+    if (!e) return 0;
+    if (e->k == E_NUM) {
+        char *c;
+        p = 0;
+        for (c = e->s; *c; c++) if (*c >= '0' && *c <= '9') p = p + 1;
+        if (p > N_FIXDEC) p = N_FIXDEC;
+        return p;
+    }
+    if (e->k == E_UN && (e->op == T_PLUS || e->op == T_MINUS)) return bit_init_prec(e->x);
+    if (e->k == E_BIN && (e->op == T_PLUS || e->op == T_MINUS || e->op == T_STAR)) {
+        p = bit_init_prec(e->x);
+        q = bit_init_prec(e->y);
+        if (p < 1 || q < 1) return 0;
+        p = e->op == T_STAR ? p + q + 1 : (p > q ? p : q) + 1;
+        if (p > N_FIXDEC) p = N_FIXDEC;
+        return p;
+    }
+    return 0;
+}
+
 static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
     int base;
     int sz;
@@ -601,8 +642,31 @@ static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
             pl_error_at(item->line, "STATIC INITIAL takes constants");
             return;
         }
-        if (s->ty.k == TK_BIT) ps_ginit_pool[base] = (unsigned char)(v ? 0x80 : 0);
-        else image_int(ps_ginit_pool + base, (unsigned)v, sz);
+        if (s->ty.k == TK_BIT) {
+            /* |v| in the converted length, high bit leftmost, as
+             * pli_int2bit; the target keeps its leftmost bits */
+            int p;
+            int n;
+            int i;
+            unsigned u;
+            p = bit_init_prec(item);
+            if (p < 1) {
+                u = v < 0 ? 0u - (unsigned)v : (unsigned)v;
+                p = 1;
+                while (u >= 10u) { u = u / 10u; p = p + 1; }
+                if (p > N_FIXDEC) p = N_FIXDEC;
+            }
+            n = dig_dec2bin(p);
+            if (n > N_FIXBIN) n = N_FIXBIN;
+            if (n < 1) n = 1;
+            for (i = 0; i < sz; i++) ps_ginit_pool[base + i] = 0;
+            u = v < 0 ? 0u - (unsigned)v : (unsigned)v;
+            for (i = n - 1; i >= 0; i--) {
+                if ((u & 1) && i < s->ty.len)
+                    ps_ginit_pool[base + (i >> 3)] |= (unsigned char)(0x80 >> (i & 7));
+                u = u >> 1;
+            }
+        } else image_int(ps_ginit_pool + base, (unsigned)v, sz);
     } else if (s->ty.k == TK_FLTBIN || s->ty.k == TK_FLTDEC) {
         double d;
         int neg;
@@ -1472,7 +1536,7 @@ static Val dec_op(int op, PTy rt, Val a, Val *b, int bd) {
     args[4] = ddesc(a.t);
     args[5] = b ? dec_addr(b) : iconst(0);
     args[6] = b ? ddesc(b->t) : iconst(bd);
-    args[7] = iconst(pl_rtline(wl_line));
+    args[7] = iconst(hw_cond_line());
     call_n("pli_dec", 8, args);
     return r;
 }

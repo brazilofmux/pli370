@@ -168,12 +168,15 @@ static int pli_s370_isochar(int code) {
  * front end makes.  The C entry, `main', is static.  An entry's stub
  * (pli's ENTRY statement: the procedure's name and each entry's, each
  * calling NAME.body) is as its procedure is: COUNTDN calling itself
- * through its stub in a RECURSIVE procedure is that stub active twice. */
+ * through its stub in a RECURSIVE procedure is that stub active twice.
+ * A thunk for an entry passed as an argument has no body of its own
+ * (pu_ebody is null); thunk_for left the procedure in pu_ast. */
 static int s370_front_dynamic(Node *fn) {
     Ast *p;
     if (fn->unit < 0 || fn->unit >= MAX_UNIT) return 0;
+    p = NULL;
     if (fn->unit >= pu_n) p = pu_ebody[fn->unit];
-    else p = pu_ast[fn->unit];
+    if (!p) p = pu_ast[fn->unit];
     return p && (p->flags & F_RECURSIVE) != 0;
 }
 
@@ -243,6 +246,25 @@ static void pli_s370_options(Attr *a) {
     a->s370opts |= o;
 }
 
+/* A VARYING value's characters are at x.v, its length in x.len.  A
+ * concatenation or STRING has no length prefix before them, and an
+ * ASSEMBLER entry is given the prefix's address, so the value is
+ * moved into a dummy that has one.  A variable's own storage is the
+ * prefix already (ref_addr) and does not come here. */
+static int asm_varying(Val x) {
+    int t;
+    int max;
+    if (x.t.len >= 0) {
+        t = frame_alloc(2 + x.t.len, 2);
+        max = iconst(x.t.len);
+    } else {
+        max = x.len;
+        t = dyn_alloc(bin(HI_ADD, x.len, iconst(2)));
+    }
+    call4("pli_vmove", t, max, x.v, x.len);
+    return t;
+}
+
 /* an argument with no descriptor (or a null one): a variable's own
  * storage, else a dummy of the expression's own type */
 static int s370_asm_arg_any(Ast *a) {
@@ -261,6 +283,7 @@ static int s370_asm_arg_any(Ast *a) {
     }
     x = ex(a);
     wl_line = a->line;
+    if (x.t.k == TK_CHAR && x.t.var) return asm_varying(x);
     if (x.t.k == TK_CHAR && x.t.len < 0) return x.v;     /* a temporary already */
     if (x.t.k == TK_BIT) x = bit_mem(x);
     if (x.t.k == TK_BIT && x.t.len < 0) {
@@ -299,6 +322,9 @@ static int s370_asm_arg(Ast *a, Sym *ps) {
     wl_line = a->line;
     if (ps->ty.len < 0 && ps->ty.k == TK_CHAR) {
         if (x.t.k != TK_CHAR) x = to_char_val(x);
+        /* a non-varying value into a VARYING descriptor gets a prefix */
+        if (ps->ty.var && !x.t.var) x.t.var = 1;
+        if (x.t.var) return asm_varying(x);
         return x.v;
     }
     if (ps->ty.len < 0 && ps->ty.k == TK_BIT) {

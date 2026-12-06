@@ -414,8 +414,11 @@ static char *s370_gname(char *name) {
 /* pli370: two 16-byte packed decimal work fields (s370_dec_inline) */
 #define S370_HDR_DWRK   184
 /* pli370: the line of the statement being run, where it can raise a
- * condition in hardware (HI_LINE; runtime/plispie.asm reads it) */
+ * condition in hardware (HI_LINE; runtime/plispie.asm reads it), and
+ * the conditions that statement has disabled.  Zero bits are enabled,
+ * the default.  Bits 3, 5 and 6 are OVERFLOW, UNDERFLOW, ZERODIVIDE. */
 #define S370_HDR_LINE   216
+#define S370_HDR_CDIS   220
 #define S370_HDR_SIZE   224
 /* pli370: the PL/I stack's size, carved from the C stack at the
  * program's start (the C entry, `main') */
@@ -1562,6 +1565,17 @@ static void s370_shift(int i, char *op, int d) {
     }
 }
 
+/* R1 is this operand's index: "(1," or "(1)", not "(10" or "(15)". */
+static int s370_idx_r1(char *m) {
+    char *p;
+    p = m;
+    while (*p) {
+        if (*p == '(' && p[1] == '1' && (p[2] == ',' || p[2] == ')')) return 1;
+        p = p + 1;
+    }
+    return 0;
+}
+
 /* Multiply and divide through the R0/R1 pair. */
 static void s370_muldiv(int i, int d) {
     int k;
@@ -1580,12 +1594,19 @@ static void s370_muldiv(int i, int d) {
         return;
     }
     /* The second operand first: forming a storage operand may reload
-     * an index into R1, which the pair is about to use. */
+     * an index into R1, which the pair is about to use.  The address
+     * is taken into R15 while that index is still there.  LA does not
+     * clear the scratch cache (s370_writes_r1 skips every B). */
     have_mem = 0;
     r2 = -1;
     if (ra_reg[s2] >= 0) r2 = ra_reg[s2];
     else if (s370_imem(s2, mem)) have_mem = 1;
     else r2 = s370_gpr(s2, 15);
+    if (have_mem && s370_idx_r1(mem)) {
+        f_reset(); f_s("15,"); f_s(mem); asm_ins("LA", s370_line, 4);
+        s370_scache[15] = -1;
+        strcpy(mem, "0(,15)");
+    }
     /* M multiplies the odd register of the pair; D divides the pair,
      * so the dividend goes in R0 and SRDA spreads it over R0:R1 */
     if (k == HI_MUL) s370_load_into(1, s1);
@@ -2272,8 +2293,8 @@ static int s370_dec_same(int ca, int la, int cb, int lb) {
  * scale, the temporary at least X's precision, and Y is apart from X.
  * Where AP leaves no overflow, the sum fits X's field, and the two
  * steps would have stored just those digits: unless the field holds
- * a digit more than the temporary's precision (an even precision's
- * spare half-byte), which a TM tests.  X is copied (MVC, to the second
+ * a digit more than X's precision (an even precision's spare
+ * half-byte), which a TM tests.  X is copied (MVC, to the second
  * work field) first, so that otherwise it is put back and the two
  * calls go as they would have: the operation's, which may raise
  * FIXEDOVERFLOW, and the move's.  i the operation, j the move. */
@@ -2338,7 +2359,9 @@ static int s370_dec_acc(int i) {
         f_reset(); f_s(s370_hdr(S370_HDR_DWRK + 16)); f_c('('); f_n(lx); f_s("),"); s370_dec_a(0); asm_ins("MVC", s370_line, 6);
         f_reset(); s370_dec_f(0, lx); f_c(','); s370_dec_f(2, lb); asm_ins(op == S370_DOP_ADD ? "AP" : "SP", s370_line, 6);
         s370_scache_clear();
-        if (2 * lx - 1 > (rd & 255)) {
+        /* an even precision's field holds one more digit than the
+         * target keeps; that spare is the target's, not the temporary's */
+        if (2 * lx - 1 > (mrd & 255)) {
             s370_branch(1, lov);
             f_reset(); s370_dec_a(0); f_s(",X'F0'"); asm_ins("TM", s370_line, 4);
             s370_branch(8, ldone);
@@ -3231,8 +3254,15 @@ static void s370_inst(int i) {
         return;
     }
     if (k == HI_LINE) {      /* pli370: the statement's line, in the header */
+        int mask;
         if (s370_line_quiet[i]) return;
+        /* src2 is -(mask+2).  -1, an older unit's, disables nothing.
+         * A nonnegative src2 would be an instruction index. */
+        mask = 0;
+        if (h_src2[i] < -1) mask = -h_src2[i] - 2;
         f_reset(); f_s(s370_hdr(S370_HDR_LINE)); f_s("(4),"); f_s(s370_pool_f(h_val[i]));
+        asm_ins("MVC", s370_line, 6);
+        f_reset(); f_s(s370_hdr(S370_HDR_CDIS)); f_s("(4),"); f_s(s370_pool_f(mask));
         asm_ins("MVC", s370_line, 6);
         return;
     }
@@ -3649,7 +3679,7 @@ static void s370_emit_area(void) {
     asm_stmt("", "DS", "2F");                        /* 176: DTOP, DFLR (pli370) */
     asm_stmt("", "DS", "4D");                        /* 184: DWRK, two packed work fields (pli370) */
     asm_stmt("", "DC", "F'0'");                      /* 216: LINE (pli370) */
-    asm_stmt("", "DS", "F");
+    asm_stmt("", "DC", "F'0'");                      /* 220: conditions disabled (pli370) */
     off = S370_HDR_SIZE;
     /* near objects, in layout order */
     i = 0;

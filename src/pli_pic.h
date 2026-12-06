@@ -157,7 +157,7 @@ static int pic_parse(Pic *pc, const char *s, int n) {
         pc->nc += 1;
         if (c == '9') pc->hasnine = 1;
         if (c == '*') pc->hasstar = 1;
-        if (c == 'S' || c == '+' || c == '-' || c == '(') pc->signed_ = 1;
+        if (c == 'S' || c == '+' || c == '-' || c == '(' || c == ')') pc->signed_ = 1;
         /* digit positions: 9 Z *, a drifting character after its first,
          * and > (a drifting insertion string's) */
         if (c == '9' || c == 'Z' || c == '*' || c == '>' ||

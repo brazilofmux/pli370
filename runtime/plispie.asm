@@ -19,10 +19,14 @@
 * (word 76 of the interrupted save area), copies PEND into it, finds
 * the statement's line in the latest PL/I save area on the chain (its
 * mark X'D7D3C9F3', its line at 216: backend/hir_codegen_s370.h), and
-* calls pli_raise(cond, oncode, line, 0, 0).  If that returns -- an
-* ON-unit for UNDERFLOW may -- TRAMP divides by zero on purpose: the
-* exit knows that address, and resumes the interrupted program from
-* the area, every register as it was, after the instruction.
+* calls pli_raise(cond, oncode, line, 0, 0).  A statement's prefix can
+* disable that condition: the frame's word at 220, and bits 3, 5 and 6
+* of its low byte are OVERFLOW, UNDERFLOW and ZERODIVIDE.  When the bit
+* is on, the result stays the fixup's and pli_raise is not called.  If
+* pli_raise returns -- an ON-unit for UNDERFLOW may -- TRAMP divides by
+* zero on purpose: the exit knows that address, and resumes the
+* interrupted program from the area, every register as it was, after
+* the instruction.
 *
 * The exit is not reentrant: an interrupt in it abends.  TRAMP is, its
 * state on the C stack until it has copied PEND.
@@ -165,7 +169,22 @@ WLOOP    CLC   0(4,7),MARK
          LTR   7,7
          BNZ   WLOOP
          B     WDONE
-WFOUND   L     6,216(,7)
+WFOUND   L     6,216(,7)             the line
+         L     5,ASTATE+PCONDO(13)   the condition
+         C     5,=F'3'               OVERFLOW, bit 3
+         BE    WOF
+         C     5,=F'5'               UNDERFLOW, bit 5
+         BE    WUF
+         C     5,=F'6'               ZERODIVIDE, bit 6
+         BNE   WDONE
+         TM    223(7),X'40'
+         BO    WSKIP
+         B     WDONE
+WOF      TM    223(7),X'08'
+         BO    WSKIP
+         B     WDONE
+WUF      TM    223(7),X'20'
+         BO    WSKIP
 WDONE    MVC   APL(4,13),ASTATE+PCONDO(13)   cond
          MVC   APL+4(4,13),ASTATE+PONCO(13)  oncode
          ST    6,APL+8(,13)          line
@@ -173,8 +192,9 @@ WDONE    MVC   APL(4,13),ASTATE+PCONDO(13)   cond
          LA    1,APL(,13)
          L     15,=V(PLIRAISE)
          BALR  14,15
-* pli_raise returned: the program goes on after the instruction
-         LD    0,ASTATE+PF0O(,13)
+* pli_raise returned, or the condition was disabled: the program goes
+* on after the instruction, with the fixup's result
+WSKIP    LD    0,ASTATE+PF0O(,13)
          LD    2,ASTATE+PF0O+8(,13)
          LD    4,ASTATE+PF0O+16(,13)
          LD    6,ASTATE+PF0O+24(,13)

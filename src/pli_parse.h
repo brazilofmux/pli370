@@ -422,7 +422,8 @@ static void pl_strrep(void) {
             k = atol(tk_s[i + 1]);
             len = tk_len[i + 3];
             if (pl_strict) pl_error_at(tk_line[i], "a string repetition factor, (n)'...', is IBM's, not Subset G: an iteration factor before a string is (n)('...') (G CH52)");
-            if (k * len > 32767) { pl_error_at(tk_line[i], "a string repetition factor makes more than 32767 characters"); k = 0; }
+            /* k * len overflows a signed multiplication before the compare */
+            if (k < 0 || (len > 0 && k > 32767 / len)) { pl_error_at(tk_line[i], "a string repetition factor makes more than 32767 characters"); k = 0; }
             s = malloc((size_t)(k * len) + 1);
             if (!s) { fdputs("pli: out of memory\n", 2); exit(1); }
             for (j = 0; j < k; j++) memcpy(s + j * len, tk_s[i + 3], (size_t)len);
@@ -2273,6 +2274,7 @@ static Ast *p_stmt(void) {
         adv();
         s = new_ast(S_SELECT, line);
         s->lbl = lbl; s->nlbl = nlbl;
+        s->cpon = cpon; s->cpoff = cpoff;
         return p_select(s);
     } else if (is_kw("IF")) {
         adv();

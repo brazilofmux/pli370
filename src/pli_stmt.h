@@ -4572,8 +4572,17 @@ static void w_labels(Ast *s) {
     }
 #ifdef PLI_HW_CONDITIONS
     /* the statement's line in the frame, for a program interrupt's
-     * condition to report (pli370's back end: HI_LINE) */
-    if (cur_live && s->k != S_PROC && s->k != S_DECL && s->k != S_DEFAULT) hi_emit(HI_LINE, TY_INT, -1, -1, s->line, NULL);
+     * condition to report (pli370's back end: HI_LINE), and the
+     * OVERFLOW, UNDERFLOW and ZERODIVIDE bits this statement has off.
+     * The mask is -(mask+2) in src2: src1 is an instruction index. */
+    if (cur_live && s->k != S_PROC && s->k != S_DECL && s->k != S_DEFAULT) {
+        int mask;
+        mask = 0;
+        if (!cond_enabled(C_OVERFLOW)) mask |= 1 << C_OVERFLOW;
+        if (!cond_enabled(C_UNDERFLOW)) mask |= 1 << C_UNDERFLOW;
+        if (!cond_enabled(C_ZERODIVIDE)) mask |= 1 << C_ZERODIVIDE;
+        hi_emit(HI_LINE, TY_INT, -1, mask ? -(mask + 2) : -1, s->line, NULL);
+    }
 #endif
 }
 

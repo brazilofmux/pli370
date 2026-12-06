@@ -1568,7 +1568,10 @@ static void mag_divmod(Dec *quo, Dec *rem, const Dec *a, const Dec *b) {
 static void dec_div(Dec *r, Dec a, Dec b, int rq, int line) {
     int e;
     Dec rem;
-    if (b.n == 0) pli_raise(C_ZERODIVIDE, 320, line, NULL, NULL);
+    if (b.n == 0) {
+        if (line & (1 << 26)) { r->n = 0; r->neg = 0; r->q = rq; return; }
+        pli_raise(C_ZERODIVIDE, 320, line & 0xFFFFFF, NULL, NULL);
+    }
     /* value = (A / 10^qa) / (B / 10^qb); r = trunc(A * 10^(rq+qb-qa) / B) */
     e = rq + b.q - a.q;
     a.q = 0;
@@ -1586,7 +1589,10 @@ static void dec_mod(Dec *r, Dec u, Dec w, int line) {
     Dec rem;
     Dec a;
     Dec b;
-    if (w.n == 0) pli_raise(C_ZERODIVIDE, 320, line, NULL, NULL);
+    if (w.n == 0) {
+        if (line & (1 << 26)) { r->n = 0; r->neg = 0; r->q = 0; return; }
+        pli_raise(C_ZERODIVIDE, 320, line & 0xFFFFFF, NULL, NULL);
+    }
     dec_align(&u, &w);
     a = u; b = w;
     a.q = 0; b.q = 0;
@@ -1689,7 +1695,7 @@ void pli_dec(int op, unsigned char *r, int rd, const unsigned char *a, int ad,
         t = z;
         dec_rescale(&t, (rd >> 8) & 255);
         dec_trim(&t);
-        if (t.n > (rd & 255)) pli_raise(C_FIXEDOVERFLOW, 310, line, NULL, "a decimal result past its precision");
+        if (t.n > (rd & 255)) pli_raise(C_FIXEDOVERFLOW, 310, line & 0xFFFFFF, NULL, "a decimal result past its precision");
     }
     dec_pack(r, rd, &z);
 }
@@ -1936,6 +1942,9 @@ static void hfp_norm(double *x, int *e) {
 
 static double pli_math_hfp(int fn, double x, double y, int line) {
     double r;
+    int hw;
+    hw = line;
+    line &= 0xFFFFFF;   /* 24 NOOVERFLOW, 25 NOUNDERFLOW, 26 NOZERODIVIDE */
     switch (fn) {
     case MF_SQRT:  if (x < 0) pli_raise(C_ERROR, 1501, line, NULL, "SQRT of a negative value"); return sqrt(x);
     case MF_EXP:   return exp(x);
@@ -1950,8 +1959,8 @@ static double pli_math_hfp(int fn, double x, double y, int line) {
         int e;
         if (x == 0) return 0;
         hfp_norm(&x, &e);
-        if (y > 63) { pli_raise(3, 300, line, 0, 0); return x; }         /* OVERFLOW */
-        if (y < -64) { pli_raise(5, 330, line, 0, 0); return 0; }        /* UNDERFLOW */
+        if (y > 63) { if (!(hw & (1 << 24))) pli_raise(3, 300, line, 0, 0); return x; }  /* OVERFLOW */
+        if (y < -64) { if (!(hw & (1 << 25))) pli_raise(5, 330, line, 0, 0); return 0; } /* UNDERFLOW */
         u.d = x;
         u.w[0] = (u.w[0] & 0x80FFFFFFu) | ((unsigned int)((int)y + 64) << 24);
         return u.d;
@@ -2012,7 +2021,10 @@ static double pli_math_hfp(int fn, double x, double y, int line) {
         }
     }
     case MF_MOD:   /* u - w*floor(u/w) (G 9.5.4.49) */
-        if (y == 0) pli_raise(C_ZERODIVIDE, 320, line, NULL, NULL);
+        if (y == 0) {
+            if (hw & (1 << 26)) return 0;   /* NOZERODIVIDE */
+            pli_raise(C_ZERODIVIDE, 320, line, NULL, NULL);
+        }
         return x - y * floor(x / y);
     case MF_MAX:   return x > y ? x : y;
     case MF_MIN:   return x < y ? x : y;
@@ -4438,12 +4450,13 @@ static void isam_write(struct pli_file *f, const char *src, int n, const char *k
         if (!isam_fill(f, c->wbuf + (IS_BLOCKED(c) ? 0 : c->keylen), src, n, k, kn, line)) return;
         if (!IS_BLOCKED(c)) memcpy(c->wbuf, c->kbuf, (size_t)c->keylen);
         r = isam_put(c, c->wbuf);
-        /* out of sequence with the last key's own: a duplicate, as
-         * the ISAM Interface Program reports one on a KSDS */
-        if (r == 0x10080 && c->loaded && memcmp(c->kbuf, c->lastk, (size_t)c->keylen) == 0) r = 0x10040;
+        /* DCBEXCD1 is the high byte of the halfword above X'10000':
+         * sequence X'80' is 0x18000, duplicate X'40' is 0x14000.
+         * A key equal to the last is a duplicate. */
+        if (r == 0x18000 && c->loaded && memcmp(c->kbuf, c->lastk, (size_t)c->keylen) == 0) r = 0x14000;
         if (r == 0) { memcpy(c->lastk, c->kbuf, (size_t)c->keylen); c->loaded = 1; }
-        if (r == 0x10080) { raise_io_key(f, IO_KEY, 53, line, k, kn, "the key is not after the last one"); return; }
-        if (r == 0x10040) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
+        if (r == 0x18000) { raise_io_key(f, IO_KEY, 53, line, k, kn, "the key is not after the last one"); return; }
+        if (r == 0x14000) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
     } else if (c->mode == 5) {
         /* WRITE KN: the record after 16 bytes BISAM keeps */
         if (!isam_fill(f, c->wbuf + 16, src, n, k, kn, line)) return;
@@ -5232,14 +5245,18 @@ char *pli_onkey(int *n) {
 }
 
 
-/* the math built-ins, their result's range tested (runtime/port.py) */
+/* the math built-ins, their result's range tested (runtime/port.py).
+ * The line's high bits are the statement's NOOVERFLOW and NOUNDERFLOW. */
 double pli_math(int fn, double x, double y, int line) {
     union { double d; unsigned int w[2]; } r;
+    int ln;
+    ln = line & 0xFFFFFF;
     r.d = pli_math_hfp(fn, x, y, line);
-    if ((r.w[0] & 0x7FFFFFFFu) == 0x7FFFFFFFu && r.w[1] == 0xFFFFFFFFu)
-        pli_raise(3, 300, line, 0, 0);          /* OVERFLOW */
-    else if (fn == MF_EXP && r.d == 0.0)
-        pli_raise(5, 330, line, 0, 0);          /* UNDERFLOW */
+    if ((r.w[0] & 0x7FFFFFFFu) == 0x7FFFFFFFu && r.w[1] == 0xFFFFFFFFu) {
+        if (!(line & (1 << 24))) pli_raise(3, 300, ln, 0, 0);   /* OVERFLOW */
+    } else if (fn == MF_EXP && r.d == 0.0) {
+        if (!(line & (1 << 25))) pli_raise(5, 330, ln, 0, 0);   /* UNDERFLOW */
+    }
     return r.d;
 }
 

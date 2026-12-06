@@ -1,0 +1,5 @@
+ /* EXPECT: makes more than 32767 characters */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL C CHAR(10) VARYING;
+    C = (1073741824)'AB';
+ END R;

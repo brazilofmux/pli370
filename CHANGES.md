@@ -21,6 +21,14 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
   remainder of zero.
 - **A multiply or divide by an indexed operand** took its address
   after the register pair, which overwrote an index in R1, was loaded.
+- **An even precision's spare digit, as PL/I (F) has it.**  FIXED
+  DECIMAL(2) is two bytes, room for three digits; with SIZE disabled
+  50 + 50 leaves X'100C' there, as F's code does, and the run time's
+  conversions now read that digit back as a move does, so the value
+  prints 100, not 0 (`tests/s370/decspare.pli`, held to PL/I (F)).
+- **STATIC BIT INITIAL** from an arithmetic constant converts it as
+  an assignment does, not as `'1'B` for any value but 0; a condition
+  prefix on SELECT holds; a picture's `)` needs its `(`.
 - A RECURSIVE procedure passed as an entry argument gets its dynamic
   frame; a VARYING value passed to an ASSEMBLER entry gets its length
   prefix; a statement from `%INCLUDE` text reports its own line when

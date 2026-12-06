@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `379689b8` on 2026-12-05: its milestones P2
+the SLOW-32 tree's commit `21c570e8` on 2026-12-06: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -202,8 +202,17 @@ stack top (CBT269/ADVNTOPT), and a structure member as an argument
 passed by reference.  Labels and line numbers now come first in
 every labelled statement, so 67 tests' assembler moved; all run as
 before.  `refuse/eventwt` is SLOW-32's alone here (`tests/refuse.sh`).
+At `21c570e8` (2026-12-06), fixes a review made on this side and sent
+back: a statement's NOOVERFLOW, NOUNDERFLOW and NOZERODIVIDE ride in
+the high byte of the line the run time and HI_LINE are given
+(`hw_cond_line`; PLI_HW_CONDITIONS alone), a prefix on SELECT is
+kept, a repetition factor's overflow is caught before the multiply,
+and STATIC BIT INITIAL converts its constant as an assignment would;
+pli also made a picture's `)` a pair with `(`, and bounded the
+preprocessor's output.  `p10/bitinit`, `bitineg`, `selpfx` and four
+refusals came with it.  No new run-time entries.
 `ref/slow32/libpli.c`, the run time's reference, is at `ccc1710f`
-(unchanged at `379689b8`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
+(unchanged at `21c570e8`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
 (CONTROLLED, FIXED BINARY(p,q)); before it at `99d6a8b4`
 (P10's first entries); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
 `card_load`); before it at `37c68781`
@@ -312,14 +321,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-For now six files are not: `src/pli_float.h`, `pli_lower.h`,
-`pli_parse.h`, `pli_pic.h`, `pli_pp.h` and `pli_stmt.h` carry fixes a
-review made here (disabled hardware conditions, a prefix on SELECT, a
-repetition factor's overflow, STATIC BIT INITIAL, a picture's `)`,
-the preprocessor's infix `^`), sent to pli to take or change.  The
-next pull replaces them with pli's, and the table below holds again.
-
-The copied front end is byte-identical to its original at `379689b8`,
+The copied front end is byte-identical to its original at `21c570e8`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -330,12 +332,12 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 a23062c0bc7574e652982d8f709b36524de8b4a41aa683bf836b9c0b2aadb7ef  src/pli_lexer_gen.c
 ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.rl
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
-9931f46cb084b97f38097f3d2d0bfdbfe654d524f5b82f0dd5a4c150f37a8aa5  src/pli_float.h
-6a41586367bbbe91b6ef9ebf93166231ae83c114c13b9717d9cddb43f1d0617c  src/pli_pic.h
-b0afdfb486bed0ef1d800f7b0b1d3a8da52356b83c5fe8b8a0784aa5388b2a47  src/pli_lower.h
-ab3c160fc87d9073f9cd6d4c64b965f57da912a4bb27a7b20b9684d8e2590469  src/pli_parse.h
-f83f5c36c9cd3d19cffb7ed303def8763309e4ec26f4a89c9f6117b1e30cb167  src/pli_pp.h
-d0d0fd372f86f31b32620b2d4fc3b7ccfe70e27931a878567b62a1edca45da8a  src/pli_stmt.h
+b630e0563bb4924da033f38c789c37dedddbb0fd953ae254530223ee2fb8b8a7  src/pli_float.h
+6c2a8aa7c355e9cce73829d844be400092a7eb3fef428dfdcb3dba4b9dd1da2c  src/pli_pic.h
+c48ac5c565c4da8e9100010c0c8d8439d8b36889dad8af95148b9a7918fbe78f  src/pli_lower.h
+fe57fc8f8116e6d89ba418ca60ae44dd53ca18a8d8898d1d6be4ac168871ec9b  src/pli_parse.h
+cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
+c068fc083595e2179095eb6b9f61c9b8351ab7a42e95dcbb7ebe552b86985acc  src/pli_stmt.h
 40ee18f352d77e67f92c65f47b2f4f6652465808eb57841c7807fb44bdbb6875  src/pli_walk.h
 0d346a58e1fc9c5d54400fb59933d79ac6c39729e66c0c02b80218d84ceecad9  src/pli.c
 ```

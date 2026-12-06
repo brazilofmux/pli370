@@ -472,6 +472,18 @@ rep('''        if (y == 0) pli_raise(C_ZERODIVIDE, 320, line, NULL, NULL);
         return x - y * floor(x / y);
 ''')
 
+# An even precision's field has a half-byte more than its digits: the
+# hardware's AP, SP and ZAP, which the code generator puts in line,
+# leave a digit there when a result passes the precision (SIZE
+# disabled), and read it back, as PL/I (F) does: FIXED DECIMAL(2)'s
+# 50 + 50 is X'100C', and prints 100 (tests/s370/decspare.pli).  So
+# the run time reads every digit the field holds, not the precision's.
+rep('''    x->n = k < p ? k : p;
+    for (i = 0; i < x->n; i++) if (x->d[i] > 9) x->d[i] = 0;
+''', '''    x->n = k;           /* the spare half-byte too (runtime/port.py) */
+    for (i = 0; i < x->n; i++) if (x->d[i] > 9) x->d[i] = 0;
+''')
+
 # DATE and TIME: seconds from time()
 rep('#include <sys/time.h>\n', '')
 rep('''    struct timeval tv;

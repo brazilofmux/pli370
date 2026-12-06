@@ -1,0 +1,11 @@
+ /* STATIC BIT INITIAL from a negative constant: |v|, as assignment */
+ /* converts it.  PL/I (F) refuses the constant (IEM1810I).         */
+ BITINEG: PROC OPTIONS(MAIN);
+    DCL S BIT(8) STATIC INIT(-3);
+    DCL A BIT(8) INIT(-3);
+    DCL T BIT(8);
+    DCL I FIXED DEC(1);
+    I = -3;
+    T = I;
+    PUT SKIP LIST(S, A, T);
+ END BITINEG;

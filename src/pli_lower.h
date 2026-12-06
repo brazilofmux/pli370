@@ -589,28 +589,40 @@ static int elem_off(Sym *s, int idx) {
     return off;
 }
 
-/* Digits of a BIT INITIAL's arithmetic source, the way to_bits measures
- * a FIXED DECIMAL value (one digit is four bits).  0 when the
- * expression's precision is not here: a named constant. */
-static int bit_init_prec(Ast *e) {
+/* The precision of a STATIC INITIAL's integer constant, as const_int
+ * takes it: *bin 1 for FIXED BINARY (101B), else FIXED DECIMAL; an
+ * operation's result precision by G's rules for p+q and p*q (scale 0),
+ * a decimal operand converted when the other is binary.  0 when it
+ * cannot be told. */
+static int init_prec(Ast *e, int *bin) {
     int p;
     int q;
+    int bq;
     if (!e) return 0;
-    if (e->k == E_NUM) {
-        char *c;
-        p = 0;
-        for (c = e->s; *c; c++) if (*c >= '0' && *c <= '9') p = p + 1;
-        if (p > N_FIXDEC) p = N_FIXDEC;
-        return p;
+    *bin = 0;
+    if (e->k == E_REF && !e->hasargs && !e->z && const_env) {
+        Sym *s;
+        s = lookup(const_env, e->s);
+        if (s && s->kind == SK_CONST && s->at && s->at->value) return init_prec(s->at->value, bin);
+        return 0;
     }
-    if (e->k == E_UN && (e->op == T_PLUS || e->op == T_MINUS)) return bit_init_prec(e->x);
+    if (e->k == E_NUM) {
+        if (e->flags & 0x100) { *bin = 1; return e->len; }
+        return (int)strlen(e->s);
+    }
+    if (e->k == E_UN && (e->op == T_PLUS || e->op == T_MINUS)) return init_prec(e->x, bin);
     if (e->k == E_BIN && (e->op == T_PLUS || e->op == T_MINUS || e->op == T_STAR)) {
-        p = bit_init_prec(e->x);
-        q = bit_init_prec(e->y);
+        p = init_prec(e->x, bin);
+        q = init_prec(e->y, &bq);
         if (p < 1 || q < 1) return 0;
+        if (*bin != bq) {
+            if (!*bin) p = dig_dec2bin(p);
+            else q = dig_dec2bin(q);
+            *bin = 1;
+        }
         p = e->op == T_STAR ? p + q + 1 : (p > q ? p : q) + 1;
-        if (p > N_FIXDEC) p = N_FIXDEC;
-        return p;
+        q = *bin ? N_FIXBIN : N_FIXDEC;
+        return p < q ? p : q;
     }
     return 0;
 }
@@ -644,25 +656,21 @@ static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
             return;
         }
         if (s->ty.k == TK_BIT) {
-            /* |v| in the converted length, high bit leftmost, as
-             * pli_int2bit; the target keeps its leftmost bits */
+            /* arithmetic to bit (as to_bits and pli_int2bit): |v| in a
+             * string of the source's precision, BIT(p) from FIXED
+             * BINARY(p), BIT(CEIL(p*3.32)) from FIXED DECIMAL(p), high
+             * bit leftmost; the target keeps the leftmost of it */
             int p;
-            int n;
+            int bin;
             int i;
             unsigned u;
-            p = bit_init_prec(item);
-            if (p < 1) {
-                u = v < 0 ? 0u - (unsigned)v : (unsigned)v;
-                p = 1;
-                while (u >= 10u) { u = u / 10u; p = p + 1; }
-                if (p > N_FIXDEC) p = N_FIXDEC;
-            }
-            n = dig_dec2bin(p);
-            if (n > N_FIXBIN) n = N_FIXBIN;
-            if (n < 1) n = 1;
+            p = init_prec(item, &bin);
+            if (p < 1) { pl_error_at(item->line, "STATIC INITIAL takes constants"); return; }
+            if (!bin) p = dig_dec2bin(p);
+            if (p > N_FIXBIN) p = N_FIXBIN;
             for (i = 0; i < sz; i++) ps_ginit_pool[base + i] = 0;
             u = v < 0 ? 0u - (unsigned)v : (unsigned)v;
-            for (i = n - 1; i >= 0; i--) {
+            for (i = p - 1; i >= 0; i--) {
                 if ((u & 1) && i < s->ty.len)
                     ps_ginit_pool[base + (i >> 3)] |= (unsigned char)(0x80 >> (i & 7));
                 u = u >> 1;

@@ -1,0 +1,26 @@
+ /* An even precision's spare half-byte.  FIXED DECIMAL(2) is two
+    bytes, room for three digits: a result past the precision, SIZE
+    disabled, leaves its third digit there (AP, SP, ZAP in line, as
+    PL/I (F)'s code does), and reading the field reads it back, in a
+    move and in the run time's conversions alike */
+ DECSPR: PROCEDURE OPTIONS(MAIN);
+    DCL (D, E, H) FIXED DECIMAL(2), (F, G) FIXED DECIMAL(4);
+    DCL W FIXED DECIMAL(5);
+    D = 50;  E = 50;  H = 50;
+    D = D + E;  W = D;
+    PUT SKIP LIST('D + E', D, W, UNSPEC(D));
+    D = E + H;  W = D;
+    PUT SKIP LIST('E + H', D, W, UNSPEC(D));
+    D = 99;  D = D + 2;  W = D;
+    PUT SKIP LIST('99 + 2', D, W, UNSPEC(D));
+    D = 100 + E;  W = D;
+    PUT SKIP LIST('100 + E', D, W, UNSPEC(D));
+    D = -60;  E = 70;  D = D - E;
+    PUT SKIP LIST('-60 - 70', D);
+    F = 9990;  G = 15;  F = F + G;
+    PUT SKIP LIST('9990 + 15', F);
+    D = 40;  E = 9;  D = D + E;
+    PUT SKIP LIST('40 + 9', D);
+    D = 50;  E = 50;  D = D + E;  D = D - 1;
+    PUT SKIP LIST('100 - 1', D);
+ END DECSPR;

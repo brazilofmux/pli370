@@ -1392,7 +1392,7 @@ static void dec_unpack(Dec *x, const unsigned char *a, int desc) {
         if (i != nb - 1) x->d[k++] = (unsigned char)(a[i] & 15);
         x->d[k++] = (unsigned char)(a[i] >> 4);
     }
-    x->n = k < p ? k : p;
+    x->n = k;           /* the spare half-byte too (runtime/port.py) */
     for (i = 0; i < x->n; i++) if (x->d[i] > 9) x->d[i] = 0;
     dec_trim(x);
 }

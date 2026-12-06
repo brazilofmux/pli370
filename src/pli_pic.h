@@ -157,7 +157,7 @@ static int pic_parse(Pic *pc, const char *s, int n) {
         pc->nc += 1;
         if (c == '9') pc->hasnine = 1;
         if (c == '*') pc->hasstar = 1;
-        if (c == 'S' || c == '+' || c == '-' || c == '(' || c == ')') pc->signed_ = 1;
+        if (c == 'S' || c == '+' || c == '-' || c == '(') pc->signed_ = 1;
         /* digit positions: 9 Z *, a drifting character after its first,
          * and > (a drifting insertion string's) */
         if (c == '9' || c == 'Z' || c == '*' || c == '>' ||
@@ -168,6 +168,11 @@ static int pic_parse(Pic *pc, const char *s, int n) {
         if (c == '$' || c == 'S' || c == '+' || c == '-' || c == '(') seen[c] = 1;
     }
     if (pc->p < 1 || pc->p > 15) return 0;       /* G 1.5.2 item 18: FIXED DECIMAL's 15 */
+    /* <lparen> and <rparen> come as a pair, the ) last (the fields of
+     * CREATE-NUMERIC-PICTURE): a ) is no sign of its own, so '999)'
+     * would hold a negative value with no place for its sign */
+    for (i = 0, c = 0; i < pc->n; i++) if (pc->el[i].k == ')') c++;
+    if (c > 1 || seen['('] != (c == 1 && pc->el[pc->n - 1].k == ')')) return 0;
     return 1;
 }
 

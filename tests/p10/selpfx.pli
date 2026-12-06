@@ -1,0 +1,23 @@
+ /* A condition prefix on SELECT (beyond G): it holds for the SELECT */
+ /* statement's own expression, not for the group's statements.      */
+ SELPFX: PROC OPTIONS(MAIN);
+    DCL A(3) FIXED BIN(15) INIT(10, 20, 30);
+    DCL I FIXED BIN(15);
+    ON SUBSCRIPTRANGE BEGIN;
+       PUT SKIP LIST('SUBSCRIPTRANGE');
+       GOTO NEXT;
+    END;
+    I = 2;
+    (SUBSCRIPTRANGE): SELECT(A(I));
+       WHEN(20) PUT SKIP LIST('TWENTY');
+       OTHERWISE PUT SKIP LIST('OTHER');
+    END;
+    I = 5;
+    (SUBSCRIPTRANGE): SELECT(A(I));
+       WHEN(20) PUT SKIP LIST('TWENTY');
+       OTHERWISE PUT SKIP LIST('OTHER');
+    END;
+    PUT SKIP LIST('NOT REACHED');
+ NEXT:
+    PUT SKIP LIST('DONE');
+ END SELPFX;

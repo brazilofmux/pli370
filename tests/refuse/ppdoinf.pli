@@ -1,0 +1,7 @@
+ /* EXPECT: a %DO that never ends */
+ %DCL J FIXED;
+ R: PROCEDURE OPTIONS(MAIN);
+ %DO J = 1 BY 2;
+    PUT SKIP LIST(J);
+ %END;
+ END R;

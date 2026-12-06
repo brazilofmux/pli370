@@ -48,7 +48,16 @@ typedef struct {
     int lcap;
 } PPOut;
 
+/* The most text the preprocessor makes: a %DO that never ends (a BY
+ * with no TO, the %GO TO out of it lost) would otherwise grow the
+ * output until its length wraps */
+#define PP_OUT_MAX (1 << 28)
+
 static void po_need(PPOut *o, int k) {
+    if (k > PP_OUT_MAX - o->n - 1) {
+        fdputs("pli: the preprocessor's output passed 256 MB: a %DO that never ends?\n", 2);
+        exit(1);
+    }
     if (o->n + k + 1 > o->cap) {
         o->cap = (o->n + k + 1) * 2 + 256;
         o->s = realloc(o->s, (size_t)o->cap);

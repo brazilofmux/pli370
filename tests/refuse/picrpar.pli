@@ -1,0 +1,4 @@
+ /* EXPECT: picture is not a numeric picture */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL P PIC '999)';
+ END R;

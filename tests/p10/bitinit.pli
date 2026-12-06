@@ -1,0 +1,23 @@
+ /* STATIC BIT INITIAL from an arithmetic constant: the conversion  */
+ /* an assignment makes (|v| in BIT(CEIL(p*3.32)), or BIT(p) from  */
+ /* FIXED BINARY(p), the leftmost kept), the same as AUTOMATIC's.   */
+ BITINIT: PROC OPTIONS(MAIN);
+    DCL S1 BIT(1) STATIC INIT(1);
+    DCL S2 BIT(8) STATIC INIT(5);
+    DCL S4 BIT(8) STATIC INIT(101B);
+    DCL S5 BIT(8) STATIC INIT(25);
+    DCL S6 BIT(8) STATIC INIT(0);
+    DCL S7 BIT(16) STATIC INIT(255);
+    DCL A1 BIT(1) INIT(1);
+    DCL A2 BIT(8) INIT(5);
+    DCL A4 BIT(8) INIT(101B);
+    DCL A5 BIT(8) INIT(25);
+    DCL A6 BIT(8) INIT(0);
+    DCL A7 BIT(16) INIT(255);
+    PUT SKIP LIST(S1, S2, S4);
+    PUT SKIP LIST(S5, S6, S7);
+    PUT SKIP LIST(A1, A2, A4);
+    PUT SKIP LIST(A5, A6, A7);
+    PUT SKIP LIST(S1 = A1 & S2 = A2 & S4 = A4 &
+                  S5 = A5 & S6 = A6 & S7 = A7);
+ END BITINIT;

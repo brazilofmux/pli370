@@ -25,6 +25,10 @@ if awk 'length > 71 { bad = 1 } END { exit !bad }' "$src"; then
   echo "plfrun: $src has lines past column 72" >&2; exit 2
 fi
 deck=$(mktemp); trap 'rm -f "$deck"' EXIT
+# the markers carry this run's own token: the printer is shared, and
+# another session's job between ours and the slice (pli370 runs its
+# own) would otherwise be read as this program's output
+tok=$$$RANDOM
 mark() {
   cat <<J
 //$1 EXEC PGM=IEBGENER
@@ -32,7 +36,7 @@ mark() {
 //SYSIN    DD DUMMY
 //SYSUT2   DD SYSOUT=Z
 //SYSUT1   DD *
-====PLFRUN $2====
+====PLFRUN $2 $tok====
 /*
 J
 }
@@ -80,14 +84,20 @@ start=$(wc -c < "$PRT")
 # tk5-run slices the printer two seconds after the job ends; a long
 # listing is still printing then.  Wait for this job's END marker.
 i=0
-until tail -c +$((start+1)) "$PRT" | grep -q '====PLFRUN END===='; do
+until tail -c +$((start+1)) "$PRT" | grep -q "====PLFRUN END $tok===="; do
   i=$((i+1)); [ $i -gt 120 ] && { echo "plfrun: no END marker" >&2;
     exit 3; }
   sleep 1
 done
-tail -c +$((start+1)) "$PRT" | sed -e 's/\r$//' | tr '\f\r' '\n\n' \
+# this job alone: from the last JES START separator before our END
+# marker to that marker (JES2 prints a job's output in one piece)
+tail -c +$((start+1)) "$PRT" | sed -e 's/\r$//' | tr '\f\r' '\n\n' |
+  awk -v e="====PLFRUN END $tok====" '
+    / START  JOB / { if (!inj) n = 0; inj = 1 }
+    !/ START  JOB / { inj = 0 }
+    { buf[n++] = $0 }
+    index($0, e) == 1 { for (i = 0; i < n; i++) print buf[i]; exit }' \
   > "$base.plflst"
 { grep -E "RC= |ABEND|IEM[0-9]{4}" "$base.plflst" || true; } > "$base.plf"
-awk '/^====PLFRUN BEGIN====/ { on = 1; next }
-     /^====PLFRUN END====/ { on = 0 }
-     on' "$base.plflst" | sed -e 's/ *$//'
+awk -v b="====PLFRUN BEGIN $tok====" -v e="====PLFRUN END $tok====" \
+  'index($0, b) == 1 { on = 1; next } index($0, e) == 1 { on = 0 } on' "$base.plflst" | sed -e 's/ *$//'

@@ -190,7 +190,9 @@ static int pli_s370_emit(Node *prog, char *path) {
 #endif
     if (!cg_fp) return 1;
     cg_outpath = path;
+    f77_lst_asm_on = pli_lst_wants_asm();      /* LIST (s370/pli_s370_list.h) */
     gen_program(prog);
+    f77_lst_asm_on = 0;
     cg_flush();
     fclose(cg_fp);
     cg_fp = NULL;

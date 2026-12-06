@@ -1,0 +1,9 @@
+ /* PARM: LIST,NOSOURCE */
+ /* LIST: the generated assembler, each statement's number at its code
+    (* STATEMENT NUMBER, as PL/I (F)'s object listing has it), and
+    SYSPUNCH the same as without it; NOSOURCE leaves the source out */
+ LST2: PROCEDURE OPTIONS(MAIN);
+    DCL (I, J) FIXED BINARY(31);
+    I = 2;
+    J = I * 3;  PUT SKIP LIST(J);
+ END LST2;

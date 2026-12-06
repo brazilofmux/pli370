@@ -69,10 +69,13 @@ static int ps_gconst[P_MAX_GLOBALS];
 
 /* --- what the code generator reads of fort370's front end -------------- */
 
-/* fort370's LIST option: the assembler copied into the listing.  pli
- * has no listing yet. */
+/* fort370's LIST option: the assembler copied into the listing as it
+ * is written, and each statement's number at its code (HI_LINE);
+ * s370/pli_s370_list.h has them. */
 static int f77_lst_asm_on;
-static void f77_lst_asm_c(int ch) { (void)ch; }
+static void f77_lst_asm_c(int ch);
+static void pli_lst_asm_mark(int line);
+static int pli_lst_wants_asm(void);
 static void f77_lst_unit_end(void) { }
 
 /* The names of variables beside their storage operands (fort370 issue

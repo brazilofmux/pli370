@@ -176,8 +176,11 @@ rest are PL/I (F)'s, by its names and with its defaults:
   FLAGE         errors and worse (FLAGE), severe ones (FLAGS)
   FLAGS
   SORMGIN=(m,n)  MARGINS(m,n) by F's name
-  XREF, ATR,  taken and shown; their parts of the listing are still to
-  LIST          come (issue #3 on GitHub)
+  LIST        the generated assembler, after the source, each
+                statement's code under * STATEMENT NUMBER n (LINE n);
+                SYSPUNCH is the same with it or without
+  XREF, ATR   taken and shown; their parts of the listing are still to
+                come (issue #3 on GitHub)
 
 F's others (EBCDIC, CHAR60, MACRO, SOURCE2, COMP, EXTREF, LOAD, DECK,
 STMT, SIZE=, OPT=, NEST, OPLIST, SYNCHKT and the like) are taken and

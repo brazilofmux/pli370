@@ -46,6 +46,13 @@ static int *pli_lst_stno;             /* each line's first statement number, 0 *
 static int pli_lst_nstmt;             /* statements, over every procedure */
 static int pli_lst_lastn;
 
+/* LIST: the generated assembler, as it was written (f77_lst_asm_c),
+ * each statement's number at its code */
+static char *pli_lst_asm;
+static int pli_lst_nasm;
+static int pli_lst_capasm;
+static int pli_lst_asmline;           /* the last statement's line marked */
+
 typedef struct { int line; int sev; char *text; } PliLstMsg;
 #define PLI_LST_MAXMSG 2000
 static PliLstMsg *pli_lst_msg;
@@ -217,6 +224,45 @@ static void pli_stmt_hook(int line, int n) {
         pli_lst_stno[line] = n;
 }
 
+static void pli_lst_asm_add(int ch) {
+    if (pli_lst_nasm >= pli_lst_capasm) {
+        int nc;
+        char *nb;
+        nc = pli_lst_capasm ? pli_lst_capasm * 2 : 1 << 16;
+        nb = (char *)realloc(pli_lst_asm, (size_t)nc);
+        if (!nb) { f77_lst_asm_on = 0; return; }   /* no storage: no LIST, the code as ever */
+        pli_lst_asm = nb;
+        pli_lst_capasm = nc;
+    }
+    pli_lst_asm[pli_lst_nasm++] = (char)ch;
+}
+
+/* the back end's every character, with LIST (backend/hir_codegen_s370.h) */
+static void f77_lst_asm_c(int ch) { pli_lst_asm_add(ch); }
+
+static int pli_lst_stmt_of(int line);
+
+/* a statement's code begins (HI_LINE): its number, F's * STATEMENT
+ * NUMBER, in the listing's copy alone -- SYSPUNCH is the same */
+static void pli_lst_asm_mark(int line) {
+    char b[80];
+    const char *p;
+    if (line == pli_lst_asmline) return;
+    pli_lst_asmline = line;
+    if (pli_lst_nasm > 0 && pli_lst_asm[pli_lst_nasm - 1] != '\n') pli_lst_asm_add('\n');
+    snprintf(b, sizeof b, "* STATEMENT NUMBER %5d   (LINE %d)\n", pli_lst_stmt_of(line), line);
+    for (p = b; *p; p++) pli_lst_asm_add(*p);
+}
+
+/* LIST asked for, and a listing to put it in */
+static int pli_lst_wants_asm(void) {
+#ifdef __MVS__
+    return pli_opt_list;
+#else
+    return pli_opt_list && pli_lst != 0;
+#endif
+}
+
 /* The source line a message belongs under: its own, or for included
  * text the line of the %INCLUDE */
 static int pli_lst_home(int line) {
@@ -290,8 +336,8 @@ static void pli_lst_options(void) {
                  pl_strict ? ",--STRICT" : "");
     }
     pli_lst_put(2, b);
-    if (pli_opt_xref || pli_opt_atr || pli_opt_list)
-        pli_lst_put(1, "(XREF, ATR AND LIST ARE TAKEN; THEIR PARTS OF THE LISTING ARE STILL TO COME: PLI370 ISSUE #3)");
+    if (pli_opt_xref || pli_opt_atr)
+        pli_lst_put(1, "(XREF AND ATR ARE TAKEN; THEIR PARTS OF THE LISTING ARE STILL TO COME: PLI370 ISSUE #3)");
 }
 
 /* The listing, written once, however the compile ends */
@@ -352,9 +398,30 @@ static void pli_lst_finish(int rc) {
                                 &pli_lst_msg[j]);
             }
         }
-        snprintf(b, sizeof b, "*STATISTICS*     SOURCE RECORDS = %8d,PROG TEXT STMNTS = %8d",
-                 pli_lst_nline, pli_lst_nstmt);
-        pli_lst_put(2, b);
+    }
+    snprintf(b, sizeof b, "*STATISTICS*     SOURCE RECORDS = %8d,PROG TEXT STMNTS = %8d",
+             pli_lst_nline, pli_lst_nstmt);
+    pli_lst_put(2, b);
+    /* LIST: the generated assembler */
+    if (pli_opt_list && pli_lst_nasm > 0) {
+        int s;
+        pli_lst_eject();
+        pli_lst_put(0, "                      *****  G E N E R A T E D    A S S E M B L E R  *****");
+        pli_lst_put(0, "");
+        s = 0;
+        for (i = 0; i <= pli_lst_nasm; i++) {
+            if (i == pli_lst_nasm || pli_lst_asm[i] == '\n') {
+                int n;
+                n = i - s;
+                if (n > 130) n = 130;
+                if (i > s || i < pli_lst_nasm) {
+                    memcpy(b, pli_lst_asm + s, (size_t)n);
+                    b[n] = 0;
+                    pli_lst_put(b[0] == '*' && strncmp(b, "* STATEMENT NUMBER", 18) == 0 ? 1 : 0, b);
+                }
+                s = i + 1;
+            }
+        }
     }
     /* F's table of the diagnostics, by severity */
     nsev[0] = nsev[1] = nsev[2] = 0;

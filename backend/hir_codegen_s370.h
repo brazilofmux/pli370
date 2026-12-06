@@ -3252,6 +3252,7 @@ static void s370_inst(int i) {
         return;
     }
     if (k == HI_LINE) {      /* pli370: the statement's line, in the header */
+        if (f77_lst_asm_on && !cg_dry) pli_lst_asm_mark(h_val[i] & 0xFFFFFF);   /* LIST */
         if (s370_line_quiet[i]) return;
         f_reset(); f_s(s370_hdr(S370_HDR_LINE)); f_s("(4),"); f_s(s370_pool_f(h_val[i]));
         asm_ins("MVC", s370_line, 6);

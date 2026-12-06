@@ -1,0 +1,171 @@
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    1
+ 
+0PLI370 OPTIONS SPECIFIED ARE AS FOLLOWS--
+0     LIST,NOSOURCE
+-*OPTIONS IN EFFECT*     NOSOURCE,NOATR,NOXREF,LIST,LINECNT=050,SORMGIN=(002,072),FLAGW
+-*STATISTICS*     SOURCE RECORDS =        9,PROG TEXT STMNTS =        6
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    2
+ 
+                       *****  G E N E R A T E D    A S S E M B L E R  *****
+ 
+ * LST2
+ LST2     CSECT
+          USING *,15
+          B     L00003
+          DC    AL1(4),CL7'LST2'
+ L00003   STM   14,12,12(13)
+          BALR  12,0
+          USING *,12
+          DROP  15
+          B     L00004
+ L00005   DC    A(S00000)
+ L00004   L     15,L00005
+          ST    13,4(,15)
+          ST    15,8(,13)
+          MVC   76(4,15),76(13)
+          MVC   176(8,15),176(13)
+          LR    13,15
+          USING S00000,13
+          ST    1,S00000+72
+ L00001   DS    0H
+0* STATEMENT NUMBER     3   (LINE 7)
+0* STATEMENT NUMBER     4   (LINE 8)
+          MVC   S00000+216(4),C00006
+          LA    1,P00007
+          L     15,C00008
+          BALR  14,15
+          LA    1,P00009
+          L     15,C00010
+          BALR  14,15
+          LA    1,P00011
+          L     15,C00012
+          BALR  14,15
+          LA    1,P00013
+          L     15,C00014
+          BALR  14,15
+          LA    1,P00011
+          L     15,C00015
+          BALR  14,15
+          L     15,C00016
+          BALR  14,15
+          LA    1,P00017
+          L     15,C00018
+          BALR  14,15
+          LA    0,0
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    3
+ 
+ L00002   DS    0H
+          L     13,4(,13)
+          L     14,12(,13)
+          LM    2,12,28(13)
+          SR    15,15
+          BR    14
+          DROP  12
+ S00000   DS    0D
+          DC    X'D7D3C9F3'
+          DS    17F
+          DS    F
+          DS    F
+          DC    X'4E000000',F'0'
+          DC    D'0'
+          DS    D
+          DS    8D
+          DS    D
+          DS    2F
+          DS    4D
+          DC    F'0'
+          DS    F
+ P00007   DC    A(PLISYSPR)
+          DC    F'8'
+ P00009   DC    A(PLISYSPR)
+          DC    F'1'
+ P00011   DC    A(PLISYSPR)
+ P00013   DC    A(PLISYSPR)
+          DC    F'6'
+          DC    F'11'
+          DC    F'0'
+ P00017   DC    F'5'
+ C00006   DC    F'8'
+ C00008   DC    V(PLIPBEG)
+ C00010   DC    V(PLIPSKIP)
+ C00012   DC    V(PLIPLIST)
+ C00014   DC    V(PLIPFIX)
+ C00015   DC    V(PLIPLEND)
+ C00016   DC    V(PLIIOEND)
+ C00018   DC    V(PLIENDM)
+ * main
+ MAIN     CSECT
+          USING *,15
+          B     L00022
+          DC    AL1(4),CL7'MAIN'
+ L00022   STM   14,12,12(13)
+          BALR  12,0
+          USING *,12
+          DROP  15
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    4
+ 
+          B     L00023
+ L00024   DC    A(S00019)
+ L00025   DC    A(262144)
+ L00023   L     15,L00024
+          ST    13,4(,15)
+          ST    15,8(,13)
+          MVC   76(4,15),76(13)
+          L     0,76(,15)
+          ST    0,180(,15)
+          A     0,L00025
+          ST    0,176(,15)
+          ST    0,76(,15)
+          LR    13,15
+          USING S00019,13
+          ST    1,S00019+72
+ L00020   DS    0H
+          L     15,C00026
+          BALR  14,15
+          L     15,C00027
+          BALR  14,15
+          L     15,C00028
+          BALR  14,15
+          L     15,C00029
+          BALR  14,15
+          LR    2,15
+          LR    0,2
+ L00021   DS    0H
+          L     13,4(,13)
+          L     14,12(,13)
+          LM    2,12,28(13)
+          LR    15,0
+          BR    14
+          DROP  12
+ S00019   DS    0D
+          DC    X'D7D3C9F3'
+          DS    17F
+          DS    F
+          DS    F
+          DC    X'4E000000',F'0'
+          DC    D'0'
+          DS    D
+          DS    8D
+          DS    D
+          DS    2F
+          DS    4D
+          DC    F'0'
+          DS    F
+ C00026   DC    V(PLISTART)
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    5
+ 
+ C00027   DC    V(LST2)
+ C00028   DC    V(PLIFINSH)
+ C00029   DC    V(PLIRETV)
+          EXTRN PLISYSPR
+ PLI@GO   CSECT
+          L     15,8(,15)
+          BR    15
+          DS    0F
+          DC    V(@@CRT0)
+          END   PLI@GO
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    6
+ 
+0COMPILER DIAGNOSTICS.
+0     NO MESSAGES.
+-*END OF COMPILATION*     RETURN CODE 0

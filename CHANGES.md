@@ -19,8 +19,10 @@ listing on SYSPRINT.
 - **PL/I (F)'s options from PARM (#2),** by its names, separated by
   commas or blanks, in parentheses or not: `PARM.PLI=(LIST,XREF,SOURCE)`
   is read, where it was ignored.  SOURCE/NOSOURCE, LINECNT=n,
-  FLAGW/FLAGE/FLAGS and SORMGIN=(m,n) act; XREF, ATR and LIST are taken
-  and shown, their parts of the listing still to come; F's others are
+  FLAGW/FLAGE/FLAGS and SORMGIN=(m,n) act; LIST puts the generated
+  assembler in the listing, each statement's code under its number;
+  XREF and ATR are taken and shown, their parts of the listing still to
+  come; F's others are
   taken and do nothing; a word F does not have is a warning.
 - **A listing on SYSPRINT (#3),** laid out as F's: the options; the
   source, each line with the number of the first statement on it, as

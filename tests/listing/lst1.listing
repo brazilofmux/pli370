@@ -3,7 +3,7 @@
 0PLI370 OPTIONS SPECIFIED ARE AS FOLLOWS--
 0     XREF,LINECNT=40
 -*OPTIONS IN EFFECT*     SOURCE,NOATR,XREF,NOLIST,LINECNT=040,SORMGIN=(002,072),FLAGW
-0(XREF AND ATR ARE TAKEN; THEIR PARTS OF THE LISTING ARE STILL TO COME: PLI370 ISSUE #3)
+0(XREF'S STATEMENT NUMBERS ARE STILL TO COME: PLI370 ISSUE #3)
 1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    2
  
    STMT   LINE
@@ -24,8 +24,15 @@
        *** E ***      NOWHERE is not declared (G App. D.5.2)
        *** E ***      GO TO names no label
       8     13        END LST1;
--*STATISTICS*     SOURCE RECORDS =       13,PROG TEXT STMNTS =        8
 1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    3
+ 
+                                                     CROSS-REFERENCE TABLE
+-DCL NO.         IDENTIFIER                          REFERENCES
+-2               I
+03     ********* J
+01               LST1
+-*STATISTICS*     SOURCE RECORDS =       13,PROG TEXT STMNTS =        8
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    4
  
 0COMPILER DIAGNOSTICS.
 - WARNINGS.

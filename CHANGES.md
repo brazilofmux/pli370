@@ -21,8 +21,9 @@ listing on SYSPRINT.
   is read, where it was ignored.  SOURCE/NOSOURCE, LINECNT=n,
   FLAGW/FLAGE/FLAGS and SORMGIN=(m,n) act; LIST puts the generated
   assembler in the listing, each statement's code under its number;
-  XREF and ATR are taken and shown, their parts of the listing still to
-  come; F's others are
+  ATR F's attribute table and aggregate-length table, in F's words and
+  order, measured against F on TK5; XREF the table, its statement
+  numbers still to come; F's others are
   taken and do nothing; a word F does not have is a warning.
 - **A listing on SYSPRINT (#3),** laid out as F's: the options; the
   source, each line with the number of the first statement on it, as

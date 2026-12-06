@@ -1,0 +1,79 @@
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    1
+ 
+0PLI370 OPTIONS SPECIFIED ARE AS FOLLOWS--
+0     ATR
+-*OPTIONS IN EFFECT*     SOURCE,ATR,NOXREF,NOLIST,LINECNT=050,SORMGIN=(002,072),FLAGW
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    2
+ 
+   STMT   LINE
+             1        /* PARM: ATR */
+             2        /* ATR: the attributes PL/I (F) lists beyond atr1's, and two of pli370's
+             3           own (ENTRY VARIABLE, FILE VARIABLE), which F does not take */
+      1      4        ATR2: PROCEDURE OPTIONS(MAIN);
+      2      5           DCL 1 S,
+             6                 2 S1,
+             7                   3 S11 FIXED BINARY(31),
+             8                   3 S12 CHARACTER(2),
+             9                 2 S2(3) FLOAT DECIMAL(6);
+      3     10           DCL C(5) FIXED DECIMAL(7,2) CONTROLLED;
+      4     11           DCL SUBSTR BUILTIN;
+      5     12           DCL NAME ENTRY RETURNS(CHARACTER(8));
+      6     13           DCL LV LABEL;
+      7     14           DCL PC PICTURE '999V99';
+      8     15           DCL BASE CHARACTER(10);
+      9     16           DCL OVL CHARACTER(5) DEFINED BASE;
+     10     17           DCL EV ENTRY VARIABLE;
+     11     18           DCL FV FILE VARIABLE;
+     12     19           DCL AR AREA(100);
+     13     20           DCL OF OFFSET(AR);
+     14     21           DCL INF FILE RECORD INPUT SEQUENTIAL;
+     15     22           DCL M FIXED BINARY(15,2) STATIC INIT(0);
+     16     23           DCL Y FLOAT BINARY(53);
+     17     24           DCL E FLOAT DECIMAL(16) EXTERNAL;
+     18     25           ALLOCATE C;
+     19     26           S11 = 1;
+     20     27           BASE = SUBSTR(NAME, 1, 5);
+     21     28           LV = L2;
+     22     29        L2: PC = 1.5;
+     23     30        END ATR2;
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    3
+ 
+                                                     ATTRIBUTE TABLE
+-DCL NO.         IDENTIFIER                          ATTRIBUTES
+-12              AR                                  AUTOMATIC,ALIGNED,AREA
+01               ATR2                                ENTRY,DECIMAL,FLOAT(SINGLE)
+08               BASE                                AUTOMATIC,UNALIGNED,STRING(10),CHARACTER
+03               C                                   (5)CONTROLLED,ALIGNED,DECIMAL,FIXED(7,2)
+017              E                                   STATIC,EXTERNAL,ALIGNED,DECIMAL,FLOAT(DOUBLE)
+010              EV                                  AUTOMATIC,ENTRY,VARIABLE
+011              FV                                  AUTOMATIC,FILE,VARIABLE
+014              INF                                 FILE,EXTERNAL,RECORD,INPUT,SEQUENTIAL
+022              L2                                  STATEMENT LABEL CONSTANT
+06               LV                                  AUTOMATIC,LABEL
+015    ********* M                                   STATIC,ALIGNED,INITIAL,BINARY,FIXED(15,2)
+05               NAME                                EXTERNAL,ENTRY,STRING(8),CHARACTER
+013              OF                                  AUTOMATIC,ALIGNED,OFFSET
+09               OVL                                 AUTOMATIC,DEFINED,UNALIGNED,STRING(5),CHARACTER
+07               PC                                  AUTOMATIC,UNALIGNED,DECIMAL,PICTURE(999V99)
+02               S                                   AUTOMATIC,STRUCTURE
+02               S1                                  IN S,AUTOMATIC,STRUCTURE
+02               S11                                 IN S1 IN S,AUTOMATIC,ALIGNED,BINARY,FIXED(31,0)
+02               S12                                 IN S1 IN S,AUTOMATIC,UNALIGNED,STRING(2),CHARACTER
+02               S2                                  (3)IN S,AUTOMATIC,ALIGNED,DECIMAL,FLOAT(SINGLE)
+04               SUBSTR                              GENERIC,BUILT-IN FUNCTION
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    4
+ 
+-DCL NO.         IDENTIFIER                          ATTRIBUTES
+016              Y                                   AUTOMATIC,ALIGNED,BINARY,FLOAT(DOUBLE)
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    5
+ 
+                                        AGGREGATE LENGTH TABLE
+-STATEMENT NO.   IDENTIFIER                          LENGTH IN BYTES
+-3               C                                   20
+02               S                                   20
+-*STATISTICS*     SOURCE RECORDS =       30,PROG TEXT STMNTS =       23
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    6
+ 
+0COMPILER DIAGNOSTICS.
+0     NO MESSAGES.
+-*END OF COMPILATION*     RETURN CODE 0

@@ -159,12 +159,18 @@ static void pli_opt_split(const char *s, void (*item)(char *)) {
 
 /* --- the listing ------------------------------------------------------ */
 
+static const char *pli_lst_sub;      /* a table's column heads, on each of its pages */
+
 static void pli_lst_heading(void) {
     pli_lst_page = pli_lst_page + 1;
     fprintf(pli_lst, "1PLI370  PL/I FOR MVS 3.8J (ALPHA)%*sDATE %s%*sPAGE %4d\n",
             31, "", pli_lst_date, 20, "", pli_lst_page);
     fprintf(pli_lst, " \n");
     pli_lst_lines = 2;
+    if (pli_lst_sub) {
+        fprintf(pli_lst, "-%s\n", pli_lst_sub);
+        pli_lst_lines = pli_lst_lines + 3;
+    }
 }
 
 /* One line of the listing, after skip blank lines (0, 1 or 2) */
@@ -336,8 +342,406 @@ static void pli_lst_options(void) {
                  pl_strict ? ",--STRICT" : "");
     }
     pli_lst_put(2, b);
-    if (pli_opt_xref || pli_opt_atr)
-        pli_lst_put(1, "(XREF AND ATR ARE TAKEN; THEIR PARTS OF THE LISTING ARE STILL TO COME: PLI370 ISSUE #3)");
+    if (pli_opt_xref)
+        pli_lst_put(1, "(XREF'S STATEMENT NUMBERS ARE STILL TO COME: PLI370 ISSUE #3)");
+}
+
+/* --- ATR and XREF: PL/I (F)'s attribute and cross-reference table ----
+ *
+ * As F prints it (measured on TK5, PARM ATR,XREF): every identifier
+ * in F's order; DCL NO., the statement that declares it, blank for
+ * one declared implicitly; ********* for a FIXED BINARY given a
+ * halfword (F's IEM0764I); the attributes in F's words and order --
+ * dimensions, storage class, EXTERNAL, ALIGNED or UNALIGNED, INITIAL,
+ * then base and scale, FIXED(p,q) and FLOAT(SINGLE) -- and with XREF
+ * the statements it appears in.  Then the aggregate-length table. */
+
+typedef struct {
+    Sym *s;
+    char *name;
+    int dcl;            /* the declaring statement, 0 none */
+    char attrs[200];
+    int half;           /* a halfword FIXED BINARY: ********* */
+} PliXrEnt;
+
+static PliXrEnt *pli_xr;
+static int pli_xr_n;
+static int pli_xr_cap;
+
+/* F's order (measured: L2 before LV, S2 before SUBSTR): special
+ * characters, then digits, then letters */
+static int pli_xr_code(int c) {
+    if (c >= 'A' && c <= 'Z') return 0x200 + c;
+    if (c >= 'a' && c <= 'z') return 0x200 + c - 'a' + 'A';
+    if (c >= '0' && c <= '9') return 0x100 + c;
+    if (c == '$') return 0x5B;
+    if (c == '#') return 0x7B;
+    if (c == '@') return 0x7C;
+    if (c == '_') return 0x6D;
+    return c;
+}
+
+static int pli_xr_cmp(const void *a, const void *b) {
+    const PliXrEnt *x;
+    const PliXrEnt *y;
+    const char *p;
+    const char *q;
+    x = (const PliXrEnt *)a;
+    y = (const PliXrEnt *)b;
+    for (p = x->name, q = y->name; *p && *q; p++, q++)
+        if (pli_xr_code((unsigned char)*p) != pli_xr_code((unsigned char)*q))
+            return pli_xr_code((unsigned char)*p) - pli_xr_code((unsigned char)*q);
+    if (*p || *q) return *p ? 1 : -1;
+    return x->dcl - y->dcl;
+}
+
+static void pli_xr_cat(char *b, const char *w) {
+    size_t n;
+    n = strlen(b);
+    if (n + strlen(w) + 2 >= 200) return;
+    /* a comma between attributes, none after the dimensions: (10)AUTOMATIC */
+    if (n > 0 && !(b[0] == '(' && strchr(b, ')') == b + n - 1)) { b[n++] = ','; b[n] = 0; }
+    strcat(b, w);
+}
+
+/* base, scale and precision, F's way, from a type */
+static void pli_xr_type(char *b, PTy t) {
+    char w[40];
+    switch (t.k) {
+    case TK_FIXBIN: pli_xr_cat(b, "BINARY"); snprintf(w, sizeof w, "FIXED(%d,%d)", t.p, t.q); pli_xr_cat(b, w); break;
+    case TK_FIXDEC: pli_xr_cat(b, "DECIMAL"); snprintf(w, sizeof w, "FIXED(%d,%d)", t.p, t.q); pli_xr_cat(b, w); break;
+    case TK_FLTBIN:
+        pli_xr_cat(b, "BINARY");
+        pli_xr_cat(b, t.p <= 21 ? "FLOAT(SINGLE)" : t.p <= 53 ? "FLOAT(DOUBLE)" : "FLOAT(EXTENDED)");
+        break;
+    case TK_FLTDEC:
+        pli_xr_cat(b, "DECIMAL");
+        pli_xr_cat(b, t.p <= 6 ? "FLOAT(SINGLE)" : t.p <= 16 ? "FLOAT(DOUBLE)" : "FLOAT(EXTENDED)");
+        break;
+    case TK_CHAR:
+    case TK_BIT:
+        if (t.len < 0) strcpy(w, "STRING(*)"); else snprintf(w, sizeof w, "STRING(%d)", t.len);
+        pli_xr_cat(b, w);
+        pli_xr_cat(b, t.k == TK_CHAR ? "CHARACTER" : "BIT");
+        if (t.var) pli_xr_cat(b, "VARYING");
+        break;
+    case TK_PIC: {
+        char w2[80];
+        int ch;
+        ch = t.pic && (strchr(t.pic, 'X') || strchr(t.pic, 'A'));
+        pli_xr_cat(b, ch ? "CHARACTER" : "DECIMAL");
+        snprintf(w2, sizeof w2, "PICTURE(%.60s)", t.pic ? t.pic : "");
+        pli_xr_cat(b, w2);
+        break;
+    }
+    case TK_PTR: pli_xr_cat(b, "POINTER"); break;
+    case TK_OFFSET: pli_xr_cat(b, "OFFSET"); break;
+    case TK_AREA: pli_xr_cat(b, "AREA"); break;
+    case TK_EVENT: pli_xr_cat(b, "EVENT"); break;
+    case TK_LABEL: pli_xr_cat(b, "LABEL"); break;
+    case TK_ENTRY: pli_xr_cat(b, "ENTRY"); break;
+    case TK_FILE: pli_xr_cat(b, "FILE"); break;
+    case TK_STRUCT: pli_xr_cat(b, "STRUCTURE"); break;
+    default: break;
+    }
+}
+
+/* what a procedure returns, as declared or by default (its name's first
+ * letter, I to N FIXED BINARY(15), any other FLOAT DECIMAL(6)) */
+static void pli_xr_returns(char *b, Attr *r, const char *name) {
+    int h;
+    h = r ? r->has : 0;
+    if (h & (AT_CHAR | AT_BIT)) {
+        char w[40];
+        if (r->lenx && r->lenx->k == E_NUM && r->lenx->s) {
+            snprintf(w, sizeof w, "STRING(%d)", atoi(r->lenx->s));
+            pli_xr_cat(b, w);
+        } else pli_xr_cat(b, "STRING(*)");
+        pli_xr_cat(b, (h & AT_CHAR) ? "CHARACTER" : "BIT");
+        if (h & AT_VARYING) pli_xr_cat(b, "VARYING");
+        return;
+    }
+    if (h & AT_POINTER) { pli_xr_cat(b, "POINTER"); return; }
+    if (h & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL)) {
+        PTy t;
+        memset(&t, 0, sizeof t);
+        if (h & AT_FIXED) {
+            t.k = (h & AT_BINARY) ? TK_FIXBIN : TK_FIXDEC;
+            t.p = (h & AT_PREC) ? r->p : (h & AT_BINARY) ? 15 : 5;
+            t.q = (h & AT_PREC) ? r->q : 0;
+        } else {
+            t.k = (h & AT_BINARY) ? TK_FLTBIN : TK_FLTDEC;
+            t.p = (h & AT_PREC) ? r->p : (h & AT_BINARY) ? 21 : 6;
+        }
+        pli_xr_type(b, t);
+        return;
+    }
+    if (name[0] >= 'I' && name[0] <= 'N') pli_xr_cat(b, "BINARY,FIXED(15,0)");
+    else pli_xr_cat(b, "DECIMAL,FLOAT(SINGLE)");
+}
+
+static int pli_xr_stmt(int line) {
+    int h;
+    h = pli_lst_home(line);
+    return h > 0 ? pli_lst_stmt_of(h) : 0;
+}
+
+static void pli_xr_add(Sym *s, Sym *top, const char *in) {
+    PliXrEnt *e;
+    char *b;
+    Sym *m;
+    if (!s->name || !(isalpha((unsigned char)s->name[0]) || strchr("$#@", s->name[0]))) return;
+    if (pli_xr_n >= pli_xr_cap) {
+        int nc;
+        PliXrEnt *nx;
+        nc = pli_xr_cap ? pli_xr_cap * 2 : 256;
+        nx = (PliXrEnt *)realloc(pli_xr, (size_t)nc * sizeof *nx);
+        if (!nx) return;
+        pli_xr = nx;
+        pli_xr_cap = nc;
+    }
+    e = &pli_xr[pli_xr_n++];
+    memset(e, 0, sizeof *e);
+    e->s = s;
+    e->name = s->name;
+    e->dcl = pli_xr_stmt(s->line);
+    b = e->attrs;
+    if (s->kind == SK_VAR && !s->iscond && s->ndim > 0) {
+        char d[80];
+        int i;
+        int n;
+        n = 0;
+        d[n++] = '(';
+        for (i = 0; i < s->ndim && n < 60; i++) {
+            if (i > 0) d[n++] = ',';
+            /* as declared, an expression an asterisk (F's way) */
+            if (s->at && i < s->at->ndim) {
+                Ast *lo;
+                Ast *hi;
+                lo = s->at->lo[i];
+                hi = s->at->hi[i];
+                if (lo) n += snprintf(d + n, sizeof d - (size_t)n, "%.12s:", lo->k == E_NUM && lo->s ? lo->s : "*");
+                n += snprintf(d + n, sizeof d - (size_t)n, "%.12s",
+                              s->at->dimstar[i] || !hi || hi->k != E_NUM || !hi->s ? "*" : hi->s);
+                continue;
+            }
+            if (s->dyn || s->dimstar || s->ctlstar) { d[n++] = '*'; continue; }
+            n += snprintf(d + n, sizeof d - (size_t)n, "%d", s->lo[i] + s->ext[i] - 1);
+        }
+        d[n++] = ')';
+        d[n] = 0;
+        strcpy(b, d);
+    }
+    if (in) { strcat(b, "IN "); strcat(b, in); }
+    switch (s->kind) {
+    case SK_LABEL:
+        pli_xr_cat(b, "STATEMENT LABEL CONSTANT");
+        break;
+    case SK_PROC:
+        if (s->proc && s->proc->k == S_PROC && !s->proc->body) pli_xr_cat(b, "EXTERNAL");
+        pli_xr_cat(b, "ENTRY");
+        pli_xr_returns(b, s->proc ? s->proc->ret : 0, s->name);
+        break;
+    case SK_FILE: {
+        int f;
+        f = s->at ? s->at->fattrs : 0;
+        pli_xr_cat(b, "FILE");
+        if (!s->at || !(s->at->has & AT_INTERNAL)) pli_xr_cat(b, "EXTERNAL");
+        if (f & FA_STREAM) pli_xr_cat(b, "STREAM");
+        if (f & FA_RECORD) pli_xr_cat(b, "RECORD");
+        if (f & FA_INPUT) pli_xr_cat(b, "INPUT");
+        if (f & FA_OUTPUT) pli_xr_cat(b, "OUTPUT");
+        if (f & FA_UPDATE) pli_xr_cat(b, "UPDATE");
+        if (f & FA_SEQUENTIAL) pli_xr_cat(b, "SEQUENTIAL");
+        if (f & FA_DIRECT) pli_xr_cat(b, "DIRECT");
+        if (f & FA_KEYED) pli_xr_cat(b, "KEYED");
+        if (f & FA_PRINT) pli_xr_cat(b, "PRINT");
+        break;
+    }
+    case SK_BUILTIN:
+        pli_xr_cat(b, "GENERIC");
+        pli_xr_cat(b, "BUILT-IN FUNCTION");
+        break;
+    case SK_GENERIC:
+        pli_xr_cat(b, "GENERIC");
+        break;
+    case SK_CONST:
+        pli_xr_cat(b, "CONSTANT");
+        pli_xr_type(b, s->ty);
+        break;
+    default:
+        if (s->iscond) { pli_xr_cat(b, "CONDITION"); if (s->isext) pli_xr_cat(b, "EXTERNAL"); break; }
+        if (top->at && top->at->ctl) pli_xr_cat(b, "CONTROLLED");
+        else if (top->sc == SC_STATIC) pli_xr_cat(b, "STATIC");
+        else if (top->sc == SC_BASED) {
+            char w[60];
+            if (top->at && top->at->based && top->at->based->s) {
+                snprintf(w, sizeof w, "BASED(%.40s)", top->at->based->s);
+                pli_xr_cat(b, w);
+            } else pli_xr_cat(b, "BASED");
+        } else if (top->sc == SC_PARAM) pli_xr_cat(b, "PARAMETER");
+        else if (top->sc == SC_DEFINED) { pli_xr_cat(b, "AUTOMATIC"); pli_xr_cat(b, "DEFINED"); }
+        else pli_xr_cat(b, "AUTOMATIC");
+        if (top->isext) pli_xr_cat(b, "EXTERNAL");
+        if (s->ty.k != TK_STRUCT && s->ty.k != TK_LABEL && s->ty.k != TK_ENTRY && s->ty.k != TK_FILE) {
+            int al;
+            al = !(s->ty.k == TK_CHAR || s->ty.k == TK_BIT || s->ty.k == TK_PIC);
+            if (s->at && (s->at->has & AT_ALIGNED)) al = 1;
+            if (s->at && (s->at->has & AT_UNALIGNED)) al = 0;
+            pli_xr_cat(b, al ? "ALIGNED" : "UNALIGNED");
+        }
+        if (s->at && (s->at->has & AT_INIT)) pli_xr_cat(b, "INITIAL");
+        if (s->ty.k == TK_FILE) { pli_xr_cat(b, "FILE"); pli_xr_cat(b, "VARIABLE"); }
+        else if (s->ty.k == TK_ENTRY) { pli_xr_cat(b, "ENTRY"); pli_xr_cat(b, "VARIABLE"); }
+        else if (s->ty.k == TK_LABEL) pli_xr_cat(b, "LABEL");
+        else pli_xr_type(b, s->ty);
+        e->half = s->ty.k == TK_FIXBIN && s->ty.p <= 15;
+        break;
+    }
+    if (s->ty.k == TK_STRUCT && s->kind == SK_VAR) {
+        char chain[200];
+        if (in) snprintf(chain, sizeof chain, "%s IN %s", s->name, in);
+        else snprintf(chain, sizeof chain, "%s", s->name);
+        for (m = s->members; m; m = m->sib) pli_xr_add(m, top, pl_save(chain, (int)strlen(chain)));
+    }
+}
+
+/* every identifier of the program: its blocks' symbols */
+static void pli_xr_collect(void) {
+    Blk *b;
+    for (b = pl_outer; b; b = b == pl_outer ? blk_all : b->allnext) {
+        Sym *s;
+        for (s = b->syms; s; s = s->next) {
+            if (s->kind == SK_BUILTIN && s->line <= 0) continue;
+            pli_xr_add(s, s, 0);
+        }
+    }
+    if (pli_xr_n > 1) qsort(pli_xr, (size_t)pli_xr_n, sizeof *pli_xr, pli_xr_cmp);
+}
+
+/* a field's text at column col of b, folded after a comma past 130 */
+static void pli_xr_field(int skip, char *b, int col, const char *text) {
+    const char *p;
+    p = text;
+    for (;;) {
+        int n;
+        int room;
+        n = (int)strlen(p);
+        room = 131 - col;
+        if (n > room) {
+            int k;
+            for (k = room; k > 0 && p[k - 1] != ','; k--) ;
+            n = k > 0 ? k : room;
+        }
+        memset(b + (int)strlen(b), ' ', (size_t)(col - (int)strlen(b)));
+        memcpy(b + col, p, (size_t)n);
+        b[col + n] = 0;
+        pli_lst_put(skip, b);
+        p = p + n;
+        if (!*p) break;
+        skip = 0;
+        b[0] = 0;
+    }
+}
+
+/* the elements of an array by its declared constant bounds; 0 if any is not */
+static long pli_xr_cnelem(Sym *s) {
+    long n;
+    int i;
+    n = 1;
+    if (!s->at) return 0;
+    for (i = 0; i < s->at->ndim; i++) {
+        Ast *lo;
+        Ast *hi;
+        lo = s->at->lo[i];
+        hi = s->at->hi[i];
+        if (s->at->dimstar[i] || !hi || hi->k != E_NUM || (lo && lo->k != E_NUM)) return 0;
+        n = n * (atol(hi->s) - (lo ? atol(lo->s) : 1) + 1);
+    }
+    return n;
+}
+
+static void pli_xr_print(void) {
+    char b[300];
+    int i;
+    pli_xr_collect();
+    if (pli_xr_n == 0) return;
+    pli_lst_eject();
+    pli_lst_put(0, pli_opt_atr && pli_opt_xref ?
+                "                                                    ATTRIBUTE AND CROSS-REFERENCE TABLE" :
+                pli_opt_atr ? "                                                    ATTRIBUTE TABLE" :
+                "                                                    CROSS-REFERENCE TABLE");
+    pli_lst_sub = pli_opt_atr && pli_opt_xref ? "DCL NO.         IDENTIFIER                          ATTRIBUTES AND REFERENCES" :
+                  pli_opt_atr ? "DCL NO.         IDENTIFIER                          ATTRIBUTES" :
+                  "DCL NO.         IDENTIFIER                          REFERENCES";
+    pli_lst_put(2, pli_lst_sub);
+    for (i = 0; i < pli_xr_n; i++) {
+        PliXrEnt *e;
+        e = &pli_xr[i];
+        memset(b, ' ', 52);
+        b[52] = 0;
+        if (e->dcl) { char d[16]; int n; n = snprintf(d, sizeof d, "%d", e->dcl); memcpy(b, d, (size_t)n); }
+        if (e->half) memcpy(b + 6, "*********", 9);
+        memcpy(b + 16, e->name, strlen(e->name) > 35 ? 35 : strlen(e->name));
+        if (pli_opt_atr) {
+            b[52] = 0;
+            {
+                int k;
+                for (k = 51; k >= 0 && b[k] == ' '; k--) b[k] = 0;
+            }
+            pli_xr_field(i == 0 ? 2 : 1, b, 52, e->attrs);
+        } else {
+            int k;
+            for (k = 51; k >= 0 && b[k] == ' '; k--) b[k] = 0;
+            pli_lst_put(i == 0 ? 2 : 1, b);
+        }
+    }
+    pli_lst_sub = 0;
+    /* the aggregate-length table: major structures and arrays not in
+     * one; with ATR (F prints none for XREF alone, measured), and only
+     * when there is one */
+    if (!pli_opt_atr) return;
+    {
+        int first;
+        first = 1;
+        for (i = 0; i < pli_xr_n; i++) {
+            Sym *s;
+            char len[40];
+            int k;
+            s = pli_xr[i].s;
+            if (s->kind != SK_VAR || s->parent || s->iscond) continue;
+            if (s->ty.k != TK_STRUCT && s->ndim == 0) continue;
+            if (s->sc == SC_DEFINED) strcpy(len, "DEFINED");
+            else if (s->at && s->at->ctl && s->ty.k != TK_STRUCT && !s->dynlen && pli_xr_cnelem(s) > 0)
+                snprintf(len, sizeof len, "%ld", pli_xr_cnelem(s) * (long)ty_bytes(s->ty));
+            else if (s->dyn || s->dimstar || s->dynlen || s->dynlay || s->bdyn) strcpy(len, "ADJUSTABLE");
+            else {
+                long n;
+                n = s->ty.k == TK_STRUCT ? (long)s->size : (long)ty_bytes(s->ty);
+                for (k = 0; k < s->ndim; k++) n = n * s->ext[k];
+                snprintf(len, sizeof len, "%ld", n);
+            }
+            memset(b, ' ', 52);
+            b[52] = 0;
+            {
+                char d[16];
+                int n;
+                n = snprintf(d, sizeof d, "%d", pli_xr[i].dcl);
+                if (pli_xr[i].dcl) memcpy(b, d, (size_t)n);
+            }
+            memcpy(b + 16, s->name, strlen(s->name) > 35 ? 35 : strlen(s->name));
+            strcpy(b + 52, len);
+            if (first) {
+                pli_lst_eject();
+                pli_lst_put(0, "                                       AGGREGATE LENGTH TABLE");
+                pli_lst_sub = "STATEMENT NO.   IDENTIFIER                          LENGTH IN BYTES";
+                pli_lst_put(2, pli_lst_sub);
+            }
+            pli_lst_put(first ? 2 : 1, b);
+            first = 0;
+        }
+    }
+    pli_lst_sub = 0;
 }
 
 /* The listing, written once, however the compile ends */
@@ -399,6 +803,7 @@ static void pli_lst_finish(int rc) {
             }
         }
     }
+    if (pli_opt_atr || pli_opt_xref) pli_xr_print();
     snprintf(b, sizeof b, "*STATISTICS*     SOURCE RECORDS = %8d,PROG TEXT STMNTS = %8d",
              pli_lst_nline, pli_lst_nstmt);
     pli_lst_put(2, b);

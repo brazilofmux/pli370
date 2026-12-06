@@ -5,6 +5,7 @@
 # messages) and the step return codes go to prog.plf beside the
 # source, the whole job listing to prog.plflst.  Source lines must fit
 # PL/I (F)'s margins, columns 2-72; input, if given, is GO.SYSIN.
+# PLFPARM, if set, is more of the compiler's options (ATR,XREF,...).
 #
 # The card reader (ascii mode) translates with Hercules' own table, in
 # which `|` arrives as 0x6A, the broken bar -- not PL/I's OR, 0x4F, so
@@ -44,7 +45,7 @@ J
 cat <<J
 //PLFRUN   JOB (1),'PLFRUN',CLASS=A,MSGCLASS=Z,MSGLEVEL=(1,1),
 //             REGION=4096K,USER=HERC01,PASSWORD=@HERC01PW@
-//PL1L   EXEC  PGM=IEMAA,PARM='LOAD,NODECK'
+//PL1L   EXEC  PGM=IEMAA,PARM='LOAD,NODECK${PLFPARM:+,$PLFPARM}'
 //SYSPRINT DD  SYSOUT=Z
 //SYSLIN   DD  DSNAME=&&LOADSET,DISP=(MOD,PASS),UNIT=SYSSQ,
 //             SPACE=(80,(250,100))

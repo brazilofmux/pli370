@@ -179,8 +179,10 @@ rest are PL/I (F)'s, by its names and with its defaults:
   LIST        the generated assembler, after the source, each
                 statement's code under * STATEMENT NUMBER n (LINE n);
                 SYSPUNCH is the same with it or without
-  XREF, ATR   taken and shown; their parts of the listing are still to
-                come (issue #3 on GitHub)
+  ATR         PL/I (F)'s attribute table, each identifier with its
+                attributes in F's words, and its aggregate-length table
+  XREF        the cross-reference table; its statement numbers are
+                still to come (issue #3 on GitHub)
 
 F's others (EBCDIC, CHAR60, MACRO, SOURCE2, COMP, EXTREF, LOAD, DECK,
 STMT, SIZE=, OPT=, NEST, OPLIST, SYNCHKT and the like) are taken and

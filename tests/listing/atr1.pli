@@ -1,0 +1,44 @@
+ /* PARM: ATR,XREF */
+ /* ATR and XREF: an identifier of every kind, its attributes as
+    PL/I (F) lists them, and the statements it appears in */
+ ATR1: PROCEDURE OPTIONS(MAIN);
+    DCL A FIXED DECIMAL(5,2) INIT(1.5);
+    DCL B FIXED BINARY(31) STATIC;
+    DCL C FLOAT DECIMAL(6);
+    DCL D FLOAT DECIMAL(16);
+    DCL S CHARACTER(12) VARYING;
+    DCL T CHARACTER(4);
+    DCL F BIT(8) ALIGNED;
+    DCL V(10) FIXED BINARY(15);
+    DCL W(0:3,2) FLOAT BINARY(21) STATIC;
+    DCL 1 R,
+          2 R1 FIXED DECIMAL(3),
+          2 R2 CHARACTER(5);
+    DCL G FIXED BINARY(31) STATIC EXTERNAL;
+    DCL P POINTER;
+    DCL X FIXED BINARY(31) BASED(P);
+    DCL OUT FILE STREAM OUTPUT PRINT;
+    DCL SUB ENTRY(FIXED BINARY(31));
+    A = A + 1;
+    K = 2;
+    Z = 3.5;
+    ALLOCATE X;
+    X = K;
+    B = X;
+    CALL Q(B);
+    S = 'ABC';
+    T = S;
+    F = '1'B;
+    V(1) = K;
+    W(0,1) = Z;
+    R1 = A;
+    R2 = T;
+ L1: PUT SKIP LIST(A, B, S, T, F, V(1), W(0,1), R1, R2);
+    C = 1;
+    D = C;
+    G = 0;
+ Q: PROCEDURE(N);
+    DCL N FIXED BINARY(31);
+    N = N + 1;
+ END Q;
+ END ATR1;

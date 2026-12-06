@@ -1,0 +1,106 @@
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    1
+ 
+0PLI370 OPTIONS SPECIFIED ARE AS FOLLOWS--
+0     ATR,XREF
+-*OPTIONS IN EFFECT*     SOURCE,ATR,XREF,NOLIST,LINECNT=050,SORMGIN=(002,072),FLAGW
+0(XREF'S STATEMENT NUMBERS ARE STILL TO COME: PLI370 ISSUE #3)
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    2
+ 
+   STMT   LINE
+             1        /* PARM: ATR,XREF */
+             2        /* ATR and XREF: an identifier of every kind, its attributes as
+             3           PL/I (F) lists them, and the statements it appears in */
+      1      4        ATR1: PROCEDURE OPTIONS(MAIN);
+      2      5           DCL A FIXED DECIMAL(5,2) INIT(1.5);
+      3      6           DCL B FIXED BINARY(31) STATIC;
+      4      7           DCL C FLOAT DECIMAL(6);
+      5      8           DCL D FLOAT DECIMAL(16);
+      6      9           DCL S CHARACTER(12) VARYING;
+      7     10           DCL T CHARACTER(4);
+      8     11           DCL F BIT(8) ALIGNED;
+      9     12           DCL V(10) FIXED BINARY(15);
+     10     13           DCL W(0:3,2) FLOAT BINARY(21) STATIC;
+     11     14           DCL 1 R,
+            15                 2 R1 FIXED DECIMAL(3),
+            16                 2 R2 CHARACTER(5);
+     12     17           DCL G FIXED BINARY(31) STATIC EXTERNAL;
+     13     18           DCL P POINTER;
+     14     19           DCL X FIXED BINARY(31) BASED(P);
+     15     20           DCL OUT FILE STREAM OUTPUT PRINT;
+     16     21           DCL SUB ENTRY(FIXED BINARY(31));
+     17     22           A = A + 1;
+     18     23           K = 2;
+       *** W ***      K is not declared: FIXED BINARY(15), as IBM's compilers declare it implicitly (G declares every
+                      name, App. D.5.2)
+     19     24           Z = 3.5;
+       *** W ***      Z is not declared: FLOAT DECIMAL(6), as IBM's compilers declare it implicitly (G declares every
+                      name, App. D.5.2)
+     20     25           ALLOCATE X;
+     21     26           X = K;
+     22     27           B = X;
+     23     28           CALL Q(B);
+     24     29           S = 'ABC';
+     25     30           T = S;
+     26     31           F = '1'B;
+     27     32           V(1) = K;
+     28     33           W(0,1) = Z;
+     29     34           R1 = A;
+     30     35           R2 = T;
+     31     36        L1: PUT SKIP LIST(A, B, S, T, F, V(1), W(0,1), R1, R2);
+     32     37           C = 1;
+     33     38           D = C;
+     34     39           G = 0;
+     35     40        Q: PROCEDURE(N);
+     36     41           DCL N FIXED BINARY(31);
+     37     42           N = N + 1;
+     38     43        END Q;
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    3
+ 
+     39     44        END ATR1;
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    4
+ 
+                                                     ATTRIBUTE AND CROSS-REFERENCE TABLE
+-DCL NO.         IDENTIFIER                          ATTRIBUTES AND REFERENCES
+-2               A                                   AUTOMATIC,ALIGNED,INITIAL,DECIMAL,FIXED(5,2)
+01               ATR1                                ENTRY,DECIMAL,FLOAT(SINGLE)
+03               B                                   STATIC,ALIGNED,BINARY,FIXED(31,0)
+04               C                                   AUTOMATIC,ALIGNED,DECIMAL,FLOAT(SINGLE)
+05               D                                   AUTOMATIC,ALIGNED,DECIMAL,FLOAT(DOUBLE)
+08               F                                   AUTOMATIC,ALIGNED,STRING(8),BIT
+012              G                                   STATIC,EXTERNAL,ALIGNED,BINARY,FIXED(31,0)
+018    ********* K                                   AUTOMATIC,ALIGNED,BINARY,FIXED(15,0)
+031              L1                                  STATEMENT LABEL CONSTANT
+036              N                                   PARAMETER,ALIGNED,BINARY,FIXED(31,0)
+015              OUT                                 FILE,EXTERNAL,STREAM,OUTPUT,PRINT
+013              P                                   AUTOMATIC,ALIGNED,POINTER
+035              Q                                   ENTRY,DECIMAL,FLOAT(SINGLE)
+011              R                                   AUTOMATIC,STRUCTURE
+011              R1                                  IN R,AUTOMATIC,ALIGNED,DECIMAL,FIXED(3,0)
+011              R2                                  IN R,AUTOMATIC,UNALIGNED,STRING(5),CHARACTER
+06               S                                   AUTOMATIC,UNALIGNED,STRING(12),CHARACTER,VARYING
+016              SUB                                 EXTERNAL,ENTRY,DECIMAL,FLOAT(SINGLE)
+07               T                                   AUTOMATIC,UNALIGNED,STRING(4),CHARACTER
+09     ********* V                                   (10)AUTOMATIC,ALIGNED,BINARY,FIXED(15,0)
+010              W                                   (0:3,2)STATIC,ALIGNED,BINARY,FLOAT(SINGLE)
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    5
+ 
+-DCL NO.         IDENTIFIER                          ATTRIBUTES AND REFERENCES
+014              X                                   BASED(P),ALIGNED,BINARY,FIXED(31,0)
+019              Z                                   AUTOMATIC,ALIGNED,DECIMAL,FLOAT(SINGLE)
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    6
+ 
+                                        AGGREGATE LENGTH TABLE
+-STATEMENT NO.   IDENTIFIER                          LENGTH IN BYTES
+-11              R                                   7
+09               V                                   20
+010              W                                   32
+-*STATISTICS*     SOURCE RECORDS =       44,PROG TEXT STMNTS =       39
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    7
+ 
+0COMPILER DIAGNOSTICS.
+- WARNINGS.
+0    STMT    18  LINE    23  K is not declared: FIXED BINARY(15), as IBM's compilers declare it implicitly (G declares every
+                             name, App. D.5.2)
+0    STMT    19  LINE    24  Z is not declared: FLOAT DECIMAL(6), as IBM's compilers declare it implicitly (G declares every
+                             name, App. D.5.2)
+-*END OF COMPILATION*     RETURN CODE 4, WARNINGS

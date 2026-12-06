@@ -1,0 +1,37 @@
+ /* NOZERODIVIDE, NOOVERFLOW and NOUNDERFLOW on a statement.  The
+    hardware's interrupts (a float divide, exponent overflow and
+    underflow) and the run time's own (decimal division, MOD) go by
+    without the ON-unit when the prefix disables them; the same
+    statements without it raise the condition.  A prefix holds for
+    its statement only: the line word's high byte (plispie.asm) */
+ NOCOND: PROCEDURE OPTIONS(MAIN);
+    DCL (X, Y, Z) FLOAT DECIMAL(6);
+    DCL (A, B, C) FIXED DECIMAL(5);
+    DCL N FIXED BINARY(31) INITIAL(0);
+    X = 1;  Y = 0;  A = 7;  B = 0;
+    ON ZERODIVIDE BEGIN;  N = N + 1;  GO TO Z1;  END;
+    (NOZERODIVIDE): Z = X / Y;
+    (NOZERODIVIDE): C = A / B;
+    (NOZERODIVIDE): C = MOD(A, B);
+    PUT SKIP LIST('ZERODIVIDE OFF', N);
+    Z = X / Y;
+ Z1: PUT SKIP LIST('FLOAT DIVIDE', N);
+    ON ZERODIVIDE BEGIN;  N = N + 1;  GO TO Z2;  END;
+    C = A / B;
+ Z2: PUT SKIP LIST('DECIMAL DIVIDE', N);
+    ON ZERODIVIDE BEGIN;  N = N + 1;  GO TO Z3;  END;
+    C = MOD(A, B);
+ Z3: PUT SKIP LIST('MOD', N);
+    N = 0;  X = 1E60;
+    ON OVERFLOW BEGIN;  N = N + 1;  GO TO O1;  END;
+    (NOOVERFLOW): Z = X * X;
+    PUT SKIP LIST('OVERFLOW OFF', N);
+    Z = X * X;
+ O1: PUT SKIP LIST('OVERFLOW ON', N);
+    N = 0;  X = 1E-60;
+    ON UNDERFLOW BEGIN;  N = N + 1;  GO TO U1;  END;
+    (NOUNDERFLOW): Z = X * X;
+    PUT SKIP LIST('UNDERFLOW OFF', N);
+    Z = X * X;
+ U1: PUT SKIP LIST('UNDERFLOW ON', N);
+ END NOCOND;

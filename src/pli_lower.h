@@ -230,9 +230,9 @@ static int cond_enabled(int k) {
  * division, MOD and the math built-ins do not go through the SPIE exit,
  * so the statement's prefix travels in the line: bit 24 NOOVERFLOW,
  * 25 NOUNDERFLOW, 26 NOZERODIVIDE.  The line itself is the low 24 bits. */
-static int hw_cond_line(void) {
+static int hw_cond_line_at(int at) {
     int line;
-    line = pl_rtline(wl_line);
+    line = pl_rtline(at);
 #ifdef PLI_HW_CONDITIONS
     if (!cond_enabled(C_OVERFLOW)) line |= 1 << 24;
     if (!cond_enabled(C_UNDERFLOW)) line |= 1 << 25;
@@ -240,6 +240,7 @@ static int hw_cond_line(void) {
 #endif
     return line;
 }
+static int hw_cond_line(void) { return hw_cond_line_at(wl_line); }
 
 /* STRINGSIZE (beyond G): a string of slen characters or bits assigned
  * to a target whose maximum is dlen, the rest cut after the ON-unit */

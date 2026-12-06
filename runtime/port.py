@@ -964,13 +964,14 @@ static void isam_write(struct pli_file *f, const char *src, int n, const char *k
         if (!isam_fill(f, c->wbuf + (IS_BLOCKED(c) ? 0 : c->keylen), src, n, k, kn, line)) return;
         if (!IS_BLOCKED(c)) memcpy(c->wbuf, c->kbuf, (size_t)c->keylen);
         r = isam_put(c, c->wbuf);
-        /* DCBEXCD1 is the high byte of the halfword above X'10000':
-         * sequence X'80' is 0x18000, duplicate X'40' is 0x14000.
-         * A key equal to the last is a duplicate. */
-        if (r == 0x18000 && c->loaded && memcmp(c->kbuf, c->lastk, (size_t)c->keylen) == 0) r = 0x14000;
+        /* DCBEXCD2 is the low byte: X'80' a sequence check, X'40' a
+         * duplicate.  Out of sequence with the last key's own is a
+         * duplicate, as the ISAM Interface Program reports one on a
+         * KSDS (measured on MVS: tests/s370/isam, vsamisu). */
+        if (r == 0x10080 && c->loaded && memcmp(c->kbuf, c->lastk, (size_t)c->keylen) == 0) r = 0x10040;
         if (r == 0) { memcpy(c->lastk, c->kbuf, (size_t)c->keylen); c->loaded = 1; }
-        if (r == 0x18000) { raise_io_key(f, IO_KEY, 53, line, k, kn, "the key is not after the last one"); return; }
-        if (r == 0x14000) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
+        if (r == 0x10080) { raise_io_key(f, IO_KEY, 53, line, k, kn, "the key is not after the last one"); return; }
+        if (r == 0x10040) { raise_io_key(f, IO_KEY, 52, line, k, kn, "a record has the key already"); return; }
     } else if (c->mode == 5) {
         /* WRITE KN: the record after 16 bytes BISAM keeps */
         if (!isam_fill(f, c->wbuf + 16, src, n, k, kn, line)) return;

@@ -20,9 +20,11 @@
 * the statement's line in the latest PL/I save area on the chain (its
 * mark X'D7D3C9F3', its line at 216: backend/hir_codegen_s370.h), and
 * calls pli_raise(cond, oncode, line, 0, 0).  A statement's prefix can
-* disable that condition: the frame's word at 220, and bits 3, 5 and 6
-* of its low byte are OVERFLOW, UNDERFLOW and ZERODIVIDE.  When the bit
-* is on, the result stays the fixup's and pli_raise is not called.  If
+* disable that condition: the line word's high byte, X'01' NOOVERFLOW,
+* X'02' NOUNDERFLOW, X'04' NOZERODIVIDE (bits 24-26 of the word, as the
+* run time's software raisers are told; the line is the low 24 bits).
+* When the bit is on, the result stays the fixup's and pli_raise is not
+* called.  If
 * pli_raise returns -- an ON-unit for UNDERFLOW may -- TRAMP divides by
 * zero on purpose: the exit knows that address, and resumes the
 * interrupted program from the area, every register as it was, after
@@ -67,7 +69,10 @@ PIEXIT   DS    0H
          IC    4,7(,11)              the interrupt code
          LA    5,6                   ZERODIVIDE
          LA    6,320
-         C     4,=F'12'
+         C     4,=F'11'
+         BNE   PINDP
+         BAL   10,DPFIX              a DP's operand made packed
+PINDP    C     4,=F'12'
          BL    PISAVE                9 and 11: the division suppressed
          C     4,=F'15'
          BE    PISAVE                FP divide: the dividend stays
@@ -132,6 +137,42 @@ RESUME   L     3,28(,11)             the area (R2 at the trap)
          LM    3,13,AR3(3)           its R3-R13
          BR    14
 *
+* --- DPFIX: a DP the interrupt suppressed (decimal divide, code 11)
+* --- left the shifted dividend where its quotient and remainder go,
+* --- which the code after it reads as packed (S0C7): both are made
+* --- zero, each with its sign, whether the condition is disabled or
+* --- an ON-unit returns.  R2 the instruction, R7-R9 work, R10 back.
+DPFIX    MVC   DPREGS(64),XREGS      the program's R3-R13
+         MVC   DPREGS+56(8),12(11)   its R14 and R15, from the PIE
+         MVC   DPREGS(12),20(11)     its R0, R1 and R2
+         SR    8,8
+         SR    7,7
+         IC    7,2(,2)
+         SRL   7,4                   B1
+         LTR   7,7
+         BZ    DPNOB
+         SLL   7,2
+         L     8,DPREGS(7)           its contents
+DPNOB    LH    7,2(,2)
+         N     7,=X'00000FFF'        D1
+         AR    8,7
+         LA    8,0(,8)               the first operand
+         SR    7,7
+         IC    7,1(,2)
+         SRL   7,4                   L1, its length less one
+         EX    7,DPXC
+         LA    9,0(7,8)
+         OI    0(9),X'0C'            the remainder's sign, at the end
+         SR    9,9
+         IC    9,1(,2)
+         N     9,=X'0000000F'        L2
+         SR    7,9                   L1-L2, the quotient's length
+         LA    9,0(7,8)
+         BCTR  9,0
+         OI    0(9),X'0C'            the quotient's sign
+         BR    10
+DPXC     XC    0(0,8),0(8)
+*
 STDX     STD   0,PIREG
 LDMAX    LD    0,MAXP
 LDMAXN   LD    0,MAXN
@@ -169,21 +210,22 @@ WLOOP    CLC   0(4,7),MARK
          LTR   7,7
          BNZ   WLOOP
          B     WDONE
-WFOUND   L     6,216(,7)             the line
+WFOUND   L     6,216(,7)             the line, the prefix's bits above
+         N     6,=X'00FFFFFF'        the line alone
          L     5,ASTATE+PCONDO(13)   the condition
-         C     5,=F'3'               OVERFLOW, bit 3
+         C     5,=F'3'               OVERFLOW
          BE    WOF
-         C     5,=F'5'               UNDERFLOW, bit 5
+         C     5,=F'5'               UNDERFLOW
          BE    WUF
-         C     5,=F'6'               ZERODIVIDE, bit 6
+         C     5,=F'6'               ZERODIVIDE
          BNE   WDONE
-         TM    223(7),X'40'
+         TM    216(7),X'04'          NOZERODIVIDE
          BO    WSKIP
          B     WDONE
-WOF      TM    223(7),X'08'
+WOF      TM    216(7),X'01'          NOOVERFLOW
          BO    WSKIP
          B     WDONE
-WUF      TM    223(7),X'20'
+WUF      TM    216(7),X'02'          NOUNDERFLOW
          BO    WSKIP
 WDONE    MVC   APL(4,13),ASTATE+PCONDO(13)   cond
          MVC   APL+4(4,13),ASTATE+PONCO(13)  oncode
@@ -221,6 +263,7 @@ PICA     DC    X'02'                 the mask: exponent underflow on
          DS    0D
 PIREG    DS    D                     the register before the fixup
 XREGS    DS    16F                   the exit's own registers
+DPREGS   DS    16F                   DPFIX: the program's registers
 * the interrupted state, from the exit to TRAMP
          DS    0D
 PEND     DS    0D

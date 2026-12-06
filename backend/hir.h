@@ -126,10 +126,9 @@
 #define HI_SETSP    75
 /* pli370: the source line of the statement that begins here (val), for
  * a condition the hardware raises (pli's PLI_HW_CONDITIONS): stored in
- * the frame's header, where the program-interrupt exit reads it.
- * src2 is -(mask+2) for the conditions the statement disables
- * (OVERFLOW, UNDERFLOW, ZERODIVIDE), or -1 when none are.  src2 is not
- * an instruction reference for this kind; src1 stays -1. */
+ * the frame's header, where the program-interrupt exit reads it.  The
+ * high byte of val is the conditions the statement disables (bits 24
+ * NOOVERFLOW, 25 NOUNDERFLOW, 26 NOZERODIVIDE); the line is the rest. */
 #define HI_LINE     76
 /* a binary operation over two value operands (the ADD..SGEU range and
  * the two above); the passes that classified by the range ask this */

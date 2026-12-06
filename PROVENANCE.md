@@ -312,6 +312,13 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
+For now six files are not: `src/pli_float.h`, `pli_lower.h`,
+`pli_parse.h`, `pli_pic.h`, `pli_pp.h` and `pli_stmt.h` carry fixes a
+review made here (disabled hardware conditions, a prefix on SELECT, a
+repetition factor's overflow, STATIC BIT INITIAL, a picture's `)`,
+the preprocessor's infix `^`), sent to pli to take or change.  The
+next pull replaces them with pli's, and the table below holds again.
+
 The copied front end is byte-identical to its original at `379689b8`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py

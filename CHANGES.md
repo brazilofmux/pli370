@@ -6,6 +6,26 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
+## Since 2026-12-05
+
+- **NOOVERFLOW, NOUNDERFLOW and NOZERODIVIDE on a statement.**  The
+  prefix disables the condition where the hardware raises it (the
+  program-interrupt exit), and where the run time does (decimal
+  division, MOD, the math built-ins): the bits ride in the high byte
+  of the statement's line word, so a statement costs no more than it
+  did (`tests/s370/nocond.pli`, held to PL/I (F)).
+- **A decimal divide by zero that goes on.**  When ZERODIVIDE is
+  disabled, or its ON-unit returns, the DP that the interrupt
+  suppressed left the shifted dividend where its quotient goes, and
+  the next ZAP abended S0C7; the exit now leaves a quotient and a
+  remainder of zero.
+- **A multiply or divide by an indexed operand** took its address
+  after the register pair, which overwrote an index in R1, was loaded.
+- A RECURSIVE procedure passed as an entry argument gets its dynamic
+  frame; a VARYING value passed to an ASSEMBLER entry gets its length
+  prefix; a statement from `%INCLUDE` text reports its own line when
+  the hardware raises a condition.
+
 ## 2026-12-05
 
 Beyond Subset G, most of IBM's PL/I (F) and Optimizer language for

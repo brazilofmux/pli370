@@ -1,0 +1,11 @@
+
+
+ZERODIVIDE OFF                       0
+FLOAT DIVIDE                         1
+DECIMAL DIVIDE                       2
+MOD                                  3
+OVERFLOW OFF                         0
+OVERFLOW ON                          1
+UNDERFLOW OFF                        0
+UNDERFLOW ON                         1
+

@@ -50,8 +50,9 @@
 * - DECBEXC1 X'02' says only that the record is an overflow record:
 *   not an error.  The ISAM Interface Program, ISAM's macros on a
 *   VSAM KSDS, sets it on READ K's records; and in a load it reports
-*   a duplicate key as out of sequence (DCBEXCD1 X'80', not X'40'),
-*   which the run time tells apart by the last key.
+*   a duplicate key as out of sequence (DCBEXCD2 X'80', not X'40'),
+*   which the run time tells apart by the last key.  The load's
+*   sequence and duplicate bits are DCBEXCD2's, the result's low byte.
 *
 * Not reentrant: one module's save area and SYNAD flag, as the run
 * time is.  Each file's DECB is its own, in its CB.

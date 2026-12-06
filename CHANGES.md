@@ -8,6 +8,27 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 
 ## Since 2026-12-05
 
+Requests from the first user's weekend with PLI370 (issues #1, #2 and
+#3 on GitHub): IBM's return codes, PL/I (F)'s options from PARM, and a
+listing on SYSPRINT.
+
+- **Return codes by severity (#1),** as IBM's compilers give them: 0
+  clean, 4 warnings, 8 errors (nothing to assemble), 12 a compiler
+  limit, 16 no compile at all.  Every error ended the step with 1.
+  PLICLG and PLICC go on after a 4 and stop at an 8, `COND=(4,LT,PLI)`.
+- **PL/I (F)'s options from PARM (#2),** by its names, separated by
+  commas or blanks, in parentheses or not: `PARM.PLI=(LIST,XREF,SOURCE)`
+  is read, where it was ignored.  SOURCE/NOSOURCE, LINECNT=n,
+  FLAGW/FLAGE/FLAGS and SORMGIN=(m,n) act; XREF, ATR and LIST are taken
+  and shown, their parts of the listing still to come; F's others are
+  taken and do nothing; a word F does not have is a warning.
+- **A listing on SYSPRINT (#3),** laid out as F's: the options; the
+  source, each line with the number of the first statement on it, as
+  F numbers them, and its line, which the messages on SYSTERM cite;
+  each message under its line, W or E; F's table of the diagnostics;
+  the statistics and the return code.  PLICLG's and PLICC's SYSPRINT
+  have the DCB it needs (FBA, 133).  On a host, `--list=FILE` and
+  `--parm=OPTIONS` (`tests/listing.sh`).
 - **NOOVERFLOW, NOUNDERFLOW and NOZERODIVIDE on a statement.**  The
   prefix disables the condition where the hardware raises it (the
   program-interrupt exit), and where the run time does (decimal

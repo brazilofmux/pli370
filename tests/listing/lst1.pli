@@ -1,0 +1,13 @@
+ /* PARM: (XREF,BOGUS,LINECNT=40) */
+ /* The listing (s370/pli_s370_list.h): PARM's options, an unknown one
+    a warning, a warning and an error each under its line, and F's
+    table of the diagnostics; the step's return code 8 */
+ LST1: PROCEDURE OPTIONS(MAIN);
+    DCL I FIXED BINARY(31);
+    J = 1;
+    IF I = 1 THEN
+       PUT SKIP LIST('ONE');
+    ELSE
+       PUT SKIP LIST('NOT');
+    GO TO NOWHERE;
+ END LST1;

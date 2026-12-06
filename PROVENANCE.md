@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `21c570e8` on 2026-12-06: its milestones P2
+the SLOW-32 tree's commit `07f0e1e7` on 2026-12-06: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -211,8 +211,14 @@ and STATIC BIT INITIAL converts its constant as an assignment would;
 pli also made a picture's `)` a pair with `(`, and bounded the
 preprocessor's output.  `p10/bitinit`, `bitineg`, `selpfx` and four
 refusals came with it.  No new run-time entries.
+At `07f0e1e7`, the hooks this side asked for its listing (issues #1
+and #3): `pl_nwarn`, the warnings counted for return code 4;
+PLI_MSG_HOOK, each message to `pli_msg_hook`; and PLI_STMT_HOOK, each
+statement's number as PL/I (F) numbers it to `pli_stmt_hook`
+(`s370/pli_s370_list.h`).  `tests/stmtno` came with them, F's numbers
+for three probes, which `tests/listing.sh` holds the listing to.
 `ref/slow32/libpli.c`, the run time's reference, is at `ccc1710f`
-(unchanged at `21c570e8`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
+(unchanged at `07f0e1e7`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
 (CONTROLLED, FIXED BINARY(p,q)); before it at `99d6a8b4`
 (P10's first entries); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
 `card_load`); before it at `37c68781`
@@ -321,7 +327,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `21c570e8`,
+The copied front end is byte-identical to its original at `07f0e1e7`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -335,7 +341,7 @@ c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 b630e0563bb4924da033f38c789c37dedddbb0fd953ae254530223ee2fb8b8a7  src/pli_float.h
 6c2a8aa7c355e9cce73829d844be400092a7eb3fef428dfdcb3dba4b9dd1da2c  src/pli_pic.h
 c48ac5c565c4da8e9100010c0c8d8439d8b36889dad8af95148b9a7918fbe78f  src/pli_lower.h
-fe57fc8f8116e6d89ba418ca60ae44dd53ca18a8d8898d1d6be4ac168871ec9b  src/pli_parse.h
+1c160d220706ec1a2d95929dec89de7571729cd997a93373304e1e42d2730e1b  src/pli_parse.h
 cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
 c068fc083595e2179095eb6b9f61c9b8351ab7a42e95dcbb7ebe552b86985acc  src/pli_stmt.h
 40ee18f352d77e67f92c65f47b2f4f6652465808eb57841c7807fb44bdbb6875  src/pli_walk.h

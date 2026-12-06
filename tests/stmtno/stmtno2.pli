@@ -1,0 +1,18 @@
+STMTN2: PROCEDURE OPTIONS(MAIN);
+   DCL (I, J) FIXED BIN(15);
+   I = 1;
+   IF I = 1
+      THEN
+         J = 2;
+      ELSE
+         J = 3;
+   IF I = 2 THEN
+      J = 4;
+   ON CONVERSION
+      PUT SKIP LIST('CONV');
+   ON ERROR
+      BEGIN;
+         PUT SKIP LIST('ERR');
+      END;
+   PUT SKIP LIST(I, J);
+END STMTN2;

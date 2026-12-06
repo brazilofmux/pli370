@@ -311,6 +311,7 @@ struct Dft {
 /* --- Diagnostics ---------------------------------------------------- */
 
 static int pl_nerr;
+static int pl_nwarn;
 static char *pl_inname;
 
 /* A line of %INCLUDEd text is PL_INCL + its index here: the text's
@@ -358,9 +359,24 @@ static char *pl_linestr(int line, char *b) {
     return b;
 }
 
+/* A target may keep the messages and number the statements for a
+ * listing of its own (pli370's, laid out as PL/I (F)'s): it defines
+ * PLI_MSG_HOOK and PLI_STMT_HOOK and the functions, before this.  The
+ * line is as pl_msg_at is given it, PL_INCL-coded for included text. */
+#ifdef PLI_MSG_HOOK
+static void pli_msg_hook(int line, char *kind, char *msg);
+#endif
+#ifdef PLI_STMT_HOOK
+static void pli_stmt_hook(int line, int n);
+#endif
+
 static void pl_msg_at(int line, char *kind, char *msg) {
     char b[32];
     int at;
+#ifdef PLI_MSG_HOOK
+    pli_msg_hook(line, kind, msg);
+#endif
+    if (strcmp(kind, "warning: ") == 0) pl_nwarn = pl_nwarn + 1;
     at = 0;
     if (line >= PL_INCL) {
         at = pl_rtline(line);
@@ -390,6 +406,28 @@ static void pl_error_at(int line, char *msg) {
 }
 
 static void pl_lex_error(int line, char *msg) { pl_error_at(line, msg); }
+
+/* Statements numbered as PL/I (F) numbers them, from 1 in each
+ * external procedure (each a compilation of its own to F): every
+ * statement the parser reads, an IF and the units after its THEN and
+ * ELSE, an ON and its unit, each END; a label is no statement of its
+ * own, and L: END; is one.  An ELSE's line is given its unit's
+ * number as well, so a number may come twice.  WHEN and OTHERWISE count, as the later
+ * compilers count them (F has no SELECT). */
+static int pl_nstmt;
+
+static void pl_stmt_mark(int line, int n) {
+#ifdef PLI_STMT_HOOK
+    pli_stmt_hook(line, n);
+#else
+    (void)line; (void)n;
+#endif
+}
+
+static void pl_stmt_begin(int line) {
+    pl_nstmt = pl_nstmt + 1;
+    pl_stmt_mark(line, pl_nstmt);
+}
 
 /* --- Token cursor --------------------------------------------------- */
 
@@ -1385,6 +1423,8 @@ static Ast *p_stmt(void);
 /* set by p_body for the statement it reads next: a label may be on an
  * END there (G CH75), and only there */
 static int p_end_label;
+/* L: END; -- p_stmt counted the statement at its label */
+static int p_end_counted;
 
 static Ast *p_body(Ast *owner) {
     Ast *first;
@@ -1398,6 +1438,8 @@ static Ast *p_body(Ast *owner) {
             return first;
         }
         if (is_kw("END") && (tk_at(tp + 1) == T_SEMI || (tk_at(tp + 1) == T_ID && tk_at(tp + 2) == T_SEMI))) {
+            if (!p_end_counted) pl_stmt_begin(tline());
+            p_end_counted = 0;
             adv();
             if (tk() == T_ID) {
                 if (!has_label(owner, tk_s[tp])) {
@@ -1830,6 +1872,9 @@ static Ast *p_if(int line) {
     adv();
     s->y = p_unit();
     if (is_kw("ELSE")) {
+        /* F's listing gives an ELSE the number of the unit after it,
+         * on the ELSE's line as on the unit's (a THEN has none) */
+        pl_stmt_mark(tline(), pl_nstmt + 1);
         adv();
         s->els = p_unit();
     }
@@ -1839,6 +1884,7 @@ static Ast *p_if(int line) {
 /* SELECT's END [label]; */
 static void p_select_end(Ast *s) {
     if (is_kw("END")) {
+        pl_stmt_begin(tline());
         adv();
         if (tk() == T_ID) {
             if (!has_label(s, tk_s[tp])) p_error("END's label does not name this SELECT");
@@ -1861,6 +1907,7 @@ static Ast *p_select(Ast *s) {
         if (is_kw("WHEN")) {
             Ast *w;
             w = new_ast(S_WHEN, tline());
+            pl_stmt_begin(tline());
             adv();
             if (is_kw("ANY")) { w->op = 1; adv(); }
             else if (is_kw("ALL")) { w->op = 2; adv(); }
@@ -1870,6 +1917,7 @@ static Ast *p_select(Ast *s) {
             last = w;
         } else if (is_kw("OTHERWISE") || is_kw("OTHER")) {
             if (is_kw("OTHER")) p_error("OTHER is not Subset G's spelling: OTHERWISE");
+            pl_stmt_begin(tline());
             adv();
             s->els = p_unit();
             s->hasargs = 1;
@@ -2167,6 +2215,9 @@ static Ast *p_stmt(void) {
             cpon = cpoff = 0;
         }
     }
+    /* the statement's number, at its first label's line */
+    pl_stmt_begin(line);
+    if (nlbl && endok && is_kw("END")) p_end_counted = 1;
     line = tline();
     if (nlbl && endok && is_kw("END")) {
         /* G CH75: <ending> ::= [<statement-name>] <end-statement>.  The
@@ -2590,6 +2641,7 @@ static Ast *pl_parse(void) {
     Ast *s;
     tp = 0;
     if (tk() == T_EOF) { pl_error_at(1, "empty source"); return NULL; }
+    pl_nstmt = 0;
     s = p_stmt();
     if (s && s->k != S_PROC && s->k != S_PACKAGE) {
         pl_error_at(s->line, "a translation unit is one PROCEDURE or one PACKAGE (G 2.4.1)");
@@ -2618,6 +2670,7 @@ static Ast *pl_parse(void) {
             Ast *t;
             int at;
             at = tline();
+            pl_nstmt = 0;           /* each a compilation of its own to F */
             t = p_stmt();
             if (!t) return NULL;
             if (t->k != S_PROC) {

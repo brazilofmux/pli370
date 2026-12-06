@@ -4,7 +4,8 @@
 #   make runtime      the run time's objects for linking on the host with
 #                     cc370 (mvslovers' cc370 and libc370)
 #   make test         the host checks: runtime/plirt.c is what port.py
-#                     makes of ref/slow32/libpli.c; tests/refuse refused
+#                     makes of ref/slow32/libpli.c; tests/refuse refused;
+#                     the listing (tests/listing.sh)
 #   make check-asm    every test program compiles to the assembler
 #                     tests/asm.sha256 names (CI, on each platform)
 #   make asm          rewrite tests/asm.sha256 after a deliberate change
@@ -106,6 +107,7 @@ test: out/pli
 	@python3 -I runtime/port.py ref/slow32/libpli.c out/plirt.c.check && \
 	  cmp runtime/plirt.c out/plirt.c.check && echo "port: runtime/plirt.c is port.py's"
 	@bash tests/refuse.sh
+	@bash tests/listing.sh
 
 # The compiler on MVS: the same C by cc370, at -Os -- at -O1 its
 # assembler passes as370's 131,071 statements, and the symbols defined

@@ -18,6 +18,12 @@
 #include <stdio.h>
 #include <time.h>
 #include <stdlib.h>
+#ifdef PLI_TARGET_S370
+/* pli's exit(n): the listing finished first, and on MVS 1, which
+ * is terminal, ends the step with 16 (s370/pli_s370_list.h) */
+static void pli_exit(int n);
+#define exit(n) pli_exit(n)
+#endif
 #include <string.h>
 #ifndef __MVS__
 #include <unistd.h>
@@ -54,6 +60,10 @@
 #include "hir_burg.h"
 #include "hir_regalloc.h"
 #endif
+#ifdef PLI_TARGET_S370
+#define PLI_MSG_HOOK
+#define PLI_STMT_HOOK
+#endif
 #include "pli_parse.h"
 #include "pli_walk.h"
 #include "pli_lower.h"
@@ -63,6 +73,7 @@
 #ifdef PLI_TARGET_S370
 #include "hir_codegen_s370.h"
 #include "pli_s370_main.h"
+#include "pli_s370_list.h"
 #else
 #include "hir_codegen.h"
 #endif
@@ -302,7 +313,7 @@ static int set_prefix(char *l) {
     return 1;
 }
 
-#ifdef __MVS__
+#ifdef PLI_TARGET_S370
 /* PARM's MARGINS(m,n): 1 when a is one (and taken), 0 when a is not */
 static int pl_parm_margins(const char *a) {
     int m;
@@ -346,9 +357,59 @@ static int pl_parm_prefix(const char *a) {
     return 1;
 }
 
+/* One word of PARM (s370/pli_s370_list.h splits them): MARGINS and
+ * PREFIX, SORMGIN=(m,n) as MARGINS, PL/I (F)'s options; anything else
+ * a warning */
+static void pl_parm_item(char *w) {
+    char m[120];
+    if (strncmp(w, "SORMGIN=(", 9) == 0 || strncmp(w, "SORMGIN(", 8) == 0) {
+        int a;
+        int b;
+        char *p;
+        p = strchr(w, '(') + 1;
+        a = 0; b = 0;
+        while (*p >= '0' && *p <= '9') a = a * 10 + (*p++ - '0');
+        if (*p == ',') { p++; while (*p >= '0' && *p <= '9') b = b * 10 + (*p++ - '0'); }
+        while (*p == ',' || (*p >= '0' && *p <= '9')) p++;     /* F's carriage-control column */
+        if (*p != ')' || a < 1 || b < a || b > 100) {
+            fdputs("pli: PARM SORMGIN=(m,n) wants 1 <= m <= n <= 100\n", 2);
+            exit(1);
+        }
+        pl_margin_l = a;
+        pl_margin_r = b;
+        pli_opt_shown(w);
+        return;
+    }
+    if (pl_parm_margins(w) || pl_parm_prefix(w) || pli_opt_f(w)) { pli_opt_shown(w); return; }
+    snprintf(m, sizeof m, "the option %.40s is not PL/I (F)'s; it is ignored", w);
+    fdputs("pli: PARM: warning: ", 2);
+    fdputs(m, 2);
+    fdputc('\n', 2);
+    pl_nwarn = pl_nwarn + 1;
+    pli_lst_note(0, 4, m);
+}
+
 #endif
 
+#ifdef PLI_TARGET_S370
+static int pli_main(int argc, char **argv);
+/* the return code IBM's compilers give, and the listing (s370/select.py) */
 int main(int argc, char **argv) {
+    int rc;
+    int ibm;
+    rc = pli_main(argc, argv);
+    ibm = rc == 0 ? (pl_nwarn > 0 ? 4 : 0) : rc == 1 && pl_nerr > 0 ? 8 : 16;
+    pli_lst_finish(ibm);
+#ifdef __MVS__
+    return ibm;
+#else
+    return rc;
+#endif
+}
+static int pli_main(int argc, char **argv) {
+#else
+int main(int argc, char **argv) {
+#endif
     char *src;
     int n;
     int fd;
@@ -365,8 +426,10 @@ int main(int argc, char **argv) {
         int i;
         int k;
         k = 1;
-        for (i = 1; i < argc; i++)
-            if (!pl_parm_margins(argv[i]) && !pl_parm_prefix(argv[i])) argv[k++] = argv[i];
+        for (i = 1; i < argc; i++) {
+            if (argv[i][0] == '-' || strncmp(argv[i], "dd:", 3) == 0 || strncmp(argv[i], "DD:", 3) == 0) argv[k++] = argv[i];
+            else pli_opt_split(argv[i], pl_parm_item);
+        }
         argc = k;
     }
     if (argc < 3) {
@@ -381,6 +444,13 @@ int main(int argc, char **argv) {
     while (argc > 3 && argv[1][0] == '-' && argv[1][1] == '-') {
         if (strcmp(argv[1], "--strict") == 0) pl_strict = 1;
         else if (strcmp(argv[1], "--pp") == 0) ppout = 1;
+#ifdef PLI_TARGET_S370
+        else if (strncmp(argv[1], "--parm=", 7) == 0) pli_opt_split(argv[1] + 7, pl_parm_item);
+        else if (strncmp(argv[1], "--list=", 7) == 0) {
+            pli_lst = fopen(argv[1] + 7, "wb");   /* LF on every host, Windows too */
+            if (!pli_lst) { fdputs("pli: cannot open the listing\n", 2); return 1; }
+        }
+#endif
         else if (strncmp(argv[1], "--prefix=", 9) == 0 && set_prefix(argv[1] + 9))
             ;
         else if (strncmp(argv[1], "--margins=", 10) == 0 &&
@@ -411,6 +481,9 @@ int main(int argc, char **argv) {
         fdputc('\n', 2);
         return 1;
     }
+#ifdef PLI_TARGET_S370
+    pli_lst_source(src, n);
+#endif
     process_lines(src, n);
     {
         /* margins, then the preprocessor if a % is written: the text the

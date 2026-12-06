@@ -132,8 +132,11 @@ library), or, with the source in the job:
     /*
 
 Steps: PLI (PLI370), ASM (IFOX00), LKED (IEWL, SYSLIB PLIRT), GO.
-PLI370's messages, each with its line, are on PLI's SYSTERM; a program
-it refuses ends PLI with code 1, and nothing after it runs.  %INCLUDE
+PLI370's messages, each with its line, are on PLI's SYSTERM.  PLI ends
+with IBM's return code: 0 clean, 4 warnings, 8 errors, 12 a compiler
+limit (a procedure too big, say), 16 no compile at all (no storage);
+after a 4 the job goes on, after an 8 nothing runs.  (Through release
+2026-12-05, every error ended PLI with 1.)  %INCLUDE
 NAME reads member NAME of the PDS at //PLI.SYSLIB, which the job gives
 if the program includes text (a string, %INCLUDE 'TAIL.INC', names
 member TAIL).  If ASM ends with code 8 after a clean compile, that is a
@@ -162,7 +165,32 @@ program disables them:
     //RUN      EXEC PLICLG,MEM=OLDDECK,PARM.PLI='PREFIX(SUBRG,STRG)'
 
 PARM options, MARGINS, PREFIX and --strict (section 8), go in any
-order, separated by blanks.
+order, separated by commas or blanks, in parentheses or not.  The
+rest are PL/I (F)'s, by its names and with its defaults:
+
+    //RUN      EXEC PLICLG,MEM=OLDDECK,PARM.PLI=(NOSOURCE,FLAGE)
+
+  SOURCE      the source in the listing (NOSOURCE: the messages only)
+  LINECNT=n   lines on a page of the listing (50)
+  FLAGW       the messages the listing shows: every one (FLAGW),
+  FLAGE         errors and worse (FLAGE), severe ones (FLAGS)
+  FLAGS
+  SORMGIN=(m,n)  MARGINS(m,n) by F's name
+  XREF, ATR,  taken and shown; their parts of the listing are still to
+  LIST          come (issue #3 on GitHub)
+
+F's others (EBCDIC, CHAR60, MACRO, SOURCE2, COMP, EXTREF, LOAD, DECK,
+STMT, SIZE=, OPT=, NEST, OPLIST, SYNCHKT and the like) are taken and
+shown, and do nothing.  A word PLI370 does not know is a warning, and
+the step ends with 4.
+
+The listing is PLI's SYSPRINT (DCB RECFM=FBA,LRECL=133, as PLICLG
+gives it), laid out as PL/I (F)'s: the options; the source, each line
+with the number of the first statement that begins on it, as F
+numbers them, and its line, which the messages on SYSTERM cite; each
+message under its line, W for a warning and E for an error; then the
+diagnostics by severity, the statistics and the return code.  Without
+a SYSPRINT DD there is no listing; the messages are on SYSTERM still.
 
 
 4.  External procedures, compiled apart

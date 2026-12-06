@@ -1,0 +1,38 @@
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    1
+ 
+0PLI370 OPTIONS SPECIFIED ARE AS FOLLOWS--
+0     XREF,LINECNT=40
+-*OPTIONS IN EFFECT*     SOURCE,NOATR,XREF,NOLIST,LINECNT=040,SORMGIN=(002,072),FLAGW
+0(XREF, ATR AND LIST ARE TAKEN; THEIR PARTS OF THE LISTING ARE STILL TO COME: PLI370 ISSUE #3)
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    2
+ 
+   STMT   LINE
+             1        /* PARM: (XREF,BOGUS,LINECNT=40) */
+             2        /* The listing (s370/pli_s370_list.h): PARM's options, an unknown one
+             3           a warning, a warning and an error each under its line, and F's
+             4           table of the diagnostics; the step's return code 8 */
+      1      5        LST1: PROCEDURE OPTIONS(MAIN);
+      2      6           DCL I FIXED BINARY(31);
+      3      7           J = 1;
+       *** W ***      J is not declared: FIXED BINARY(15), as IBM's compilers declare it implicitly (G declares every
+                      name, App. D.5.2)
+      4      8           IF I = 1 THEN
+      5      9              PUT SKIP LIST('ONE');
+      6     10           ELSE
+      6     11              PUT SKIP LIST('NOT');
+      7     12           GO TO NOWHERE;
+       *** E ***      NOWHERE is not declared (G App. D.5.2)
+       *** E ***      GO TO names no label
+      8     13        END LST1;
+-*STATISTICS*     SOURCE RECORDS =       13,PROG TEXT STMNTS =        8
+1PLI370  PL/I FOR MVS 3.8J (ALPHA)                               DATE YY.DDD                    PAGE    3
+ 
+0COMPILER DIAGNOSTICS.
+- WARNINGS.
+0    PARM                    the option BOGUS is not PL/I (F)'s; it is ignored
+0    STMT     3  LINE     7  J is not declared: FIXED BINARY(15), as IBM's compilers declare it implicitly (G declares every
+                             name, App. D.5.2)
+- ERRORS.
+0    STMT     7  LINE    12  NOWHERE is not declared (G App. D.5.2)
+0    STMT     7  LINE    12  GO TO names no label
+-*END OF COMPILATION*     RETURN CODE 8, ERRORS: NOTHING TO ASSEMBLE

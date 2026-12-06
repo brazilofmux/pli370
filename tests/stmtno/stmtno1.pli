@@ -1,0 +1,39 @@
+STMTNO: PROCEDURE OPTIONS(MAIN);
+   DCL (I, J, K) FIXED BIN(15);
+   DCL S CHAR(4);
+   ON ENDPAGE(SYSPRINT) PUT PAGE;
+   ON CONVERSION BEGIN; PUT SKIP LIST('CONV'); END;
+   I = 1; J = 2; K = 3;
+   IF I < J THEN
+      DO;
+         K = 4;
+      END;
+   ELSE
+      DO; K = 5; END;
+   IF I = 1 THEN IF J = 2 THEN K = 6; ELSE K = 7;
+   ELSE K = 8;
+LAB1:
+   I = I + 1;
+LAB2: LAB3: J = J + 1;
+   DO I = 1 TO 2;
+      J = J + I;
+LEND: END;
+   DO WHILE(I < 5); I = I + 1; END;
+   CALL SUB(I);
+   BEGIN;
+      DCL T FIXED BIN(15);
+      T = I;
+   END;
+   S = 'AB'; PUT SKIP LIST(S, I, J,
+      K);
+   GO TO OUT;
+OUT:
+   ;
+SUB: PROCEDURE(N);
+   DCL N FIXED BIN(15);
+   N = N + 1;
+   RETURN;
+ENTRY2: ENTRY(N);
+   N = N - 1;
+END SUB;
+END STMTNO;

@@ -99,8 +99,10 @@ rep('''    int ppout;
         int i;
         int k;
         k = 1;
-        for (i = 1; i < argc; i++)
-            if (!pl_parm_margins(argv[i]) && !pl_parm_prefix(argv[i])) argv[k++] = argv[i];
+        for (i = 1; i < argc; i++) {
+            if (argv[i][0] == '-' || strncmp(argv[i], "dd:", 3) == 0 || strncmp(argv[i], "DD:", 3) == 0) argv[k++] = argv[i];
+            else pli_opt_split(argv[i], pl_parm_item);
+        }
         argc = k;
     }
     if (argc < 3) {
@@ -114,6 +116,16 @@ rep('''    int ppout;
 #endif
 ''')
 # --pp's output on MVS: stdio (no open or write there)
+rep('''        else if (strcmp(argv[1], "--pp") == 0) ppout = 1;
+''', '''        else if (strcmp(argv[1], "--pp") == 0) ppout = 1;
+#ifdef PLI_TARGET_S370
+        else if (strncmp(argv[1], "--parm=", 7) == 0) pli_opt_split(argv[1] + 7, pl_parm_item);
+        else if (strncmp(argv[1], "--list=", 7) == 0) {
+            pli_lst = fopen(argv[1] + 7, "wb");   /* LF on every host, Windows too */
+            if (!pli_lst) { fdputs("pli: cannot open the listing\\n", 2); return 1; }
+        }
+#endif
+''')
 rep('''            fo = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0644);
             if (fo < 0 || write(fo, src, (size_t)n) != n) { fdputs("pli: cannot write output\\n", 2); return 1; }
             close(fo);
@@ -188,7 +200,7 @@ static char *pl_include_read(const char *dir, const char *name, int isstring, in
 # PL/I (F)'s decks (blank in column 1) and pli370's (from column 1) are
 # read alike; MARGINS(2,72) is (F)'s.  Records run on, as IBM's do.
 # PARM's PREFIX(c,...): pli's --prefix=c,..., through its set_prefix.
-rep('int main(int argc, char **argv) {', '''#ifdef __MVS__
+rep('int main(int argc, char **argv) {', '''#ifdef PLI_TARGET_S370
 /* PARM's MARGINS(m,n): 1 when a is one (and taken), 0 when a is not */
 static int pl_parm_margins(const char *a) {
     int m;
@@ -232,11 +244,86 @@ static int pl_parm_prefix(const char *a) {
     return 1;
 }
 
+/* One word of PARM (s370/pli_s370_list.h splits them): MARGINS and
+ * PREFIX, SORMGIN=(m,n) as MARGINS, PL/I (F)'s options; anything else
+ * a warning */
+static void pl_parm_item(char *w) {
+    char m[120];
+    if (strncmp(w, "SORMGIN=(", 9) == 0 || strncmp(w, "SORMGIN(", 8) == 0) {
+        int a;
+        int b;
+        char *p;
+        p = strchr(w, '(') + 1;
+        a = 0; b = 0;
+        while (*p >= '0' && *p <= '9') a = a * 10 + (*p++ - '0');
+        if (*p == ',') { p++; while (*p >= '0' && *p <= '9') b = b * 10 + (*p++ - '0'); }
+        while (*p == ',' || (*p >= '0' && *p <= '9')) p++;     /* F's carriage-control column */
+        if (*p != ')' || a < 1 || b < a || b > 100) {
+            fdputs("pli: PARM SORMGIN=(m,n) wants 1 <= m <= n <= 100\\n", 2);
+            exit(1);
+        }
+        pl_margin_l = a;
+        pl_margin_r = b;
+        pli_opt_shown(w);
+        return;
+    }
+    if (pl_parm_margins(w) || pl_parm_prefix(w) || pli_opt_f(w)) { pli_opt_shown(w); return; }
+    snprintf(m, sizeof m, "the option %.40s is not PL/I (F)'s; it is ignored", w);
+    fdputs("pli: PARM: warning: ", 2);
+    fdputs(m, 2);
+    fdputc('\\n', 2);
+    pl_nwarn = pl_nwarn + 1;
+    pli_lst_note(0, 4, m);
+}
+
 #endif
 
 int main(int argc, char **argv) {''')
+# IBM's return codes on MVS (issue #1): the step ends with the worst
+# severity, as PL/I (F) does -- 0 clean, 4 warnings, 8 errors (nothing
+# assembled), 12 a table's limit (the back end's F77_RC_LIMIT), 16 no
+# compile at all (no storage, no output; F77_RC_TERM).  pli ends with 1
+# for any failure: its exit(1)s are all terminal (storage, a runaway
+# %DO, a PARM it cannot take), and main's 1 is an error when pli
+# reported one, else terminal.  On a host, 0 and 1 as before.
+rep('#include <stdlib.h>\n',
+    '#include <stdlib.h>\n'
+    '#ifdef PLI_TARGET_S370\n'
+    '/* pli\'s exit(n): the listing finished first, and on MVS 1, which\n'
+    ' * is terminal, ends the step with 16 (s370/pli_s370_list.h) */\n'
+    'static void pli_exit(int n);\n'
+    '#define exit(n) pli_exit(n)\n'
+    '#endif\n')
+# the listing (s370/pli_s370_list.h): pli's hooks for its messages and
+# its statements' numbers, and the module after the back end's
+rep('#include "pli_parse.h"\n',
+    '#ifdef PLI_TARGET_S370\n#define PLI_MSG_HOOK\n#define PLI_STMT_HOOK\n#endif\n'
+    '#include "pli_parse.h"\n')
+rep('#include "pli_s370_main.h"\n', '#include "pli_s370_main.h"\n#include "pli_s370_list.h"\n')
+# the source as read, kept for the listing
+rep('    process_lines(src, n);\n',
+    '#ifdef PLI_TARGET_S370\n    pli_lst_source(src, n);\n#endif\n    process_lines(src, n);\n')
+rep('''int main(int argc, char **argv) {''', '''#ifdef PLI_TARGET_S370
+static int pli_main(int argc, char **argv);
+/* the return code IBM's compilers give, and the listing (s370/select.py) */
+int main(int argc, char **argv) {
+    int rc;
+    int ibm;
+    rc = pli_main(argc, argv);
+    ibm = rc == 0 ? (pl_nwarn > 0 ? 4 : 0) : rc == 1 && pl_nerr > 0 ? 8 : 16;
+    pli_lst_finish(ibm);
+#ifdef __MVS__
+    return ibm;
+#else
+    return rc;
+#endif
+}
+static int pli_main(int argc, char **argv) {
+#else
+int main(int argc, char **argv) {
+#endif''')
 
-if s.count('#ifdef PLI_TARGET_S370') != 6:
+if s.count('#ifdef PLI_TARGET_S370') != 12:
     sys.exit('select.py: the selection is not where it was')
 if dst: open(dst, 'w').write(s)
 else: sys.stdout.write(s)

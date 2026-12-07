@@ -239,3 +239,12 @@ character pictures (`X`, `A`), floating-point pictures (`9V99ES99`),
 the overpunch characters `T`, `I`, `R` and `Y`, and a negative scale
 factor (`FIXED DECIMAL(7,-2)`, App. D.5.1).  For pli to weigh against
 the CBT tape's use; nothing asked yet.
+
+## DEFINED: iSUB, and a refusal only on use (2026-12-06, for chapter 5)
+
+PL/I (F)'s iSUB defining (`D(3) DEFINED A(1SUB,1SUB)`) is refused
+("expected )").  And a DEFINED that is neither alike nor a string
+overlay -- Bob's SPLBLK case, tests/refuse/defredef -- is refused only
+when the variable is referenced: declared and never used, it compiles
+without a word.  Harmless, but the message says it comes "at the
+DECLARE".

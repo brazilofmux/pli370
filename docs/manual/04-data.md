@@ -29,7 +29,7 @@ When a declaration gives only some of base, scale and precision, the
 rest are supplied by the standard's rules.  These differ from PL/I
 (F)'s, and section 1.1 has the table.  Write all three:
 
-```{.pli .compile}
+```{.pli .compile .run}
 ARITH: PROCEDURE OPTIONS(MAIN);
    DECLARE COUNT   FIXED BINARY(31),
            SMALL   FIXED BINARY(15),
@@ -41,8 +41,14 @@ ARITH: PROCEDURE OPTIONS(MAIN);
    PRICE = 12345.67;
    RATIO = 1.5E-3;
    PRECISE = 3.14159265358979;
-   PUT SKIP LIST(COUNT, SMALL, PRICE, RATIO, PRECISE);
+   PUT SKIP LIST(COUNT, SMALL, PRICE);
+   PUT SKIP LIST(RATIO, PRECISE);
 END ARITH;
+```
+
+```{.output}
+        100000                  7                 12345.67
+ 1.50000E-03             3.141592653589790E+00
 ```
 
 FLOAT is S/370's hexadecimal floating point.  A short value carries
@@ -87,7 +93,7 @@ The picture characters taken are PL/I (F)'s numeric ones:
 A picture with a digit position for each digit of a value holds it
 exactly:
 
-```{.pli .compile}
+```{.pli .compile .run}
 PICS: PROCEDURE OPTIONS(MAIN);
    DECLARE AMOUNT PICTURE '$$$,$$9V.99',
            COUNT  PICTURE 'ZZZ9',
@@ -99,6 +105,10 @@ PICS: PROCEDURE OPTIONS(MAIN);
    LINE = AMOUNT;
    PUT SKIP LIST(LINE, COUNT, DELTA);
 END PICS;
+```
+
+```{.output}
+ $1,234.50                42                    -042
 ```
 
 PL/I (F)'s character pictures (`X`, `A`), its floating-point pictures
@@ -129,7 +139,7 @@ value's length, cut at n.
 `CHARACTER(n) VARYING` is the usual type for text whose length
 changes:
 
-```{.pli .compile}
+```{.pli .compile .run}
 TEXT: PROCEDURE OPTIONS(MAIN);
    DECLARE NAME CHARACTER(20) VARYING,
            FLAGS BIT(8);
@@ -138,6 +148,10 @@ TEXT: PROCEDURE OPTIONS(MAIN);
    FLAGS = '10100000'B;
    PUT SKIP LIST(LENGTH(NAME), NAME, FLAGS);
 END TEXT;
+```
+
+```{.output}
+            12          PL/I FOR MVS            '10100000'B
 ```
 
 ## Locators and areas
@@ -152,7 +166,7 @@ with `ALLOCATE ... IN(area)`.  An OFFSET is the position of an
 allocation within its area, and stays right if the area is moved or
 assigned.  `AREA` without a size is AREA(1000), PL/I (F)'s default.
 
-```{.pli .compile}
+```{.pli .compile .run}
 LOCATE: PROCEDURE OPTIONS(MAIN);
    DECLARE POOL AREA(4000),
            O OFFSET(POOL),
@@ -163,6 +177,10 @@ LOCATE: PROCEDURE OPTIONS(MAIN);
    O = OFFSET(P, POOL);
    PUT SKIP LIST(POINTER(O, POOL) -> ITEM);
 END LOCATE;
+```
+
+```{.output}
+            42
 ```
 
 ## Program-control data
@@ -180,7 +198,7 @@ EVENT is a fullword ECB; WAIT waits for it to be posted, typically by
 an assembler routine or a system service.  Neither ENTRY variables nor
 FILE variables are in PL/I (F); they are Subset G's.
 
-```{.pli .compile}
+```{.pli .compile .run}
 CONTROL: PROCEDURE OPTIONS(MAIN);
    DECLARE NEXT LABEL,
            OP ENTRY(FLOAT DECIMAL(6)) RETURNS(FLOAT DECIMAL(6))
@@ -196,6 +214,10 @@ HALF: PROCEDURE(X) RETURNS(FLOAT DECIMAL(6));
    RETURN(X / 2);
 END HALF;
 END CONTROL;
+```
+
+```{.output}
+ 2.50000E+00
 ```
 
 ## Arrays
@@ -242,7 +264,7 @@ A structure is a collection of members of different types, declared
 with level numbers.  Level 1 is the structure; each member's level is
 greater than its container's:
 
-```{.pli .compile}
+```{.pli .compile .run}
 EMP: PROCEDURE OPTIONS(MAIN);
    DECLARE 1 EMPLOYEE,
              2 NAME,
@@ -258,6 +280,10 @@ EMP: PROCEDURE OPTIONS(MAIN);
    HOURS = 40;
    PUT SKIP LIST(LAST, RATE * HOURS);
 END EMP;
+```
+
+```{.output}
+SMITH                            500.00
 ```
 
 A member may be named by itself if its name is unique, or qualified
@@ -287,7 +313,7 @@ A UNION is a structure whose members all begin at the same place, so
 the same storage can be seen as each of them.  It is Subset G's; PL/I
 (F) has no UNION and uses DEFINED or BASED for the same purpose:
 
-```{.pli .compile}
+```{.pli .compile .run}
 VIEWS: PROCEDURE OPTIONS(MAIN);
    DECLARE 1 U UNION,
              2 WORD FIXED BINARY(31),
@@ -295,6 +321,10 @@ VIEWS: PROCEDURE OPTIONS(MAIN);
    WORD = 5;
    PUT SKIP LIST(BITS);
 END VIEWS;
+```
+
+```{.output}
+'00000000000000000000000000000101'B
 ```
 
 On S/370, `BITS` shows the word big-endian:

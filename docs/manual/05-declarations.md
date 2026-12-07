@@ -62,7 +62,7 @@ A STATIC variable exists for the whole run and keeps its value between
 calls.  Its INITIAL values are in the load module, set before the
 program runs, so they are constants.
 
-```{.pli .compile}
+```{.pli .compile .run}
 CALLS: PROCEDURE OPTIONS(MAIN);
    CALL TICK;
    CALL TICK;
@@ -72,6 +72,11 @@ TICK: PROCEDURE;
    PUT SKIP LIST('CALL NUMBER', N);
 END TICK;
 END CALLS;
+```
+
+```{.output}
+CALL NUMBER                          1
+CALL NUMBER                          2
 ```
 
 A variable declared EXTERNAL is STATIC, and is the same variable in
@@ -86,7 +91,7 @@ The pointer may be given in the declaration, `BASED(P)`, or with
 each reference, `Q -> X`.  ALLOCATE obtains storage for it and sets
 the pointer; FREE gives the storage back.
 
-```{.pli .compile}
+```{.pli .compile .run}
 LIST: PROCEDURE OPTIONS(MAIN);
    DECLARE 1 NODE BASED(P),
              2 VALUE FIXED BINARY(31),
@@ -105,6 +110,12 @@ LIST: PROCEDURE OPTIONS(MAIN);
 END LIST;
 ```
 
+```{.output}
+            30
+            20
+            10
+```
+
 ALLOCATE takes the storage from the C library's heap, which PLIRT
 draws from the region.  When there is none left, STORAGE is raised.
 
@@ -112,7 +123,7 @@ A BASED variable is also the way to look at the same storage in two
 ways, as COBOL's REDEFINES does.  Declare the second view BASED on the
 address of the first:
 
-```{.pli .compile}
+```{.pli .compile .run}
 VIEW: PROCEDURE OPTIONS(MAIN);
    DECLARE RECORD CHARACTER(80);
    DECLARE 1 HEADER BASED(ADDR(RECORD)),
@@ -122,6 +133,10 @@ VIEW: PROCEDURE OPTIONS(MAIN);
    COUNT = 3;
    PUT SKIP LIST(COUNT, LENGTH(TEXT));
 END VIEW;
+```
+
+```{.output}
+             3                      76
 ```
 
 Where the two views are shared with a program PLI370 did not compile,
@@ -134,7 +149,7 @@ new one, FREE pops the latest, and a reference is to the latest.
 ALLOCATION(X) gives how many there are.  Each generation keeps its own
 bounds and lengths, which ALLOCATE may give:
 
-```{.pli .compile}
+```{.pli .compile .run}
 STACK: PROCEDURE OPTIONS(MAIN);
    DECLARE V(N) FIXED BINARY(31) CONTROLLED,
            N FIXED BINARY(31);
@@ -148,6 +163,11 @@ STACK: PROCEDURE OPTIONS(MAIN);
    PUT SKIP LIST(ALLOCATION(V), HBOUND(V, 1));
    FREE V;
 END STACK;
+```
+
+```{.output}
+             2                       5
+             1                       3
 ```
 
 CONTROLLED is IBM's.  PL/I (F) has it, with ALLOCATION giving only
@@ -168,12 +188,16 @@ standard and PL/I (F) do:
 `POSITION(n)`, IBM's, starts a string overlay at the base's n-th
 character:
 
-```{.pli .stmts .compile}
+```{.pli .stmts .compile .run}
    DECLARE DATE CHARACTER(8),
            YEAR  CHARACTER(4) DEFINED DATE,
            MONTH CHARACTER(2) DEFINED DATE POSITION(5);
    DATE = '20261206';
    PUT SKIP LIST(YEAR, MONTH);
+```
+
+```{.output}
+2026                    12
 ```
 
 A DEFINED structure with members that are not strings cannot overlay
@@ -202,7 +226,7 @@ variable of other attributes, is first converted to a **dummy
 argument** of the parameter's attributes, and the procedure works on
 that.
 
-```{.pli .compile}
+```{.pli .compile .run}
 ARGS: PROCEDURE OPTIONS(MAIN);
    DECLARE N FIXED BINARY(31), S CHARACTER(5);
    N = 1;
@@ -220,6 +244,11 @@ SHOW: PROCEDURE(T);
    PUT SKIP LIST(T, LENGTH(T));
 END SHOW;
 END ARGS;
+```
+
+```{.output}
+HELLO                                5
+             2
 ```
 
 The first call changes N; the second passes a dummy, so N is 2 at
@@ -254,13 +283,17 @@ The DEFAULT statement, IBM's, supplies attributes that declarations
 leave out, for the names it covers.  CBT tape programs often begin
 with one:
 
-```{.pli .compile}
+```{.pli .compile .run}
 DFT: PROCEDURE OPTIONS(MAIN);
    DEFAULT RANGE(*) FIXED BINARY VALUE(FIXED BINARY(31));
    DECLARE COUNT FIXED;
    COUNT = 100000;
    PUT SKIP LIST(COUNT);
 END DFT;
+```
+
+```{.output}
+        100000
 ```
 
 Here COUNT is FIXED BINARY(31).  `RANGE(A:F)` covers names beginning

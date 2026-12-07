@@ -50,7 +50,9 @@ Every example marked as a program in this manual is compiled by the
 host compiler each time PLI370's tests run (`make test`, through
 `tools/manual.py check`).  An example said to be refused is checked to
 be refused, with the message quoted.  An example said to compile is
-checked to compile without a message of any kind.
+checked to compile without a message of any kind.  An example shown
+with its output was run on MVS 3.8j, and its output is what SYSPRINT
+held (`tools/manual.py run`).
 
 ## Citations {-}
 

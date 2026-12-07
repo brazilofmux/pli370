@@ -39,7 +39,7 @@ binary digits, 5 decimal digits, 21 and 6 for FLOAT.
 A program is safe under both compilers if every arithmetic declaration
 gives both its base and its scale:
 
-```{.pli .compile}
+```{.pli .compile .run}
 SAFE: PROCEDURE OPTIONS(MAIN);
    DECLARE COUNT  FIXED BINARY(15),
            AMOUNT FIXED DECIMAL(9,2),
@@ -49,6 +49,10 @@ SAFE: PROCEDURE OPTIONS(MAIN);
    RATE = 0.05;
    PUT SKIP LIST(COUNT, AMOUNT, RATE);
 END SAFE;
+```
+
+```{.output}
+        1                      12.50             5.00000E-02
 ```
 
 The maximum precisions are PL/I (F)'s: FIXED BINARY 31, FIXED DECIMAL
@@ -178,14 +182,18 @@ DECIMAL(1) 4 to a parameter declared FIXED BINARY.  PLI370 converts
 the argument to the parameter's attributes, through a dummy argument
 (G 6.4.7.1.2):
 
-```{.pli .compile}
+```{.pli .compile .run}
 CALLS: PROCEDURE OPTIONS(MAIN);
    PUT SKIP LIST(ITEMS(3));
-ITEMS: PROCEDURE(N) RETURNS(CHARACTER(12) VARYING);
+ITEMS: PROCEDURE(N) RETURNS(CHARACTER(20) VARYING);
    DECLARE N FIXED BINARY(15);
    RETURN('ITEMS: ' || CHARACTER(N));
 END ITEMS;
 END CALLS;
+```
+
+```{.output}
+ITEMS:         3
 ```
 
 PL/I (F) gets both the call and its argument wrong in this program.

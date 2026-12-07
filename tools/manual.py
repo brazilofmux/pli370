@@ -4,6 +4,7 @@ held to the compiler, and the book made from its chapters.
 
     python3 -I tools/manual.py check          # every example, by out/pli
     python3 -I tools/manual.py build [html|pdf|all]
+    python3 -I tools/manual.py run            # the .run examples on MVS
 
 The chapters are docs/manual/*.md in the order docs/manual/manual.yaml
 lists them.  An example is a fenced code block whose first class is
@@ -19,6 +20,10 @@ lists them.  An example is a fenced code block whose first class is
     ```{.pli .stmts ...}    the block is statements: wrapped in
                             EX: PROCEDURE OPTIONS(MAIN); ... END EX;
     ```{.pli}               a fragment: shown, not compiled
+    ```{.pli .compile .run} also run on MVS by `run`: the code block
+                            after it, ```{.output}```, is what SYSPRINT
+                            must hold, its blank lines before the first
+                            line of print and trailing blanks aside
 
 `margins="2,72"` compiles a card-image example as PLI370 on MVS reads
 SYSIN.  `check` also holds every line of a code block to 72 columns.
@@ -86,6 +91,70 @@ def examples(path):
             continue
         line = text.count('\n', 0, m.start()) + 1
         yield line, classes[1:], attrs, m.group(2)
+
+
+OUTPUT = re.compile(r'\s*```\{\.output\}[ \t]*\n(.*?)^```[ \t]*$', re.M | re.S)
+
+
+def runs():
+    """The .run examples: (name, chapter:line, source, expected lines)."""
+    meta, chapters = config()
+    for ch in chapters:
+        text = open(os.path.join(MAN, ch), encoding='utf-8').read()
+        k = 0
+        for m in FENCE.finditer(text):
+            classes = re.findall(r'\.([\w-]+)', m.group(1))
+            if not classes or classes[0] != 'pli' or 'run' not in classes:
+                continue
+            line = text.count('\n', 0, m.start()) + 1
+            o = OUTPUT.match(text, m.end())
+            if not o:
+                yield None, f'{ch}:{line}', None, None
+                continue
+            src = m.group(2)
+            if 'stmts' in classes:
+                src = 'EX: PROCEDURE OPTIONS(MAIN);\n' + src + 'END EX;\n'
+            name = 'M' + ch[:2] + chr(ord('A') + k)
+            k += 1
+            yield name, f'{ch}:{line}', src, o.group(1).rstrip('\n').split('\n')
+
+
+def run():
+    """Each .run example on MVS by tools/run370.py (TK5 up), its
+    SYSPRINT held to the {.output} block after it."""
+    d = os.path.join(OUT, 'run')
+    os.makedirs(d, exist_ok=True)
+    todo, bad = [], 0
+    for name, where, src, want in runs():
+        if name is None:
+            print(f'FAIL {where}: a .run example with no {{.output}} block after it')
+            bad += 1
+            continue
+        p = os.path.join(d, name + '.pli')
+        open(p, 'w', encoding='utf-8').write(src)
+        todo.append((name, where, p, want))
+    if todo:
+        res = os.path.join(d, 'res')
+        r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'run370.py'),
+                            '--out', res] + [t[2] for t in todo])
+        if r.returncode:
+            print(f'manual: run370 ended with {r.returncode}')
+        for name, where, p, want in todo:
+            try:
+                got = open(os.path.join(res, name + '.out'), encoding='utf-8').read().split('\n')
+            except OSError:
+                got = []
+            got = [l.rstrip() for l in got]
+            while got and not got[0]: got.pop(0)
+            while got and not got[-1]: got.pop()
+            want = [l.rstrip() for l in want]
+            if got != want:
+                bad += 1
+                print(f'FAIL {where} ({name}): SYSPRINT differs')
+                for l in got: print('   got | ' + l)
+                for l in want: print('  want | ' + l)
+    print(f'manual: {len(todo)} run on MVS, {bad} failures')
+    return bad == 0
 
 
 def compile_one(src, opts):
@@ -193,6 +262,8 @@ def main():
     if not a: sys.exit(__doc__)
     if a[0] == 'check':
         sys.exit(0 if check() else 1)
+    if a[0] == 'run':
+        sys.exit(0 if run() else 1)
     if a[0] == 'build':
         build(a[1] if len(a) > 1 else 'all')
         return

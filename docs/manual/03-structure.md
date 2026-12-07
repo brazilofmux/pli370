@@ -58,13 +58,18 @@ PL/I's keywords are not reserved.  A program may name a variable `IF`
 or `END` if it wishes, and PLI370 tells the keyword from the name by
 where it stands:
 
-```{.pli .compile}
+```{.pli .compile .run}
 KEYS: PROCEDURE OPTIONS(MAIN);
    DECLARE (IF, THEN) FIXED BINARY(15);
+   IF = 1;
    THEN = 1;
    IF IF = THEN THEN THEN = 2;
    PUT SKIP LIST(IF, THEN);
 END KEYS;
+```
+
+```{.output}
+        1                       2
 ```
 
 Doing so is legal, not wise.
@@ -136,7 +141,7 @@ a condition prefix, each followed by a colon:
 A statement may have several labels, and an element of a LABEL array
 can be a label, IBM's forms:
 
-```{.pli .compile}
+```{.pli .compile .run}
 LABELS: PROCEDURE OPTIONS(MAIN);
    DECLARE STEP(2) LABEL, K FIXED BINARY(15);
    K = 2;
@@ -146,6 +151,10 @@ STEP(1): PUT SKIP LIST('ONE');
 STEP(2): TWO: PUT SKIP LIST('TWO');
 DONE: ;
 END LABELS;
+```
+
+```{.output}
+TWO
 ```
 
 A semicolon alone is a null statement.
@@ -191,7 +200,7 @@ statements: control passes around it, not into it.
 A procedure that is called while it is already active must be
 declared RECURSIVE, as in PL/I (F):
 
-```{.pli .compile}
+```{.pli .compile .run}
 FACT: PROCEDURE OPTIONS(MAIN);
    PUT SKIP LIST(F(10));
 F: PROCEDURE(N) RETURNS(FIXED BINARY(31)) RECURSIVE;
@@ -202,6 +211,10 @@ END F;
 END FACT;
 ```
 
+```{.output}
+       3628800
+```
+
 Without RECURSIVE, PLI370 refuses the call when it can see it, as
 here, citing G 6.3.1.
 
@@ -210,13 +223,17 @@ another.  Each is compiled as if it were alone, and each knows the
 others as entries.  This is how PL/I (F) compiled a batch of
 procedures, and `*PROCESS` cards between them are passed over:
 
-```{.pli .compile}
+```{.pli .compile .run}
 FIRST: PROCEDURE OPTIONS(MAIN);
    CALL SECOND;
 END FIRST;
 SECOND: PROCEDURE;
    PUT SKIP LIST('IN SECOND');
 END SECOND;
+```
+
+```{.output}
+IN SECOND
 ```
 
 ### BEGIN blocks

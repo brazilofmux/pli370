@@ -6,3 +6,4 @@ status: "Alpha: not feature complete"
 chapters:
   - 00-preface.md
   - 01-differences.md
+  - 02-using.md

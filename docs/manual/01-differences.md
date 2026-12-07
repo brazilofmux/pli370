@@ -243,6 +243,12 @@ program that uses them needs changes before PLI370 compiles it.
 | The CHECK condition and prefix | refused |
 | The C format item | refused |
 | GENERIC in PL/I (F)'s form, `GENERIC(E1 ENTRY(...), ...)` | refused; the Optimizer's form, with WHEN, is taken |
+| Array expressions (`A = B + 1`) and cross-sections (`A(*, 1)`) | refused: write the loop |
+| A whole structure assigned a single value, `S = 0` | refused |
+| Character pictures (`X`, `A`), floating-point pictures, `T`, `I`, `R`, `Y` | refused |
+| A negative scale factor, `FIXED DECIMAL(7,-2)` | refused |
+| Binary constants with a fraction or exponent, `1.1B` | refused |
+| The EXIT statement | refused: STOP ends the program |
 | The built-ins ONCHAR, ANY and ALL | not yet: the name becomes an undeclared EXTERNAL ENTRY, with a warning |
 | PLIDUMP, PLICKPT, the PLISRT sort entries | not in PLIRT: the link step finds them unresolved |
 

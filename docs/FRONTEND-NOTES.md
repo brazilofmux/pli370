@@ -229,3 +229,13 @@ Binary constants with a fraction or exponent (`1.1B`, `1.1E2B`) and
 EXIT are refused; F has them (GC28-8201-4).  Hexadecimal strings
 (`'C1'X`) are the Optimizer's.  F's multiple closure (one labelled END
 closing several groups) is refused, which G requires.
+
+## More of PL/I (F)'s data that pli refuses (2026-12-06, for chapter 4)
+
+Array expressions (`A = B + 1`, `A = A * B`; G App. D.7.2 item 11) and
+cross-sections (`A(*,1)`) are refused; PL/I (F)'s programs use both.
+So are a structure assigned a scalar (`S = 0`, item 12), PL/I (F)'s
+character pictures (`X`, `A`), floating-point pictures (`9V99ES99`),
+the overpunch characters `T`, `I`, `R` and `Y`, and a negative scale
+factor (`FIXED DECIMAL(7,-2)`, App. D.5.1).  For pli to weigh against
+the CBT tape's use; nothing asked yet.

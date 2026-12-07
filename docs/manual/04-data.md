@@ -1,0 +1,315 @@
+# Data
+
+This chapter covers the kinds of data a PLI370 program has, their
+attributes, and how they are held in storage on S/370.  How a
+declaration is written, the storage classes, and INITIAL are in the
+next chapter.
+
+## Arithmetic data
+
+An arithmetic value has a **base**, BINARY or DECIMAL, a **scale**,
+FIXED or FLOAT, and a **precision**: the number of digits, and for
+FIXED a scale factor, the number of those digits after the point.
+`FIXED DECIMAL(7,2)` holds values such as 12345.67.
+
+| Declared | Precision allowed | Storage on S/370 |
+|---|---|---|
+| `FIXED BINARY(p)` | 1 to 31 | a halfword for p up to 15, a fullword above |
+| `FIXED BINARY(p,q)` | 0 <= q <= p | as FIXED BINARY(p), the value times 2**q |
+| `FIXED DECIMAL(p,q)` | 1 to 15, 0 <= q <= p | packed decimal, p/2+1 bytes, the sign in the last half-byte |
+| `FLOAT BINARY(p)` | 1 to 53 | short hexadecimal floating point (4 bytes) for p up to 21, long (8 bytes) above |
+| `FLOAT DECIMAL(p)` | 1 to 16 | short for p up to 6, long above |
+
+These are PL/I (F)'s precisions and PL/I (F)'s storage, so a FIXED
+DECIMAL(7,2) field in a record means the same to both compilers.  A
+FIXED DECIMAL of even precision has a spare digit in its first byte,
+as on S/370 generally; PLI370 keeps it as PL/I (F) does.
+
+When a declaration gives only some of base, scale and precision, the
+rest are supplied by the standard's rules.  These differ from PL/I
+(F)'s, and section 1.1 has the table.  Write all three:
+
+```{.pli .compile}
+ARITH: PROCEDURE OPTIONS(MAIN);
+   DECLARE COUNT   FIXED BINARY(31),
+           SMALL   FIXED BINARY(15),
+           PRICE   FIXED DECIMAL(7,2),
+           RATIO   FLOAT DECIMAL(6),
+           PRECISE FLOAT DECIMAL(16);
+   COUNT = 100000;
+   SMALL = 7;
+   PRICE = 12345.67;
+   RATIO = 1.5E-3;
+   PRECISE = 3.14159265358979;
+   PUT SKIP LIST(COUNT, SMALL, PRICE, RATIO, PRECISE);
+END ARITH;
+```
+
+FLOAT is S/370's hexadecimal floating point.  A short value carries
+about 6 to 7 decimal digits, a long one about 15 to 16, and both range
+from about 5.4E-79 to 7.2E+75.  Results are chopped, not rounded, as
+the hardware does it.
+
+`FIXED BINARY(p,q)` with a scale factor is IBM's; the standard has
+FIXED BINARY only for integers.  A negative scale factor, `FIXED
+DECIMAL(7,-2)`, and a scale factor larger than the precision are not
+taken:
+
+```{.pli .stmts .refuse expect="a negative scale factor"}
+   DECLARE HUNDREDS FIXED DECIMAL(7,-2);
+```
+
+PLI370 has no COMPLEX data (section 1.6).  REAL may be written and
+means nothing more.
+
+## Pictures
+
+A PICTURE describes a decimal value held as characters, as it is
+printed or punched.  `PICTURE '999V99'` holds 123.45 as the five
+characters `12345`, the V marking where the point is assumed.  It is
+arithmetic: it can be added, compared and assigned like FIXED DECIMAL.
+Assigning it to a CHARACTER variable gives its characters.
+
+The picture characters taken are PL/I (F)'s numeric ones:
+
+| Character | Meaning |
+|---|---|
+| `9` | a digit |
+| `V` | the assumed decimal point, which takes no position |
+| `Z` | a digit, blank if it is a leading zero |
+| `*` | a digit, `*` if it is a leading zero |
+| `S`, `+`, `-` | the sign, as a character, at either end; drifting when repeated |
+| `$` | the currency symbol; drifting when repeated |
+| `CR`, `DB` | at the right: `CR` or `DB` if the value is negative, blanks if not |
+| `.`, `,`, `/`, `B` | inserted: a point, comma or slash, or a blank |
+| `(n)` | a repetition factor: `(5)9` is `99999` |
+
+A picture with a digit position for each digit of a value holds it
+exactly:
+
+```{.pli .compile}
+PICS: PROCEDURE OPTIONS(MAIN);
+   DECLARE AMOUNT PICTURE '$$$,$$9V.99',
+           COUNT  PICTURE 'ZZZ9',
+           DELTA  PICTURE 'S999',
+           LINE   CHARACTER(11);
+   AMOUNT = 1234.5;
+   COUNT = 42;
+   DELTA = -42;
+   LINE = AMOUNT;
+   PUT SKIP LIST(LINE, COUNT, DELTA);
+END PICS;
+```
+
+PL/I (F)'s character pictures (`X`, `A`), its floating-point pictures
+(`E`, `K`), and the overpunched signs (`T`, `I`, `R`) and `Y` are not
+taken yet:
+
+```{.pli .stmts .refuse expect="not a numeric picture"}
+   DECLARE CODE PICTURE 'XXX9A';
+```
+
+For a character picture, declare `CHARACTER(n)` and check the
+characters with VERIFY.
+
+## Strings
+
+| Declared | Holds | Storage |
+|---|---|---|
+| `CHARACTER(n)` | exactly n characters | n bytes |
+| `CHARACTER(n) VARYING` | 0 to n characters | a halfword with the current length, then n bytes |
+| `BIT(n)` | exactly n bits | (n+7)/8 bytes, the first bit the high-order bit of the first byte |
+| `BIT(n) VARYING` | 0 to n bits | a halfword with the current length, then the bits |
+
+The length n is 1 to 32767.  A string assigned to a longer
+fixed-length string is padded on the right, with blanks or zero bits;
+to a shorter one it is cut on the right.  A VARYING string takes the
+value's length, cut at n.
+
+`CHARACTER(n) VARYING` is the usual type for text whose length
+changes:
+
+```{.pli .compile}
+TEXT: PROCEDURE OPTIONS(MAIN);
+   DECLARE NAME CHARACTER(20) VARYING,
+           FLAGS BIT(8);
+   NAME = 'PL/I';
+   NAME = NAME || ' FOR MVS';
+   FLAGS = '10100000'B;
+   PUT SKIP LIST(LENGTH(NAME), NAME, FLAGS);
+END TEXT;
+```
+
+## Locators and areas
+
+A POINTER is an address, a fullword, as on S/370.  The null pointer,
+NULL(), is 0, as PL/I (F)'s is.  A pointer is set by ADDR, by
+ALLOCATE, or by assigning another pointer.  PLI370 does no arithmetic
+on pointers; neither does PL/I (F).
+
+An AREA is a block of storage in which BASED variables are allocated
+with `ALLOCATE ... IN(area)`.  An OFFSET is the position of an
+allocation within its area, and stays right if the area is moved or
+assigned.  `AREA` without a size is AREA(1000), PL/I (F)'s default.
+
+```{.pli .compile}
+LOCATE: PROCEDURE OPTIONS(MAIN);
+   DECLARE POOL AREA(4000),
+           O OFFSET(POOL),
+           P POINTER,
+           ITEM FIXED BINARY(31) BASED(P);
+   ALLOCATE ITEM IN(POOL) SET(P);
+   ITEM = 42;
+   O = OFFSET(P, POOL);
+   PUT SKIP LIST(POINTER(O, POOL) -> ITEM);
+END LOCATE;
+```
+
+## Program-control data
+
+| Declared | Value |
+|---|---|
+| `LABEL` | a statement label together with the activation of its block |
+| `ENTRY` with `VARIABLE` | a procedure or entry point, with the activation it belongs to |
+| `FILE` with `VARIABLE` | a file |
+| `EVENT` | an MVS event control block, for WAIT |
+
+A LABEL variable can be assigned a label constant and used in GO TO.
+An ENTRY variable can be assigned an entry and called through.  An
+EVENT is a fullword ECB; WAIT waits for it to be posted, typically by
+an assembler routine or a system service.  Neither ENTRY variables nor
+FILE variables are in PL/I (F); they are Subset G's.
+
+```{.pli .compile}
+CONTROL: PROCEDURE OPTIONS(MAIN);
+   DECLARE NEXT LABEL,
+           OP ENTRY(FLOAT DECIMAL(6)) RETURNS(FLOAT DECIMAL(6))
+              VARIABLE;
+   OP = HALF;
+   PUT SKIP LIST(OP(5));
+   NEXT = DONE;
+   GO TO NEXT;
+   PUT SKIP LIST('NOT REACHED');
+DONE: ;
+HALF: PROCEDURE(X) RETURNS(FLOAT DECIMAL(6));
+   DECLARE X FLOAT DECIMAL(6);
+   RETURN(X / 2);
+END HALF;
+END CONTROL;
+```
+
+## Arrays
+
+An array is declared with its bounds after its name, or with
+DIMENSION.  Each bound is `lower:upper`, or `upper` alone with a lower
+bound of 1.  An array has up to 15 dimensions, and its elements are
+stored row by row, the last subscript varying fastest, as in PL/I (F).
+
+```{.pli .stmts .compile}
+   DECLARE TABLE(10) FIXED BINARY(31),
+           GRID(0:3, -2:2) FLOAT DECIMAL(6),
+           FLAGS DIMENSION(8) BIT(1);
+   TABLE = 0;
+   GRID(0, -2) = 1.5;
+   FLAGS(8) = '1'B;
+```
+
+An AUTOMATIC array's bounds may be expressions, evaluated when its
+block is entered.  A parameter's bounds may be `*`, taken from the
+argument.
+
+A whole array may be assigned a single value or another array of the
+same shape, and may be written by PUT LIST and read by GET LIST.
+PL/I (F)'s array expressions, `A = B + 1` and `A = A * B`, and its
+cross-sections, `A(*, 1)`, are not taken yet.  Write the loop:
+
+```{.pli .stmts .refuse expect="array expressions are not Subset G"}
+   DECLARE (A, B)(5) FIXED BINARY(31);
+   A = B + 1;
+```
+
+```{.pli .stmts .compile}
+   DECLARE (A, B)(5) FIXED BINARY(31), I FIXED BINARY(15);
+   B = 1;
+   DO I = 1 TO 5;
+      A(I) = B(I) + 1;
+   END;
+```
+
+## Structures
+
+A structure is a collection of members of different types, declared
+with level numbers.  Level 1 is the structure; each member's level is
+greater than its container's:
+
+```{.pli .compile}
+EMP: PROCEDURE OPTIONS(MAIN);
+   DECLARE 1 EMPLOYEE,
+             2 NAME,
+               3 LAST  CHARACTER(20),
+               3 FIRST CHARACTER(12),
+             2 NUMBER  FIXED DECIMAL(7),
+             2 RATE    FIXED DECIMAL(5,2),
+             2 HOURS   FIXED BINARY(15);
+   EMPLOYEE.NAME.LAST = 'SMITH';
+   FIRST = 'JOHN';
+   NUMBER = 1234567;
+   RATE = 12.50;
+   HOURS = 40;
+   PUT SKIP LIST(LAST, RATE * HOURS);
+END EMP;
+```
+
+A member may be named by itself if its name is unique, or qualified
+by the names of the structures that contain it, from the outside in:
+`EMPLOYEE.NAME.LAST`, `NAME.LAST` or `LAST`.  A name used by members
+of two structures must be qualified enough to tell them apart.
+
+An array of structures has its bounds on the level 1 name; a member
+of it is `S(2).A` or, as PL/I (F) writes it, `S.A(2)`.
+
+A structure may be assigned another structure described the same way,
+and `S = T, BY NAME` assigns the members with matching names.
+Assigning a single value to a whole structure, `S = 0`, is not taken
+yet.
+
+`LIKE` gives a structure the members of another, IBM's form:
+
+```{.pli .stmts .compile}
+   DECLARE 1 OLD, 2 KEY CHARACTER(8), 2 VALUE FIXED BINARY(31);
+   DECLARE 1 NEW LIKE OLD;
+   NEW = OLD;
+```
+
+### Unions
+
+A UNION is a structure whose members all begin at the same place, so
+the same storage can be seen as each of them.  It is Subset G's; PL/I
+(F) has no UNION and uses DEFINED or BASED for the same purpose:
+
+```{.pli .compile}
+VIEWS: PROCEDURE OPTIONS(MAIN);
+   DECLARE 1 U UNION,
+             2 WORD FIXED BINARY(31),
+             2 BITS BIT(32);
+   WORD = 5;
+   PUT SKIP LIST(BITS);
+END VIEWS;
+```
+
+On S/370, `BITS` shows the word big-endian:
+`'00000000000000000000000000000101'B`.
+
+### Alignment and layout
+
+FIXED BINARY, FLOAT, POINTER, OFFSET and the other non-string types
+are ALIGNED by default: each starts on its own boundary, a halfword,
+word or doubleword.  CHARACTER, BIT and PICTURE are UNALIGNED by
+default.  ALIGNED and UNALIGNED may be declared on a member or on a
+structure, whose members inherit them.
+
+PLI370 places each member of a structure at the next boundary its
+alignment needs, starting from the structure's beginning, and pads
+the structure's length to its widest member's boundary.  Members of
+a UNION all start at the beginning.  **This is not yet PL/I (F)'s
+layout** for every structure; section 1.2 shows where they differ.

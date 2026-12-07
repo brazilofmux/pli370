@@ -193,3 +193,39 @@ pli to weigh, nothing asked yet:
   (`runtime/plispie.asm`): decimal overflow is found by the ZAP's
   condition code, and a FIXED BINARY result past 31 bits wraps, as
   INSTALL-MVS.txt section 6 says.  The sentence is pli's to correct.
+
+## Structure layout is not IBM's (2026-12-06, measured on TK5)
+
+struct_layout (pli_walk.h) lays members out in order, each padded to
+its own alignment from offset 0, and ty_align ignores UNALIGNED.
+PL/I (F) maps a structure by IBM's structure-mapping algorithm
+(GC28-8201-4, "Structure Mapping"; the Optimizer and PL/I for MVS & VM
+use the same), which moves the structure's start within its doubleword
+so that members need no padding where that is possible, and packs
+UNALIGNED arithmetic members to the byte.  Offsets from the
+structure's start, by ADDR differences in the same program under both
+compilers:
+
+| Structure | Member | PL/I (F) | pli370 |
+|---|---|---|---|
+| `1 S1, 2 C CHAR(1), 2 W FIXED BIN(31), 2 H FIXED BIN(15), 2 D FLOAT DEC(16), 2 P FIXED DEC(5)` | W, H, D, P | 1, 5, 9, 17 | 4, 8, 12, 20 |
+| `1 S2, 2 A CHAR(3), 2 T, 3 H FIXED BIN(15), 3 C CHAR(1), 2 F FLOAT DEC(6)` | T, T.C, F | 3, 5, 7 | 4, 6, 8 |
+| `1 S3(2), 2 W FIXED BIN(31), 2 C CHAR(1)` | C, S3(2) | 4, 8 | 4, 8 |
+| `1 S4 UNALIGNED, 2 C CHAR(1), 2 W FIXED BIN(31), 2 B BIT(3), ...` | W, B | 1, 5 | 4, 8 |
+| `1 S5, 2 B BIT(3), 2 B2 BIT(6), 2 V CHAR(5) VAR, 2 H FIXED BIN(15)` | V, H | 2, 7 | 2, 10 |
+
+It matters wherever storage is shared with something else: a record
+written by a PL/I (F) program and read INTO a pli370 structure, a
+BASED structure laid over a system control block or an assembler
+DSECT (the CBT tape's programs do this constantly, most with
+UNALIGNED), and the STRING or UNSPEC of a structure.  For pli to
+weigh: IBM's mapping on S/370 at least (the comment says the layout
+is "not G's to fix"), and UNALIGNED honoured for arithmetic members.
+Not asked yet.
+
+## Constants and statements of PL/I (F)'s not taken (2026-12-06)
+
+Binary constants with a fraction or exponent (`1.1B`, `1.1E2B`) and
+EXIT are refused; F has them (GC28-8201-4).  Hexadecimal strings
+(`'C1'X`) are the Optimizer's.  F's multiple closure (one labelled END
+closing several groups) is refused, which G requires.

@@ -2,15 +2,16 @@
 
 This chapter is for the programmer who has PL/I (F) programs and wants
 to know what changes when PLI370 compiles them.  Most programs mean
-the same under both.  The differences fall into four groups:
+the same under both.  The differences fall into five groups:
 
 1. Where PL/I (F) departs from the standard, PLI370 follows the
    standard.  The most important case is the defaults a declaration
    gets (section 1.1).
-2. Some of PL/I (F)'s language is not in PLI370 yet (section 1.5).
+2. Some of PL/I (F)'s language is not in PLI370 yet (section 1.6).
 3. PLI370 takes language that PL/I (F) does not have: Subset G's own
-   additions from 1987, and much of the Optimizer's (section 1.6).
-4. The run time reports conditions in its own words (section 1.4).
+   additions from 1987, and much of the Optimizer's (section 1.7).
+4. The run time reports conditions in its own words (section 1.5).
+5. Structures are laid out differently (section 1.2).
 
 ## Declarations and their defaults
 
@@ -86,6 +87,33 @@ DAY: PROCEDURE OPTIONS(MAIN);
    PUT SKIP LIST(DATE(), TIME);
 END DAY;
 ```
+
+## Structure layout
+
+**PLI370 does not yet lay out structures as PL/I (F) does.**  PL/I (F)
+maps a structure by IBM's structure-mapping algorithm.  It moves the
+start of the structure within its doubleword so that the members need
+as little padding as possible, and it packs the members of an
+UNALIGNED structure to the byte.  PLI370 places each member at its own
+alignment from the structure's start, and aligns arithmetic members
+even in an UNALIGNED structure.  Measured with the same program under
+both compilers:
+
+| Declared | Offsets under PL/I (F) | Under PLI370 |
+|---|---|---|
+| `1 S, 2 C CHAR(1), 2 W FIXED BIN(31), 2 H FIXED BIN(15)` | W 1, H 5 | W 4, H 8 |
+| `1 S UNALIGNED, 2 C CHAR(1), 2 W FIXED BIN(31), 2 B BIT(3)` | W 1, B 5 | W 4, B 8 |
+| `1 S, 2 W FIXED BIN(31), 2 C CHAR(1)` | C 4 | C 4 |
+
+A structure whose members fall on their boundaries without padding,
+as in the last row, is laid out the same by both.  Character-only
+structures always are.  Until this is changed, take care where a
+structure's storage is shared with something PLI370 did not compile:
+a record written by a PL/I (F) program, a BASED structure laid over a
+system control block or an assembler DSECT, or the UNSPEC of a
+structure.  Declaring the padding as FILLER members, so that every
+member starts on its own boundary, gives the same layout under both
+compilers.
 
 ## Arithmetic
 
@@ -252,7 +280,7 @@ PL/I (F) predates both the standard and the Optimizer.  PLI370 takes:
   routines.
 
 A program that uses these will not compile under PL/I (F).  Section
-1.7 explains how to keep a program within the standard.
+1.8 explains how to keep a program within the standard.
 
 ## Keeping a program to the standard
 

@@ -150,7 +150,7 @@ PLI370's own options:
 |---|---|
 | `MARGINS(m,n)` | read columns m to n of each card (default 1 to 72) |
 | `PREFIX(c,...)` | enable the conditions named wherever no prefix in the program disables them |
-| `--strict` | refuse everything that is not Subset G (section 1.7) |
+| `--strict` | refuse everything that is not Subset G (section 1.8) |
 
 `PREFIX` is IBM's PREFIX option.  It is most useful with the checkout
 conditions.  This checks every subscript and every SUBSTR in the

@@ -6,11 +6,13 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
-## Since 2026-12-05
+## 2026-12-06
 
 Requests from the first user's weekend with PLI370 (issues #1, #2 and
 #3 on GitHub): IBM's return codes, PL/I (F)'s options from PARM, and a
-listing on SYSPRINT.
+listing on SYSPRINT laid out as F's, with ATR, XREF and LIST.  The
+disabled overflow and divide conditions as F has them, and a few code
+fixes.  The run time (PLIRT) changed: reinstall it with the compiler.
 
 - **Return codes by severity (#1),** as IBM's compilers give them: 0
   clean, 4 warnings, 8 errors (nothing to assemble), 12 a compiler
@@ -53,6 +55,9 @@ listing on SYSPRINT.
 - **STATIC BIT INITIAL** from an arithmetic constant converts it as
   an assignment does, not as `'1'B` for any value but 0; a condition
   prefix on SELECT holds; a picture's `)` needs its `(`.
+- **A DEFINED refused says why,** once, at the DECLARE: the member
+  that breaks a string overlay, and BASED(ADDR(base)) for another view
+  of the storage, COBOL's REDEFINES (a user's report).
 - A RECURSIVE procedure passed as an entry argument gets its dynamic
   frame; a VARYING value passed to an ASSEMBLER entry gets its length
   prefix; a statement from `%INCLUDE` text reports its own line when

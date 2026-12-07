@@ -9,7 +9,7 @@ PLICC -- read from the tape's third and fourth files -- used with them:
   RUN1  a program compiled, linked and run
   CC    an external procedure compiled into an object library by PLICC
   RUN2  a program linked with it through //LKED.SYSIN's INCLUDE
-  RUN3  PARM='--strict': DO FOREVER refused, PLI's code 1, nothing after
+  RUN3  PARM='--strict': DO FOREVER refused, PLI's code 8 (an error), nothing after
   RUN4  the same program without it: compiled and run
 
 It passes when each does what it should.
@@ -197,7 +197,7 @@ def main():
             want(f'{inv} {s} {r}', r == 'RC 0000')
     want('RUN1 printed', 'INSTALLED FROM TAPE 5050 25.00' in flat)
     want('RUN2 printed', 'LINKED WITH PLICC 42' in flat)
-    want(f'RUN3 PLI {step(text, "RUN3", "PLI")} (refused under --strict)', step(text, 'RUN3', 'PLI') == 'RC 0001')
+    want(f'RUN3 PLI {step(text, "RUN3", "PLI")} (refused under --strict)', step(text, 'RUN3', 'PLI') == 'RC 0008')
     want('RUN3 ASM did not run', step(text, 'RUN3', 'ASM') is None)
     want('RUN3 said why', 'DO FOREVER is not Subset G' in text)
     want('RUN4 printed', 'FOREVER LEFT AT 3' in flat)

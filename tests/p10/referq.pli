@@ -1,0 +1,20 @@
+ /* REFER naming its member qualified, REFER(HY.LONG) (IBM's), as
+    the CBT tape's programs write it */
+ RQ: PROC OPTIONS(MAIN);
+    DCL BUG PTR, (N, K) FIXED BIN(31);
+    DCL 1 HY BASED(BUG),
+          2 LONG FIXED BIN(31),
+          2 WORD CHAR(N REFER(HY.LONG)),
+          2 NH FIXED BIN(31),
+          2 H(K REFER(HY.NH)) FIXED BIN(31);
+    DCL 1 HZ BASED(BUG),
+          2 A, 3 LONG FIXED BIN(31),
+          2 B, 3 LONG FIXED BIN(31),
+          2 WZ CHAR(N REFER(B.LONG));
+    N = 5; K = 3;
+    ALLOCATE HY;
+    WORD = 'HELLO'; H(1) = 7; H(2) = 8; H(3) = 9;
+    PUT SKIP LIST(HY.LONG, WORD, NH, H);
+    N = 3; ALLOCATE HZ; A.LONG = 0; WZ = 'ABCDE';
+    PUT SKIP LIST(A.LONG, B.LONG, WZ);
+ END RQ;

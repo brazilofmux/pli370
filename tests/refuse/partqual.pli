@@ -1,0 +1,5 @@
+/* EXPECT: Z names more than one member here: qualify it */
+ PQ: PROC OPTIONS(MAIN);
+    DCL 1 Y, 2 X, 3 Z FIXED BIN(15), 2 Y, 3 Z FIXED BIN(15);
+    Y.Z = 1;
+ END PQ;

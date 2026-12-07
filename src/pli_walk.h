@@ -365,6 +365,13 @@ static void sym_type(Sym *s, Attr *a, int line) {
         else sprintf(m, "%s: %s", s->name, a->bad);
         pl_error_at(line, m);
     }
+    if (!(a->has & AT_FILE) && (a->fattrs || a->env) && !pl_strict &&
+        !(a->has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL | AT_CHAR | AT_BIT | AT_POINTER | AT_LABEL | AT_ENTRY |
+                    AT_AREA | AT_OFFSET)) && !a->pic && !a->event)
+        /* FILE implied by the other file description attributes, as
+         * IBM's have it (GC28-8201-4 Section I, FILE: "can be implied
+         * by any of the other file description attributes") */
+        a->has |= AT_FILE;
     if (a->has & AT_FILE) {
         /* a file constant (G 8.3), or with VARIABLE, or a parameter, a
          * variable holding a file value: a pointer to the run time's */
@@ -675,7 +682,7 @@ static void dft_complete(Attr *a, Attr *d, int mode) {
     int typed;
     if (mode != DM_STRUCT) {
         typed = (a->has & (AT_ARITH | AT_CHAR | AT_BIT | AT_AREA | AT_OFFSET | AT_LABEL | AT_POINTER | AT_ENTRY |
-                           AT_FILE | AT_BUILTIN | AT_CONDITION | AT_RETURNS)) || a->pic || a->fattrs || a->event;
+                           AT_FILE | AT_BUILTIN | AT_CONDITION | AT_RETURNS)) || a->pic || a->fattrs || a->env || a->event;
         if (!typed) {
             if (d->has & (AT_CHAR | AT_BIT)) {
                 a->has |= d->has & (AT_CHAR | AT_BIT);
@@ -710,7 +717,7 @@ static void dft_complete(Attr *a, Attr *d, int mode) {
             for (i = 0; i < d->ndim; i++) { a->lo[i] = d->lo[i]; a->hi[i] = d->hi[i]; a->dimstar[i] = d->dimstar[i]; }
         }
     }
-    if ((mode == DM_VAR || mode == DM_STRUCT) && !(a->has & (AT_FILE | AT_CONDITION | AT_BUILTIN | AT_ENTRY)) && !a->fattrs) {
+    if ((mode == DM_VAR || mode == DM_STRUCT) && !(a->has & (AT_FILE | AT_CONDITION | AT_BUILTIN | AT_ENTRY)) && !a->fattrs && !a->env) {
         if (!a->sc && d->sc && !((a->has & AT_EXTERNAL) && d->sc != SC_STATIC)) { a->sc = d->sc; a->based = d->based; a->ctl = d->ctl; }
         if (!(a->has & (AT_EXTERNAL | AT_INTERNAL)) && !(d->has & AT_EXTERNAL && a->sc && a->sc != SC_STATIC))
             a->has |= d->has & (AT_EXTERNAL | AT_INTERNAL);
@@ -1615,9 +1622,35 @@ static void refer_check(Sym *major, Decl *d0) {
         for (t = r->parent; t != major; t = t->parent) t->hasref = 1;
         ref = r->referref;
         o = NULL;
-        if (ref && ref->k == E_REF && !ref->z && !ref->args)
-            for (i = 0; i < nf && fl[i] != r; i++)
-                if (fl[i]->ty.k != TK_STRUCT && fl[i]->name && strcmp(fl[i]->name, ref->s) == 0) o = fl[i];
+        if (ref && ref->k == E_REF && !ref->args) {
+            /* a member before it, by its name, qualified perhaps
+             * (REFER(HY.LONG), IBM's): the names before the last its
+             * structures', outermost first, some left out */
+            Ast *nm[32];
+            int nn;
+            Ast *c;
+            int bad;
+            nn = 0;
+            bad = 0;
+            for (c = ref; c; c = c->z) {
+                if (c->args || nn >= 32) bad = 1;
+                else nm[nn++] = c;
+            }
+            for (i = 0; !bad && i < nf && fl[i] != r; i++) {
+                int k;
+                if (fl[i]->ty.k == TK_STRUCT || !fl[i]->name || strcmp(fl[i]->name, nm[nn - 1]->s) != 0) continue;
+                k = nn - 2;
+                for (t = fl[i]->parent; t && k >= 0; t = t->parent)
+                    if (t->name && strcmp(t->name, nm[k]->s) == 0) k--;
+                if (k >= 0) continue;
+                if (o) {
+                    sprintf(m, "%s: REFER's %s names more than one member: qualify it", r->name, nm[nn - 1]->s);
+                    pl_error_at(r->line, m);
+                    return;
+                }
+                o = fl[i];
+            }
+        }
         if (!o) { sprintf(m, "%s: REFER names a member before it (G 4.7.3 Step 2.4)", r->name); pl_error_at(r->line, m); return; }
         if (o->ty.k != TK_FIXBIN || o->ndim) {
             sprintf(m, "%s: REFER's member %s is FIXED BINARY and not an array (G 4.7.3 Step 2.3)", r->name, o->name);

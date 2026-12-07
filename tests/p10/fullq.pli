@@ -1,0 +1,13 @@
+ /* a complete qualification names its item whatever else it
+    qualifies partially: the F manual's own examples (Chapter 7) */
+ FQ: PROC OPTIONS(MAIN);
+    DCL 1 A, 2 B FIXED BIN(15), 2 C, 3 D FIXED BIN(15),
+          2 D FIXED BIN(15);
+    DCL 1 Y, 2 X, 3 Z FIXED BIN(15), 3 W FIXED BIN(15),
+             2 Y, 3 Z FIXED BIN(15), 3 W FIXED BIN(15);
+    DCL 1 Q, 2 Q, 3 Q FIXED BIN(15);
+    A.D = 1; A.C.D = 2; C.D = 3; B = 4;
+    Y.Y.Z = 5; Y.X.Z = 6; X.W = 7; Y.Y.W = 8;
+    Q.Q.Q = 9;
+    PUT SKIP LIST(A.D, A.C.D, B, Y.Y.Z, Y.X.Z, X.W, Y.Y.W, Q.Q.Q);
+ END FQ;

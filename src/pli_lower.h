@@ -1665,7 +1665,7 @@ static Val ex_num(Ast *e) {
 
 static void ambiguous(char *nm) {
     char m[200];
-    sprintf(m, "%s names more than one member here: qualify it (G 4.x)", nm);
+    sprintf(m, "%s names more than one member here: qualify it (GC28-8201-4 Chapter 7)", nm);
     w_error(m);
 }
 
@@ -1677,11 +1677,51 @@ static void ambiguous(char *nm) {
  * the statement's own walk has said what was wrong with it */
 static int resolve_quiet;
 
+/* r a complete qualification: a major structure's name, then each
+ * name a member directly of the last -- the one item it names, whatever
+ * else it qualifies partially (GC28-8201-4 Chapter 7: "A.D refers to
+ * the second D, since A.D is a complete qualification") */
+static Sym *full_qual(Ast *r) {
+    Blk *b;
+    Sym *s;
+    Ast *c;
+    s = NULL;
+    if (!r->z) return NULL;
+    for (b = cur_env; b && !s; b = b->up) s = blk_find(b, r->s);
+    if (!s || s->parent || s->ty.k != TK_STRUCT) return NULL;
+    for (c = r->z; c; c = c->z) {
+        Sym *m;
+        if (s->ty.k != TK_STRUCT) return NULL;
+        for (m = s->members; m; m = m->sib)
+            if (m->name && strcmp(m->name, c->s) == 0) break;
+        if (!m) return NULL;
+        s = m;
+    }
+    return s;
+}
+
+/* A(*): as many asterisks as s has dimensions; s, or NULL if not */
+static Sym *star_check(Ast *r, Sym *s) {
+    Ast *c;
+    int ns;
+    ns = 0;
+    for (c = r; c; c = c->z) ns += c->nstar;
+    if (ns && ns != path_dims(s)) {
+        char m[200];
+        sprintf(m, "%s has %d dimension%s; %d subscript%s given", s->name, path_dims(s),
+                path_dims(s) == 1 ? "" : "s", ns, ns == 1 ? "" : "s");
+        if (!resolve_quiet) w_error(m);
+        return NULL;
+    }
+    return s;
+}
+
 static Sym *resolve(Ast *r) {
     Sym *s;
     Blk *b;
     Ast *c;
-    s = NULL;
+    s = full_qual(r);
+    if (s) return star_check(r, s);
     for (b = cur_env; b && !s; b = b->up) {
         Sym *t;
         int cnt;
@@ -1717,20 +1757,7 @@ static Sym *resolve(Ast *r) {
         if (cnt > 1 && !resolve_quiet) ambiguous(c->s);
         s = f;
     }
-    {
-        /* A(*): as many asterisks as dimensions */
-        int ns;
-        ns = 0;
-        for (c = r; c; c = c->z) ns += c->nstar;
-        if (ns && ns != path_dims(s)) {
-            char m[200];
-            sprintf(m, "%s has %d dimension%s; %d subscript%s given", s->name, path_dims(s),
-                    path_dims(s) == 1 ? "" : "s", ns, ns == 1 ? "" : "s");
-            if (!resolve_quiet) w_error(m);
-            return NULL;
-        }
-    }
-    return s;
+    return star_check(r, s);
 }
 
 /* the subscripts of a reference, from every component, in order */

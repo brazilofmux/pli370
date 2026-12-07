@@ -322,15 +322,17 @@ SMITH                            500.00
 A member may be named by itself if its name is unique, or qualified
 by the names of the structures that contain it, from the outside in:
 `EMPLOYEE.NAME.LAST`, `NAME.LAST` or `LAST`.  A name used by members
-of two structures must be qualified enough to tell them apart.
+of two structures must be qualified enough to tell them apart.  A
+complete qualification, from level 1 down, always names its member,
+even where a partial one would be ambiguous, as in PL/I (F): in
+`DECLARE 1 A, 2 C, 3 D ..., 2 D ...`, `A.D` is the level-2 D.
 
 An array of structures has its bounds on the level 1 name; a member
 of it is `S(2).A` or, as PL/I (F) writes it, `S.A(2)`.
 
 A structure may be assigned another structure described the same way,
 and `S = T, BY NAME` assigns the members with matching names.
-Assigning a single value to a whole structure, `S = 0`, is not taken
-yet.
+A single value, `S = 0`, is assigned to every member (section 6.4).
 
 `LIKE` gives a structure the members of another, IBM's form:
 

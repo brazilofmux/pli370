@@ -226,6 +226,8 @@ struct Attr {
     Ast  *value;         /* VALUE(e): a named constant's (DEFINE CONSTANT) */
     Ast  *offarea;       /* OFFSET(area): the area reference */
     int   fattrs;        /* FILE: its attributes, FA_* */
+    int   env;           /* ENVIRONMENT written (a file description
+                          * attribute, ignored) */
     char *pic;           /* PICTURE: the expanded picture */
     Ast  *refer;         /* REFER(member): the member (G CH36) */
     Ast  *referx;        /* ... the extent expression it is beside */
@@ -1137,6 +1139,7 @@ static void p_attrs(Attr *a) {
         else if (is_kw2("ENVIRONMENT", "ENV")) {
             /* the implementation's (G 8.6.1.2 Step 2.5): none, taken and ignored */
             adv();
+            a->env = 1;
             if (tk() == T_LP) tp = match_paren(tp);
         }
         else if (is_kw("LABEL")) { adv(); a->has |= AT_LABEL; }
@@ -1287,6 +1290,7 @@ static void merge_attr(Attr *into, Attr *from) {
     if (from->value) into->value = from->value;
     if (from->offarea) into->offarea = from->offarea;
     into->fattrs |= from->fattrs;
+    into->env |= from->env;
     if (from->pic) into->pic = from->pic;
     if (from->refer) { into->refer = from->refer; into->referx = from->referx; into->referk = from->referk; }
     if (from->hasdesc) { into->desc = from->desc; into->ndesc = from->ndesc; into->hasdesc = 1; }
@@ -1379,7 +1383,7 @@ static void p_dft_attrs(Dft *r) {
         }
         break;
     }
-    if (r->a->has & (AT_ENTRY | AT_RETURNS | AT_VARIABLE | AT_FILE | AT_CONDITION) || r->a->fattrs)
+    if (r->a->has & (AT_ENTRY | AT_RETURNS | AT_VARIABLE | AT_FILE | AT_CONDITION) || r->a->fattrs || r->a->env)
         p_error("DEFAULT does not give ENTRY, RETURNS, VARIABLE, CONDITION or a file's attributes");
     if (r->a->has & AT_INIT) p_error("INITIAL in DEFAULT is not yet taken");
     if (r->a->sc == SC_PARAM || r->a->sc == SC_DEFINED || (r->a->sc == SC_BASED && !r->a->based))

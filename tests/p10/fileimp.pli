@@ -1,0 +1,8 @@
+ /* FILE implied by the other file description attributes, as the
+    F manual has it (Section I, FILE) */
+ FI: PROC OPTIONS(MAIN);
+    DCL SYSPRINT STREAM OUTPUT PRINT ENV(F(121));
+    DCL ERR PRINT;
+    PUT FILE(SYSPRINT) SKIP LIST('SYSPRINT', 1);
+    PUT FILE(SYSPRINT) SKIP EDIT('PAGE', LINENO(SYSPRINT))(A, F(3));
+ END FI;

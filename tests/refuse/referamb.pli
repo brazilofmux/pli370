@@ -1,0 +1,10 @@
+/* EXPECT: REFER's LONG names more than one member: qualify it */
+ RA: PROC OPTIONS(MAIN);
+    DCL BUG PTR, N FIXED BIN(31);
+    DCL 1 HY BASED(BUG),
+          2 A, 3 LONG FIXED BIN(31),
+          2 B, 3 LONG FIXED BIN(31),
+          2 WORD CHAR(N REFER(LONG));
+    N = 5;
+    ALLOCATE HY;
+ END RA;

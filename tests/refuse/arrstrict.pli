@@ -1,0 +1,6 @@
+/* STRICT EXPECT: an array assigned an array: the two are */
+ ARRSTRICT: PROCEDURE OPTIONS(MAIN);
+    DECLARE A(3) FIXED BINARY(31), B(3) FIXED DECIMAL(5,0);
+    A = 1;
+    B = A;
+ END ARRSTRICT;

@@ -1,0 +1,6 @@
+/* EXPECT: assigned a structure of the same structuring */
+ STRSHAPE: PROC OPTIONS(MAIN);
+    DCL 1 A, 2 P FIXED BIN(31), 2 Q CHAR(6);
+    DCL 1 B, 2 W FIXED DEC(5,0), 2 X CHAR(3), 2 Y BIT(1);
+    B = A;
+ END STRSHAPE;

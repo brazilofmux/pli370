@@ -289,7 +289,33 @@ END ARREX;
 
 As in PL/I (F), the elements are computed in order, and `A(1)` in
 `A = A / A(1)` is read afresh for each: after the first element it
-is 1.
+is 1.  An expression with no array in it, such as `A = A(1) + 1`, is
+not an array expression: it is computed once and assigned to every
+element (G 7.6.3), where PL/I (F) computes it again for each
+(section 1.3.5).
+
+An array may also be assigned an array of other attributes, each
+element converted, and a string, arithmetic or mathematical built-in
+applied to an array is applied to each element, as in PL/I (F).
+SUM, PROD, ANY, ALL and the array built-ins take the array whole;
+SUM and PROD take an array expression too, `SUM(A * 2)`.
+`--strict` refuses an array assigned an array of other attributes:
+
+```{.pli .compile .run}
+ARRCONV: PROCEDURE OPTIONS(MAIN);
+   DECLARE A(3) FIXED BINARY(31) INITIAL(10, 20, 30),
+           D(3) FIXED DECIMAL(5,1);
+   D = A;
+   PUT SKIP LIST(D);
+   D = MOD(A, 7) + 0.5;
+   PUT SKIP LIST(D);
+END ARRCONV;
+```
+
+```{.output}
+    10.0                    20.0                    30.0
+     3.5                     6.5                     2.5
+```
 
 ## Structures
 
@@ -330,9 +356,26 @@ even where a partial one would be ambiguous, as in PL/I (F): in
 An array of structures has its bounds on the level 1 name; a member
 of it is `S(2).A` or, as PL/I (F) writes it, `S.A(2)`.
 
-A structure may be assigned another structure described the same way,
-and `S = T, BY NAME` assigns the members with matching names.
-A single value, `S = 0`, is assigned to every member (section 6.4).
+A structure may be assigned another structure of the same structuring:
+the same levels and the same dimensions, its members of any types that
+convert.  Each member is assigned the one in the same place, as in
+PL/I (F); `--strict` requires the members' types to match too:
+
+```{.pli .stmts .compile .run}
+   DECLARE 1 R, 2 K FIXED BINARY(31), 2 N CHARACTER(4);
+   DECLARE 1 S, 2 K FIXED DECIMAL(5,2), 2 N CHARACTER(6);
+   R.K = 42;
+   R.N = 'ABCD';
+   S = R;
+   PUT SKIP LIST(S.K, '[' || S.N || ']');
+```
+
+```{.output}
+   42.00                [ABCD  ]
+```
+
+`S = T, BY NAME` assigns the members with matching names.  A single
+value, `S = 0`, is assigned to every member (section 6.4).
 
 `LIKE` gives a structure the members of another, IBM's form:
 

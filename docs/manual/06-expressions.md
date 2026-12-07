@@ -215,8 +215,8 @@ evaluated once, and each target receives its own conversion of it:
 ```
 
 An array may be assigned a single value or an array of the same
-shape, and a structure a structure described alike, or BY NAME
-(section 4.7).  A structure may also be assigned a single value,
+shape, its elements converted (section 4.6), and a structure a
+structure of the same structuring, or BY NAME (section 4.7).  A structure may also be assigned a single value,
 which goes to each member, as in PL/I (F); `--strict` refuses it:
 
 ```{.pli .stmts .compile .run}

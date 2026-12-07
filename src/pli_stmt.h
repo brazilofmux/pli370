@@ -174,6 +174,8 @@ static void bitacc_body(int i, void *p) {
     store_at(c->acc, c->bt, bit_logic(c->op, load_at(c->acc, c->bt, NULL), load_at(elem_at(c->s, i), c->s->ty, c->s)), NULL);
 }
 
+static int ax_has(Ast *e);
+static Val ax_sum(Ast *x, int op);
 /* HBOUND LBOUND DIMENSION SUM PROD (G 9.5.4), EVERY SOME: 1 if e is one */
 static int aggregate_bif(Ast *e, Val *r) {
     char *n;
@@ -204,6 +206,11 @@ static int aggregate_bif(Ast *e, Val *r) {
     if (strcmp(n, "SUM") == 0 || strcmp(n, "PROD") == 0) {
         AccCx c;
         PTy et;
+        if (e->hasargs && nargs_of(e) == 1 && !whole_array(e->args) && !pl_strict && ax_has(e->args)) {
+            /* IBM's: of an array expression, SUM(MOD(A, 7)) */
+            *r = ax_sum(e->args, n[0] == 'S' ? T_PLUS : T_STAR);
+            return 1;
+        }
         if (!e->hasargs || nargs_of(e) != 1 || !(s = whole_array(e->args)) || !ty_arith(s->ty)) {
             w_error("SUM and PROD take an arithmetic array (G 9.5.4.72, .59)");
             *r = v_bad();
@@ -3160,8 +3167,12 @@ static void get_struct(int f, Sym *s, int addr);
  * the loop's subscripts -- appended to a name written without them, in
  * place of the asterisks of a cross-section.  An element of the target
  * assigned before another is read is read new, as IBM's do (A = A/A(1)
- * divides A(1) by itself first).  The arguments of a function are not
- * looked into: SUM(A) is SUM's. */
+ * divides A(1) by itself first).  A computational built-in given an
+ * array is applied to each element (GC28-8201-4: "an argument of an
+ * arithmetic built-in function may be an element or array
+ * expression"), MOD(A, 7) an array; SUM and PROD of one
+ * accumulate its elements (ax_sum); the arguments of anything else are
+ * not looked into: F(A) passes the array. */
 
 #define AX_MAX (MAX_DIM * 4)
 
@@ -3222,12 +3233,38 @@ static int ax_free(Ast *r, Sym **sp, int *pos) {
     return f;
 }
 
+/* a reference to a built-in function that is applied to each element
+ * of an array argument: the string, arithmetic and mathematical ones */
+static int ax_bif(Ast *e) {
+    static const char *bif[] = {
+        "BIT", "BOOL", "CHAR", "CHARACTER", "HIGH", "INDEX", "LENGTH", "LOW", "REPEAT", "SUBSTR",
+        "TRANSLATE", "UNSPEC", "VERIFY",
+        "ABS", "ADD", "BINARY", "CEIL", "DECIMAL", "DIVIDE", "FIXED", "FLOAT", "FLOOR", "MAX", "MIN",
+        "MOD", "MULTIPLY", "PRECISION", "ROUND", "SIGN", "TRUNC",
+        "ACOS", "ASIN", "ATAN", "ATAND", "ATANH", "COS", "COSD", "COSH", "ERF", "ERFC", "EXP", "LOG",
+        "LOG2", "LOG10", "SIN", "SIND", "SINH", "SQRT", "TAN", "TAND", "TANH", NULL };
+    Sym *b;
+    int i;
+    if (!e || e->k != E_REF || !e->s || !e->hasargs || e->z || e->cv) return 0;
+    for (i = 0; bif[i]; i++)
+        if (strcmp(e->s, bif[i]) == 0) break;
+    if (!bif[i]) return 0;
+    b = lookup(cur_env, e->s);
+    return !b || b->kind == SK_BUILTIN;
+}
+
 static int ax_has(Ast *e) {
     Sym *s;
+    Ast *a;
     int pos[AX_MAX];
     if (!e) return 0;
     if (e->k == E_BIN) return ax_has(e->x) || ax_has(e->y);
     if (e->k == E_UN) return ax_has(e->x);
+    if (ax_bif(e)) {
+        for (a = e->args; a; a = a->next)
+            if (ax_has(a)) return 1;
+        return 0;
+    }
     if (e->k == E_REF) return ax_free(e, &s, pos) > 0;
     return 0;
 }
@@ -3260,6 +3297,26 @@ static Ast *ax_sub(Ast *e, AxCx *c) {
         *n = *e;
         n->x = ax_sub(e->x, c);
         if (e->k == E_BIN) n->y = ax_sub(e->y, c);
+        return n;
+    }
+    if (ax_bif(e)) {
+        /* the built-in of this element's arguments */
+        Ast *a;
+        Ast *t;
+        Ast *al;
+        n = new_ast(e->k, e->line);
+        *n = *e;
+        n->args = NULL;
+        al = NULL;
+        for (a = e->args; a; a = a->next) {
+            Ast *x;
+            x = ax_sub(a, c);
+            t = new_ast(x->k, x->line);
+            *t = *x;
+            t->next = NULL;
+            if (al) al->next = t; else n->args = t;
+            al = t;
+        }
         return n;
     }
     if (e->k != E_REF) return e;
@@ -3356,6 +3413,12 @@ static int ax_first(Ast *e, Sym **sp, int *pos) {
         return f ? f : ax_first(e->y, sp, pos);
     }
     if (e->k == E_UN) return ax_first(e->x, sp, pos);
+    if (ax_bif(e)) {
+        Ast *a;
+        for (a = e->args; a; a = a->next)
+            if ((f = ax_first(a, sp, pos)) > 0) return f;
+        return 0;
+    }
     if (e->k == E_REF) {
         f = ax_free(e, sp, pos);
         return f > 0 ? f : 0;
@@ -3373,6 +3436,7 @@ static void w_stmt1(Ast *s);
 #define AX_PUT    1
 #define AX_GET    2
 #define AX_EACH   3   /* fn on each element's address */
+#define AX_VAL    4   /* vfn on each element's value */
 
 typedef struct {
     int mode;
@@ -3381,6 +3445,7 @@ typedef struct {
     int once;
     int f;
     void (*fn)(int, Sym *, void *);
+    void (*vfn)(Val, void *);
     void *cx;
     int slot[AX_MAX];
     AxCx c;
@@ -3411,7 +3476,9 @@ static void ax_loop(AxAsg *a, int k) {
         Ast *t;
         for (j = 0; j < a->c.nf; j++) a->c.idx[j] = hi_emit(HI_LOAD, TY_INT, a->slot[j], -1, 0, NULL);
         t = ax_sub(a->s->x, &a->c);
-        if (a->mode == AX_EACH) {
+        if (a->mode == AX_VAL) {
+            if (!a->c.bad) a->vfn(ex(t), a->cx);
+        } else if (a->mode == AX_EACH) {
             int addr;
             PTy ty;
             Sym *ts;
@@ -3444,6 +3511,75 @@ static void ax_loop(AxAsg *a, int k) {
     hi_emit(HI_STORE, TY_INT, a->slot[k], addi(i, 1), 0, NULL);
     goto_blk(bhead);
     begin_blk(bexit);
+}
+
+/* SUM and PROD of an array expression (IBM's: PL/I (F) takes them):
+ * each element's value accumulated, the first assigned -- the
+ * accumulator's type is known from it -- and none 0 (SUM) or 1 (PROD) */
+static void ax_shape(AxAsg *a, Sym *ts, int *pos, int f);
+typedef struct { int acc; int first; PTy rt; int op; int set; } AxSum;
+
+static void ax_sum_el(Val v, void *p) {
+    AxSum *c;
+    int b1;
+    int b2;
+    int bj;
+    c = p;
+    if (v.t.k == 0) return;
+    if (!need_arith(&v, c->op == T_PLUS ? "SUM" : "PROD")) return;
+    if (!c->set) {
+        PTy et;
+        et = v.t;
+        if (c->op == T_PLUS) c->rt = ty_fixed(et) ? ty_fixed_k(et.k, nmax(et.k), et.q) : et;
+        else c->rt = (ty_fixed(et) && et.q == 0) ? ty_fixed_k(et.k, nmax(et.k), 0) : ty_conv_flt(et, ty_bin(et));
+        c->acc = frame_alloc(ty_bytes(c->rt), 8);
+        c->set = 1;
+    }
+    if (v.t.k == TK_FIXDEC) dec_addr(&v);
+    b1 = hir_new_block();
+    b2 = hir_new_block();
+    bj = hir_new_block();
+    hi_emit(HI_BRC, TY_VOID, hi_emit(HI_LOAD, TY_INT, c->first, -1, 0, NULL), b1, b2, NULL);
+    begin_blk(b1);
+    store_at(c->acc, c->rt, v, NULL);
+    hi_emit(HI_STORE, TY_INT, c->first, iconst(0), 0, NULL);
+    goto_blk(bj);
+    begin_blk(b2);
+    store_at(c->acc, c->rt, ex_arith2(c->op, load_at(c->acc, c->rt, NULL), v), NULL);
+    goto_blk(bj);
+    begin_blk(bj);
+}
+
+static Val ax_sum(Ast *x, int op) {
+    AxAsg a;
+    AxSum c;
+    Sym *s;
+    int pos[AX_MAX];
+    int f;
+    int b1;
+    int bj;
+    memset(&a, 0, sizeof(a));
+    memset(&c, 0, sizeof(c));
+    f = ax_first(x, &s, pos);
+    a.mode = AX_VAL;
+    a.s = new_ast(S_ASSIGN, x->line);
+    a.s->x = x;
+    ax_shape(&a, s, pos, f);
+    c.op = op;
+    c.first = frame_alloc(4, 4);
+    hi_emit(HI_STORE, TY_INT, c.first, iconst(1), 0, NULL);
+    a.vfn = ax_sum_el;
+    a.cx = &c;
+    ax_loop(&a, 0);
+    if (!c.set || a.c.bad) return v_bad();
+    b1 = hir_new_block();
+    bj = hir_new_block();
+    hi_emit(HI_BRC, TY_VOID, hi_emit(HI_LOAD, TY_INT, c.first, -1, 0, NULL), b1, bj, NULL);
+    begin_blk(b1);
+    store_at(c.acc, c.rt, v_deck(op == T_PLUS ? 0 : 1, ty_fixdec(1, 0)), NULL);
+    goto_blk(bj);
+    begin_blk(bj);
+    return load_at(c.acc, c.rt, NULL);
 }
 
 /* the loop's dimensions: those of ts the free ones of a reference to
@@ -3552,7 +3688,14 @@ static int ax_assign(Ast *s) {
     int f;
     f = ax_free(s->x, &ts, pos);
     if (f <= 0) return 0;
-    if (whole_array(s->x) && (!ax_has(s->y) || whole_array(s->y))) return 0;
+    if (whole_array(s->x) && !ax_has(s->y)) return 0;
+    if (whole_array(s->x) && whole_array(s->y)) {
+        /* an array assigned one described alike: its bytes; otherwise
+         * (IBM's) element by element, converted */
+        Sym *ws;
+        ws = whole_array(s->y);
+        if (pl_strict || (ws->ndim == ts->ndim && same_type(ws->ty, ts->ty) && same_type(ts->ty, ws->ty))) return 0;
+    }
     if (pl_strict) {
         w_error("array expressions and cross-sections are not Subset G (G App. D.7.2 item 11)");
         return 1;
@@ -4991,6 +5134,41 @@ static void w_byname(Ast *s, Ast *t, Ast *e) {
     }
 }
 
+/* IBM's identical structuring (GC28-8201-4, "Structure Expressions"):
+ * the same minor structures, as many members in each, arrays where the
+ * other has arrays of the same bounds; names and types aside */
+static int struct_shape(Sym *a, Sym *b) {
+    Sym *x;
+    Sym *y;
+    int d;
+    for (x = a->members, y = b->members; x && y; x = x->sib, y = y->sib) {
+        if ((x->ty.k == TK_STRUCT) != (y->ty.k == TK_STRUCT) || x->ndim != y->ndim) return 0;
+        if (x->ndim && (x->dyn || y->dyn)) return 0;
+        for (d = 0; d < x->ndim; d++)
+            if (x->lo[d] != y->lo[d] || x->ext[d] != y->ext[d]) return 0;
+        if (x->ty.k == TK_STRUCT && !struct_shape(x, y)) return 0;
+    }
+    return !x && !y;
+}
+
+/* t = e of identical structuring: each member of t assigned e's in the
+ * same place, in order */
+static void w_bypos(Ast *s, Ast *t, Sym *ts, Ast *e, Sym *es) {
+    Sym *x;
+    Sym *y;
+    for (x = ts->members, y = es->members; x && y; x = x->sib, y = y->sib) {
+        Ast one;
+        one = *s;
+        one.nlbl = 0;
+        one.op = 0;
+        one.args = NULL;
+        one.x = bn_member(t, x->name);
+        one.y = bn_member(e, y->name);
+        if (x->ty.k == TK_STRUCT) w_bypos(&one, one.x, x, one.y, y);
+        else w_stmt1(&one);
+    }
+}
+
 static void w_assign_many(Ast *s) {
     int addr[64];
     PTy t[64];
@@ -5463,8 +5641,15 @@ static void w_stmt1(Ast *s) {
                     cur_loc = NULL;
                     return;
                 }
+                if (ss && !struct_same(ts, ss) && !pl_strict && struct_shape(ts, ss)) {
+                    /* IBM's: identical structuring, the members' types
+                     * aside -- each assigned its fellow, converted */
+                    w_bypos(s, s->x, ts, s->y, ss);
+                    return;
+                }
                 if (!ss || !struct_same(ts, ss)) {
-                    w_error("a structure is assigned a structure described alike in Subset G (G App. D.7.2 item 12)");
+                    w_error(pl_strict ? "a structure is assigned a structure described alike in Subset G (G App. D.7.2 item 12)"
+                                      : "a structure is assigned a structure of the same structuring: as many members, minor structures and arrays alike, in the same places (GC28-8201-4, \"Structure Expressions\")");
                     return;
                 }
                 if (ts->refm || ss->refm) {

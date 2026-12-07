@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `9f14efc4` on 2026-12-06: its milestones P2
+the SLOW-32 tree's commit `6d89a1db` on 2026-12-07: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -253,6 +253,13 @@ At `9f14efc4`, asked for from this side (an ECB in a structure 2 off
 its fullword, measured on MVS): a major structure placed at its
 alignment plus dwoff/8, as F places it, in every kind of storage
 (`strpad`); `fullq` and `fileimp` held to F's run.
+At `810b8d68` (`src/pli_stmt.h` alone): a string, arithmetic or
+mathematical built-in applied to each element of an array argument
+(`arrbif`); a structure assigned another of the same structuring, its
+members converted, and an array assigned an array of other attributes
+(`strpos`), all IBM's, `--strict` keeping G's rule.
+At `6d89a1db`, asked for from this side: SUM and PROD of an array
+expression, as F takes them (`sumax`).
 `ref/slow32/libpli.c`, the run time's reference, is at `91573ae7`
 (ONCHAR's position); before it at `ccc1710f`
 (COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
@@ -364,7 +371,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `9f14efc4`,
+The copied front end is byte-identical to its original at `6d89a1db`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -380,7 +387,7 @@ b630e0563bb4924da033f38c789c37dedddbb0fd953ae254530223ee2fb8b8a7  src/pli_float.
 ff8cee855d18feeb870e0f816517f863c4835db7977be0b7fbce7afade80da13  src/pli_lower.h
 5b48ae2c68371d174a7e114bb3e8607b52ba3bfda2c1947b336562a7d995a2c1  src/pli_parse.h
 cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
-a3ead360c7f8da68d721c1f77d9a23542a19a15ed22af53d911d7ecbaf456d14  src/pli_stmt.h
+64dbcf3381fc43f82c5a76b95f6cf81d355e7d65833db0cce24267da22bd0e44  src/pli_stmt.h
 3ca00fc5a08c43a585d1c494ffb13e3c6533c850f32c939c040a4a8b09247ad7  src/pli_walk.h
 0d346a58e1fc9c5d54400fb59933d79ac6c39729e66c0c02b80218d84ceecad9  src/pli.c
 ```

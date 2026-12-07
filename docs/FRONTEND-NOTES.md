@@ -282,3 +282,14 @@ on it would take a specification exception.  Allocation is the front
 end's (frame_alloc, the up-level frame, ALLOCATE's size).
 Taken up at `9f14efc4`, unconditionally, since F places structures
 so (`tests/p10/strpad`).
+
+## 2026-12-07
+
+At `810b8d68` pli applies the string, arithmetic and mathematical
+built-ins to each element of an array argument, and assigns
+structures of the same structuring and arrays of other attributes,
+as F does.  SUM and PROD still refuse an array expression
+(`SUM(MOD(A, 7))`, `SUM(A * 2)`: "SUM and PROD take an arithmetic
+array"); PL/I (F) on TK5 takes both, printing `1.1E+01` and
+`1.200000000E+02`.  Asked for; taken up at `6d89a1db` (`tests/p10/sumax`),
+the result FIXED as G has it.

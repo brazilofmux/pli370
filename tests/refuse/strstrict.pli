@@ -1,0 +1,6 @@
+/* STRICT EXPECT: a structure is assigned a structure described */
+ STRSTRICT: PROCEDURE OPTIONS(MAIN);
+    DECLARE 1 A, 2 P FIXED BINARY(31), 2 Q CHARACTER(6);
+    DECLARE 1 B, 2 W FIXED DECIMAL(5,0), 2 X CHARACTER(3);
+    B = A;
+ END STRSTRICT;

@@ -1,0 +1,20 @@
+ SUMAX: PROC OPTIONS(MAIN);
+    /* SUM and PROD of an array expression: its elements accumulated
+       (IBM's; F's result is FLOAT, G's FIXED: printed by F(w) here) */
+    DCL A(3) FIXED BIN(31) INIT(10, 20, 30);
+    DCL B(3) FIXED BIN(31) INIT(1, 2, 3);
+    DCL M(2,3) FIXED BIN(15) INIT(1, 2, 3, 4, 5, 6);
+    DCL D(3) FIXED DEC(5,2) INIT(1.25, 2.50, 3.75);
+    DCL (S, T) FIXED BIN(31);
+    S = SUM(MOD(A, 7));
+    T = SUM(A * 2 + B);
+    PUT SKIP EDIT(S, T) (2 F(8));
+    S = PROD(B + 1);
+    T = PROD(MOD(A, 7) + B);
+    PUT SKIP EDIT(S, T) (2 F(8));
+    S = SUM(M * M);
+    T = SUM(M(2, *) - M(1, *)) + SUM(M(*, 3));
+    PUT SKIP EDIT(S, T) (2 F(8));
+    PUT SKIP EDIT(SUM(D * 2)) (F(10,2));
+    PUT SKIP EDIT(SUM(ABS(B - 2)) * 100) (F(8));
+ END SUMAX;

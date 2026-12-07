@@ -172,6 +172,28 @@ digits than its precision allows (ONCODE 310).  A FIXED BINARY result
 past 31 bits wraps around, as the machine's word does, and raises
 nothing.  The standard makes the condition optional for that case.
 
+### An array assigned a value that reads it
+
+When an array is assigned an expression with no array in it, the
+standard computes the value once and assigns it to every element
+(G 7.6.3).  PL/I (F) computes it again for each element, so when the
+expression reads the array, the later elements see the earlier ones'
+new values:
+
+```{.pli .stmts .compile .run}
+   DECLARE D(3) FIXED BINARY(31) INITIAL(1, 2, 3);
+   D = D(1) * 10 + 1;
+   PUT SKIP LIST(D);
+```
+
+```{.output}
+            11                      11                      11
+```
+
+PL/I (F) prints 11, 111 and 111: D(2) and D(3) read the new D(1).
+An expression with an array in it, such as `D = D / D(1)`, is
+computed element by element under both (section 4.6).
+
 ## Procedures and calls
 
 PL/I (F) gives a function call the attributes the function's *name*

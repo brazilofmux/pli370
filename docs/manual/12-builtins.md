@@ -7,6 +7,11 @@ BUILTIN, and must be when the program uses the name for something else
 in an outer block.  Without arguments, write the parentheses, `DATE()`,
 or declare it BUILTIN (section 5.5.2).
 
+A string, arithmetic or mathematical built-in given an array applies
+to each element and gives an array, as in PL/I (F): `B = MOD(A, 7)`
+(section 4.6).  The array built-ins, SUM and PROD among them, take
+the array whole, and SUM and PROD take an array expression too.
+
 ## A demonstration
 
 ```{.pli .compile .run}

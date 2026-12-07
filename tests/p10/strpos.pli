@@ -1,0 +1,25 @@
+ STRPOS: PROC OPTIONS(MAIN);
+    /* a structure assigned one of the same structuring, its members'
+       names and types aside: each member its fellow's value,
+       converted (IBM's; G asks them described alike) */
+    DCL 1 A, 2 P FIXED BIN(31), 2 Q CHAR(6), 2 R BIT(4),
+          2 S, 3 T FIXED DEC(7,2), 3 U(3) FIXED BIN(15);
+    DCL 1 B UNALIGNED, 2 W FIXED DEC(5,0), 2 X CHAR(3) VAR,
+          2 Y BIT(6), 2 Z, 3 T FIXED BIN(31), 3 V(3) FIXED DEC(4);
+    DCL I FIXED BIN(15);
+    A.P = 1234; A.Q = 'ABCDEF'; A.R = '1011'B; A.S.T = 98.76;
+    DO I = 1 TO 3;
+       A.U(I) = I * 11;
+    END;
+    B = A;
+    PUT SKIP EDIT(B.W, '[', B.X, ']', B.Y, B.Z.T)
+       (F(6), A, A, A, X(1), B, F(6));
+    PUT SKIP EDIT(B.V) (3 F(5));
+    B.W = 77; B.Z.T = 5; B.V(2) = 404;
+    A = B;
+    PUT SKIP EDIT(A.P, A.Q, A.R, A.S.T) (F(6), X(1), A, X(1), B,
+       F(9,2));
+    PUT SKIP EDIT(A.U) (3 F(5));
+    A.S = B.Z;
+    PUT SKIP EDIT(A.S.T, A.U) (F(9,2), 3 F(5));
+ END STRPOS;

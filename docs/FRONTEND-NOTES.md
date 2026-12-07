@@ -254,3 +254,10 @@ DECLARE".
 PL/I (F)'s ONLOC, the name of the entry in which the condition was
 raised, is not a built-in in pli: like ONCHAR, it becomes an
 implicitly declared EXTERNAL ENTRY with a warning.
+
+## Built-ins of PL/I (F)'s not taken (2026-12-06, for chapter 12)
+
+MAX and MIN take two arguments ("MAX takes 2 arguments"); PL/I (F)'s
+take any number.  PRECISION, and the tasking built-ins COMPLETION,
+STATUS, PRIORITY and ONCOUNT, become implicit EXTERNAL ENTRYs, as
+ONCHAR, ONLOC, ANY and ALL do.

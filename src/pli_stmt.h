@@ -5018,6 +5018,56 @@ static int str_class(Sym *s) {
     return s->ty.k == TK_BIT ? 1 : ((s->ty.k == TK_CHAR && !s->ty.var) || s->ty.k == TK_PIC) ? 2 : 0;
 }
 
+/* the first element of s that is not of string class cs (a structure's
+ * members in order), or NULL */
+static Sym *str_breaker(Sym *s, int cs) {
+    Sym *x, *b;
+    if (s->ty.k != TK_STRUCT) return str_class(s) == cs ? NULL : s;
+    if (s->isunion || !s->members) return s;
+    for (x = s->members; x; x = x->sib)
+        if ((b = str_breaker(x, cs)) != NULL) return b;
+    return NULL;
+}
+
+/* why s DEFINED on bs is neither simple defining nor a string overlay,
+ * and what to write instead, at s's DECLARE, once */
+static void defined_refused(Sym *s, Sym *bs, int nb) {
+    char m[600];
+    char why[200];
+    char tn[80];
+    int cs;
+    Sym *b;
+    if (s->defbad) return;
+    s->defbad = 1;
+    cs = str_class(bs) ? str_class(bs) : 2;
+    if (str_class(s) && str_class(bs) && str_class(s) != str_class(bs)) {
+        snprintf(why, sizeof why, "it is %s data and %s %s, the overlay one class on both sides",
+                 str_class(s) == 1 ? "BIT" : "CHARACTER", bs->name, str_class(bs) == 1 ? "BIT" : "CHARACTER");
+    } else if ((b = str_breaker(s, cs)) != NULL) {
+        ty_name(b->ty, tn);
+        if (b->ty.k == TK_STRUCT) strcpy(tn, b->isunion ? "a UNION" : "an empty structure");
+        else if (b->ty.k == TK_CHAR && b->ty.var) strcpy(tn, "CHARACTER VARYING");
+        snprintf(why, sizeof why, "%s%s is %s", b == s ? "" : b->name, b == s ? "it" : "", tn);
+    } else if ((b = str_breaker(bs, str_class(s))) != NULL) {
+        ty_name(b->ty, tn);
+        if (b->ty.k == TK_STRUCT) strcpy(tn, b->isunion ? "a UNION" : "a structure not of strings");
+        snprintf(why, sizeof why, "%s is %s", b->name, tn);
+    } else {
+        /* longer than its base: no other view of the base holds it */
+        snprintf(m, sizeof m,
+                 "%s DEFINED(%s): a string overlay is no longer than its base, and %s is %d bytes, %s only %d "
+                 "(G App. D.5.2)", s->name, bs->name, s->name, sym_bytes(s), bs->name, nb);
+        pl_error_at(s->line, m);
+        return;
+    }
+    snprintf(m, sizeof m,
+             "%s DEFINED(%s): a variable is DEFINED on one described alike, or as a string overlay of "
+             "CHARACTER (or BIT) data only, no longer than its base, and %s (G App. D.5.2); to view %s's "
+             "storage another way, declare %s BASED(ADDR(%s))",
+             s->name, bs->name, why, bs->name, s->name, bs->name);
+    pl_error_at(s->line, m);
+}
+
 /* DEFINED (G 4.x; App. D.5.2): the base reference's address, read in
  * the declaring block each time; the two described alike (simple
  * defining), or both nonvarying strings of a kind and the defined one
@@ -5102,10 +5152,7 @@ static int defined_addr(Sym *s) {
             raise_if(bin(HI_SEQ, bin(HI_SLTU, addi(p, -1), iconst(room)), iconst(0)), C_ERROR, 3);
             return bin(HI_ADD, addr, addi(p, -1));
         }
-        if (!simple && !overlay) {
-            sprintf(m, "%s DEFINED %s: neither described alike nor a string overlay (G App. D.5.2)", s->name, bs->name);
-            w_error(m);
-        }
+        if (!simple && !overlay) defined_refused(s, bs, nb);
     }
     return addr;
 }

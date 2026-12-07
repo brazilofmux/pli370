@@ -1,0 +1,10 @@
+ /* EXPECT: and DIRRRN is FIXED BINARY(31) (G App. D.5.2); to view */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL RECORD     CHAR(4089);
+    DCL 1 SPLBLK   DEFINED(RECORD),
+          2 DIRRRN    FIXED BIN(31),
+          2 FILLER    CHAR(4085);
+    RECORD = '';
+    DIRRRN = 1;
+    PUT SKIP LIST(DIRRRN, LENGTH(FILLER));
+ END R;

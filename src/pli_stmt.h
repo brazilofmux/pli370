@@ -4795,8 +4795,9 @@ static void w_alloc(Ast *st) {
                     refn = to_int(nx);
                     szv = bin(HI_ADD, iconst(root_off(s->refm)), refer_bytes(s->refm, refn));
                 }
-                if (ar >= 0) p = call3("pli_area_alloc", ar, szv, iconst(pl_rtline(wl_line)));
-                else p = call2("pli_alloc", szv, iconst(pl_rtline(wl_line)));
+                if (ar >= 0) p = call3("pli_area_alloc", ar, addi(szv, str_pad(s)), iconst(pl_rtline(wl_line)));
+                else p = call2("pli_alloc", addi(szv, str_pad(s)), iconst(pl_rtline(wl_line)));
+                p = addi(p, str_pad(s));
                 if (refn >= 0)
                     store_at(addi(p, root_off(s->refm->referto)), s->refm->referto->ty,
                              v_arith(refn, ty_fixbin(N_FIXBIN)), s->refm->referto);
@@ -4834,16 +4835,18 @@ static void w_alloc(Ast *st) {
                 pv.v = bin(HI_ADD, addi(pv.vhi, 8), pv.v);
                 if (!it->rep) {
                     int args[4];
-                    args[0] = pv.vhi; args[1] = pv.v; args[2] = gen_bytes(s, pv.v); args[3] = iconst(pl_rtline(wl_line));
+                    args[0] = pv.vhi; args[1] = addi(pv.v, -str_pad(s)); args[2] = addi(gen_bytes(s, pv.v), str_pad(s));
+                    args[3] = iconst(pl_rtline(wl_line));
                     call_n("pli_area_free", 4, args);
                     continue;
                 }
             } else if (pv.t.k != TK_PTR) { w_error("a locator is a POINTER or an OFFSET"); continue; }
             if (it->rep) {
                 int args[4];
-                args[0] = area_addr(it->rep, cur_env); args[1] = pv.v; args[2] = gen_bytes(s, pv.v); args[3] = iconst(pl_rtline(wl_line));
+                args[0] = area_addr(it->rep, cur_env); args[1] = addi(pv.v, -str_pad(s));
+                args[2] = addi(gen_bytes(s, pv.v), str_pad(s)); args[3] = iconst(pl_rtline(wl_line));
                 call_n("pli_area_free", 4, args);
-            } else call2("pli_free", pv.v, iconst(pl_rtline(wl_line)));
+            } else call2("pli_free", addi(pv.v, -str_pad(s)), iconst(pl_rtline(wl_line)));
         }
     }
 }
@@ -5881,11 +5884,11 @@ static void dyn_var(Sym *s) {
         /* a negative length is 0 (G 4.x) */
         s->lenv = bin(HI_AND, n, bin(HI_XOR, bin(HI_SRA, n, iconst(31)), iconst(-1)));
     }
-    bytes = vmul(nelem_v(s), elem_bytes_v(s));
+    bytes = addi(vmul(nelem_v(s), elem_bytes_v(s)), str_pad(s));
     sp = hi_emit(HI_GETSP, TY_INT, -1, -1, 0, NULL);
     sp = bin(HI_SUB, sp, bin(HI_AND, addi(bytes, 7), iconst(-8)));
     hi_emit(HI_SETSP, TY_INT, sp, -1, 0, NULL);
-    s->addr = sp;
+    s->addr = addi(sp, str_pad(s));
     if (s->upoff) up_store(s);
 }
 
@@ -5898,7 +5901,7 @@ static void frame_vars(Blk *b) {
             sym_fresh(s);
             if (s->dyn || s->dynlen) continue;          /* on block entry */
             if (s->upoff) { s->addr = addi(cur_up, s->upoff); continue; }
-            s->addr = frame_alloc(sym_bytes(s) > 0 ? sym_bytes(s) : 1, sym_align(s));
+            s->addr = auto_alloc(s);
         }
 }
 
@@ -6050,7 +6053,7 @@ static void lower_proc(Node *fn, Ast *proc) {
         Sym *s;
         Ast *a;
         int i;
-        cur_up = frame_alloc(proc->blk->upsize, 4);
+        cur_up = frame_alloc(proc->blk->upsize, 8);
         hi_emit(HI_STORE, TY_INT, cur_up, cur_link >= 0 ? cur_link : iconst(0), 0, NULL);
         i = 0;
         for (a = proc->args; a; a = a->next, i++) {

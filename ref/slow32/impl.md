@@ -126,6 +126,14 @@ offsets (tests/p10/structmap, held to PL/I (F) on TK5):
   go by reference, it goes as a copy put back after the call (F passes
   its bit offset; pli's arguments are addresses), which differs only if
   the procedure reads it through another name meanwhile.
+- a major structure, or an array of them, is allocated where IBM's
+  mapping puts it: its first byte past a boundary of its alignment by
+  the mapping's offset, so each member is on its own boundary in
+  storage -- an EVENT on a fullword, as MVS's CS needs.  AUTOMATIC,
+  STATIC, up-level, BASED by ALLOCATE and CONTROLLED alike; the pad
+  bytes come first and are not the structure's (tests/p10/strpad,
+  held to PL/I (F)).  In an AREA the generation's place is a fullword
+  (pli_area_alloc), not a doubleword.
 
 Where pli differs from PL/I (F): a VARYING string keeps its two-byte
 current length in its storage, as the Optimizer's does (F keeps it in

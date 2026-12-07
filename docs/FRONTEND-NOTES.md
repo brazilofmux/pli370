@@ -280,3 +280,5 @@ storage: an EVENT after a halfword sits at 2 mod 4 in AUTOMATIC,
 STATIC and ALLOCATEd storage alike (measured on MVS), and POST's CS
 on it would take a specification exception.  Allocation is the front
 end's (frame_alloc, the up-level frame, ALLOCATE's size).
+Taken up at `9f14efc4`, unconditionally, since F places structures
+so (`tests/p10/strpad`).

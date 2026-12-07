@@ -1574,6 +1574,18 @@ static void struct_layout(Sym *s) {
     if (!s->parent) struct_fix_offsets(s, s->dwoff % 8);
 }
 
+/* A major structure's storage begins where IBM's mapping puts it: its
+ * first byte dwoff/8 bytes past a boundary of its alignment, so every
+ * member is on its own boundary in storage, not only relative to the
+ * others -- an EVENT a fullword, as MVS's CS needs (GC28-8201-4 Section
+ * K).  These pad bytes come before the structure in what is allocated
+ * for it; its address is past them.  A BASED structure laid over storage
+ * the program did not allocate is where the pointer says. */
+static int str_pad(Sym *s) {
+    if (s->ty.k != TK_STRUCT || s->parent || s->align <= 1) return 0;
+    return (s->dwoff / 8) % s->align;
+}
+
 /* the members of s in order, depth first, into v (n of them) */
 static void flat_members(Sym *s, Sym **v, int *n, int cap) {
     Sym *x;
@@ -1933,6 +1945,7 @@ static void uplevel_layout(void) {
                 al = s->ty.k == TK_STRUCT ? s->align : ty_align(s->ty);
             }
             pb->upsize = align_up(pb->upsize, al > 0 ? al : 1);
+            if (!(s->sc == SC_PARAM || s->dyn || s->dynlen)) pb->upsize += str_pad(s);
             s->upoff = pb->upsize;
             pb->upsize = pb->upsize + (sz > 0 ? sz : 1);
         }

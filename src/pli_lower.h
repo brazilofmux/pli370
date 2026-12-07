@@ -382,6 +382,14 @@ static int sym_align(Sym *s) {
     return s->ty.k == TK_STRUCT ? s->align : ty_align(s->ty);
 }
 
+/* an AUTOMATIC variable's place in the frame (a structure's past its
+ * pad, str_pad) */
+static int auto_alloc(Sym *s) {
+    int n;
+    n = sym_bytes(s) + str_pad(s);
+    return addi(frame_alloc(n > 0 ? n : 1, sym_align(s)), str_pad(s));
+}
+
 /* --- extents, constant or known at run time -------------------------- */
 
 static int vmul(int a, int b) {
@@ -815,9 +823,10 @@ static void init_static(Sym *s, int g) {
     int k;
     sz = sym_bytes(s);
     if (s->ty.k == TK_STRUCT) {
+        sz = sz + str_pad(s);
         if (ps_ginit_pool_len + sz > PS_MAX_INIT_POOL) { w_error("too much STATIC INITIAL data"); return; }
         for (k = 0; k < sz; k++) ps_ginit_pool[ps_ginit_pool_len + k] = 0;
-        init_static_members(s, ps_ginit_pool_len);
+        init_static_members(s, ps_ginit_pool_len + str_pad(s));
         ps_ginit_start[g] = ps_ginit_pool_len;
         ps_ginit_count[g] = sz;
         ps_girel_start[g] = 0;
@@ -889,7 +898,7 @@ static void based_extents(Sym *s) {
  * below it, each dimension's lower bound and extent, a string's length
  * -- kept a doubleword multiple, the data after it */
 static int ctl_str(Sym *s) { return s->ty.k == TK_CHAR || s->ty.k == TK_BIT; }
-static int ctl_hdr(Sym *s) { return (4 + 8 * s->ndim + (ctl_str(s) ? 4 : 0) + 7) & ~7; }
+static int ctl_hdr(Sym *s) { return ((4 + 8 * s->ndim + (ctl_str(s) ? 4 : 0) + 7) & ~7) + str_pad(s); }
 
 /* the address of its anchor, a STATIC word holding the current
  * generation (0: none); EXTERNAL, one for every compilation.  A
@@ -980,7 +989,8 @@ static int sym_addr(Sym *s) {
             if (s->isext) s->link = link_spelling(s->name);   /* EXTERNAL: its own name, every compilation's */
             else s->link = pl_strcat3(s->blk->proc ? s->blk->proc->blk->link : s->blk->link, ".",
                                       pl_strcat3(link_spelling(s->name), nb, ""));
-            s->gname = g_add(s->link, sym_bytes(s));
+            s->gname = g_add(s->link, sym_bytes(s) + str_pad(s));
+            if (s->ty.k == TK_STRUCT && s->align > 4) ps_galign[s->gname] = s->align;
             if (s->isext) {
                 /* defined here if INITIAL is here, else common: the
                  * linker makes one of every compilation's (pl_ext_comm) */
@@ -990,7 +1000,7 @@ static int sym_addr(Sym *s) {
             if (init) init_static(s, s->gname);
         }
         if (s->addr < 0 || h_blk[s->addr] != hl_cur_blk)
-            s->addr = hi_emit(HI_GADDR, TY_INT, -1, -1, 0, s->link);
+            s->addr = addi(hi_emit(HI_GADDR, TY_INT, -1, -1, 0, s->link), str_pad(s));
         return s->addr;
     }
     if (s->blk->proc != cur_proc) {
@@ -1021,7 +1031,7 @@ static int sym_addr(Sym *s) {
     if (s->addr < 0) {
         /* allocated at the procedure's entry (proc_frame); a name this
          * late is one the walk did not reach there */
-        s->addr = frame_alloc(sym_bytes(s), sym_align(s));
+        s->addr = auto_alloc(s);
     }
     return s->addr;
 }

@@ -1,0 +1,38 @@
+ /* a structure is allocated where IBM's mapping puts it, each member
+    on its own boundary in storage: AUTOMATIC, STATIC with and without
+    INITIAL, an up-level reference, BASED by ALLOCATE, CONTROLLED and
+    an array of structures; each address mod its alignment 0 */
+ SP: PROC OPTIONS(MAIN);
+    DCL 1 SA, 2 K FIXED BIN(15), 2 SE EVENT, 2 L FIXED BIN(15);
+    DCL 1 SS STATIC, 2 K FIXED BIN(15), 2 W FIXED BIN(31);
+    DCL 1 SI STATIC, 2 K FIXED BIN(15) INIT(5), 2 W FIXED BIN(31)
+          INIT(6), 2 C CHAR(1) INIT('C');
+    DCL 1 SD, 2 C CHAR(3), 2 D FLOAT DEC(16);
+    DCL 1 UP, 2 K FIXED BIN(15), 2 W FIXED BIN(31);
+    DCL 1 SB BASED(P), 2 K FIXED BIN(15), 2 W FIXED BIN(31), P PTR;
+    DCL 1 SC CONTROLLED, 2 K FIXED BIN(15), 2 W FIXED BIN(31);
+    DCL 1 AR(3), 2 K FIXED BIN(15), 2 W FIXED BIN(31);
+    DCL R(10) FIXED BIN(31), NR FIXED BIN(31) INIT(0);
+    DCL N2 FIXED BIN(31) INIT(2), N4 FIXED BIN(31) INIT(4),
+        N8 FIXED BIN(31) INIT(8);
+    CALL AM(ADDR(SA.SE), N4); CALL AM(ADDR(SA.L), N2);
+    CALL AM(ADDR(SS.W), N4); CALL AM(ADDR(SI.W), N4);
+    CALL AM(ADDR(SD.D), N8);
+    CALL INNER;
+    ALLOCATE SB; SB.W = 7; CALL AM(ADDR(SB.W), N4);
+    PUT SKIP LIST(SB.W, SI.K, SI.W, SI.C);
+    FREE SB;
+    ALLOCATE SC; SC.W = 8; CALL AM(ADDR(SC.W), N4);
+    PUT SKIP LIST(SC.W);
+    FREE SC;
+    CALL AM(ADDR(AR(1).W), N4); CALL AM(ADDR(AR(3).W), N4);
+    PUT SKIP LIST(NR, R);
+ INNER: PROC;
+    CALL AM(ADDR(UP.W), N4);
+ END INNER;
+ AM: PROC(Q, N);
+    DCL Q PTR, N FIXED BIN(31), I FIXED BIN(31);
+    UNSPEC(I) = UNSPEC(Q);
+    NR = NR + 1; R(NR) = MOD(I, N);
+ END AM;
+ END SP;

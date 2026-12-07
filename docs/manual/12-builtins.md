@@ -61,16 +61,13 @@ Declare a variable of the precision wanted, or write `2.00000E0`.
 | TRUNC(x) | x with its fraction dropped, toward zero |
 | ROUND(x, n) | x rounded to n digits after the point (to n bits for binary); the scale is n |
 | SIGN(x) | -1, 0 or 1 |
-| MAX(x, y), MIN(x, y) | the greater, the lesser |
+| MAX(x, y, ...), MIN(x, y, ...) | the greatest, the least |
 | MOD(x, y) | x - y*FLOOR(x/y): the sign of y (section 1.3.2) |
 | ADD(x, y, p, q), SUBTRACT, MULTIPLY, DIVIDE | the operation, with the result's precision (p,q) given |
 | BINARY(x, p, q), DECIMAL(x, p, q) | x converted to the base, the precision optional |
 | FIXED(x, p, q), FLOAT(x, p) | x converted to the scale, the precision optional |
 | PLIRETV() | the program's return code (section 11.5) |
-
-MAX and MIN take two arguments; PL/I (F)'s take any number.  Nest
-them: `MAX(A, MAX(B, C))`.  PL/I (F)'s PRECISION is not taken; use
-FIXED, FLOAT, BINARY or DECIMAL with a precision.
+| PRECISION(x, p, q) | x converted to precision (p,q), its base and scale kept; q is required for a FIXED x, as in PL/I (F) |
 
 ## Mathematical
 
@@ -125,6 +122,7 @@ number, raises ERROR with PL/I (F)'s 15xx ONCODE.
 | LBOUND(a, n), HBOUND(a, n) | the bounds of dimension n |
 | SUM(a), PROD(a) | the sum and product of the elements |
 | SOME(b), EVERY(b) | whether some, or every, bit of the bit string b is `'1'B` |
+| ANY(a), ALL(a) | for an array a of bit strings, the OR and the AND of its elements, PL/I (F)'s |
 
 ## Storage and locators
 
@@ -163,8 +161,7 @@ section 8.5.
 
 ## Not taken
 
-PL/I (F)'s ANY, ALL, ONCHAR, ONLOC and PRECISION, and its tasking
-built-ins COMPLETION, STATUS, PRIORITY and ONCOUNT, are not taken
-yet.  A name used as if it were one of them becomes an undeclared
-EXTERNAL ENTRY, with a warning, and the link step then cannot find
-it.
+PL/I (F)'s ONLOC, and its tasking built-ins COMPLETION, STATUS,
+PRIORITY and ONCOUNT, are not taken, nor REAL, IMAG and CONJG, which
+are for COMPLEX data.  PLI370 refuses each by name.  If the name is a
+procedure of the program's own, declare it ENTRY.

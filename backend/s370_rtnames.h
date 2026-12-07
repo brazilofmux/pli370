@@ -190,6 +190,8 @@ static char *s370_rt_map[] = {
     "pli_oncode",        "PLIONCOD",
     "pli_onsource",      "PLIONSRC",
     "pli_onsource_set",  "PLIONSST",
+    "pli_onchar",        "PLIONCHR",
+    "pli_onchar_set",    "PLIONCST",
     "pli_end_main",      "PLIENDM",
     "pli_sqrt",          "PLISQRT",     /* runtime/plisqrt.asm */
     /* stream I/O (pli's P5) */

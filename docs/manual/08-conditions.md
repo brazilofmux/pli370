@@ -165,11 +165,12 @@ N =                                  0
 |---|---|
 | ONCODE() | the code of the condition being handled, FIXED BINARY(31) |
 | ONSOURCE() | the field being converted, for CONVERSION; also a pseudo-variable |
+| ONCHAR() | the character of that field the conversion failed at; also a pseudo-variable, PL/I (F)'s |
 | ONFILE() | the name of the file, for an I/O condition |
 | ONKEY() | the key, for KEY and a keyed operation's other conditions |
 | DATAFIELD() | the field GET DATA could not take, for NAME |
 
-PL/I (F)'s ONCHAR and ONLOC are not built-ins yet.
+PL/I (F)'s ONLOC is not taken.
 
 ## The standard system action
 

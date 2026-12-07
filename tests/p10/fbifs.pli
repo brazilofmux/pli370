@@ -1,0 +1,19 @@
+ /* PL/I (F)'s built-ins: ONCHAR (and as a pseudo-variable), ANY,
+    ALL, MAX and MIN of more than two arguments, PRECISION */
+ FBIFS: PROC OPTIONS(MAIN);
+    DCL (ONCHAR, ONSOURCE, ANY, ALL, MAX, MIN, PRECISION) BUILTIN;
+    DCL (C, S) CHAR(6), N FIXED DEC(5), F FIXED DEC(7,3);
+    DCL B(3) BIT(4) INIT('1000'B, '0110'B, '1100'B);
+    DCL X FIXED DEC(7,2) INIT(12.345);
+    ON CONVERSION BEGIN;
+       C = ONCHAR; PUT SKIP LIST('ONCHAR', C, ONSOURCE);
+       ONCHAR = '7';
+    END;
+    S = '12A4'; N = S; PUT SKIP LIST(N);
+    S = '1.2.3'; N = S; PUT SKIP LIST(N);
+    PUT SKIP LIST(ANY(B), ALL(B));
+    PUT SKIP LIST(MAX(3, 9, 4, 2), MIN(3, 9.5, -4, 2));
+    F = MAX(1E0, 2, 7.5); PUT SKIP LIST(F);
+    PUT SKIP LIST(PRECISION(X, 5, 1), PRECISION(X, 3, 0));
+    F = PRECISION(1.23456E0, 3); PUT SKIP LIST(F);
+ END FBIFS;

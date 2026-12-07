@@ -200,9 +200,13 @@ character:
 2026                    12
 ```
 
+PL/I (F) writes `DEFINED name`, without parentheses, and treats
+`DEFINED(name)` as a syntax error; PLI370 takes both.
+
 A DEFINED structure with members that are not strings cannot overlay
-a character string.  PLI370 refuses it, as PL/I (F) does, and says
-how to write it instead:
+a character string.  PL/I (F) reports that as an error (IEM1108I,
+return code 8) and compiles on; PLI370 refuses it, and says how to
+write it instead:
 
 ```{.pli .stmts .refuse expect="declare SPLBLK BASED(ADDR(RECORD))"}
    DECLARE RECORD CHARACTER(80);

@@ -1,0 +1,17 @@
+ /* PL/I (F)'s binary constants with a point or an exponent, 1.1B
+    FIXED BINARY(2,1), 101E3B FLOAT BINARY(3); EXIT, as STOP */
+ BCON: PROC OPTIONS(MAIN);
+    DCL X FIXED BIN(15,3) INIT(10.1B), F FLOAT DEC(6);
+    DCL G FLOAT BIN(21) STATIC INIT(1E-1B);
+    DCL D FIXED DEC(9,4);
+    D = 1.1B; PUT SKIP LIST(D);
+    D = .011B; PUT SKIP LIST(D);
+    D = X; PUT SKIP LIST(D);
+    D = 10.0B + 1; PUT SKIP LIST(D);
+    F = 101E3B; PUT SKIP LIST(F);
+    F = 111.0101E7B; PUT SKIP LIST(F);
+    F = G; PUT SKIP LIST(F);
+    F = 1E-1B * 3; PUT SKIP LIST(F);
+    EXIT;
+    PUT SKIP LIST('NOT HERE');
+ END BCON;

@@ -94,30 +94,35 @@ END DAY;
 
 ## Structure layout
 
-**PLI370 does not yet lay out structures as PL/I (F) does.**  PL/I (F)
-maps a structure by IBM's structure-mapping algorithm.  It moves the
-start of the structure within its doubleword so that the members need
-as little padding as possible, and it packs the members of an
-UNALIGNED structure to the byte.  PLI370 places each member at its own
-alignment from the structure's start, and aligns arithmetic members
-even in an UNALIGNED structure.  Measured with the same program under
-both compilers:
+PLI370 lays out structures as PL/I (F) does, by IBM's
+structure-mapping algorithm (GC28-8201, "Structure Mapping").  The
+algorithm shifts the start of a structure within its doubleword so
+that its members need as little padding as possible, and packs the
+members of an UNALIGNED structure to the byte, and its bit strings to
+the bit.  Measured with the same program under both compilers
+(`tests/p10/structmap` and `bitpack` hold PLI370 to PL/I (F)'s run):
 
-| Declared | Offsets under PL/I (F) | Under PLI370 |
-|---|---|---|
-| `1 S, 2 C CHAR(1), 2 W FIXED BIN(31), 2 H FIXED BIN(15)` | W 1, H 5 | W 4, H 8 |
-| `1 S UNALIGNED, 2 C CHAR(1), 2 W FIXED BIN(31), 2 B BIT(3)` | W 1, B 5 | W 4, B 8 |
-| `1 S, 2 W FIXED BIN(31), 2 C CHAR(1)` | C 4 | C 4 |
+| Declared | Offsets under both |
+|---|---|
+| `1 S, 2 C CHAR(1), 2 W FIXED BIN(31), 2 H FIXED BIN(15)` | W 1, H 5 |
+| `1 S UNALIGNED, 2 C CHAR(1), 2 W FIXED BIN(31), 2 B BIT(3)` | W 1, B 5 |
+| `1 S, 2 W FIXED BIN(31), 2 C CHAR(1)` | C 4 |
+| `1 S UNALIGNED, 2 B BIT(3), 2 B2 BIT(4), 2 C CHAR(1)` | B and B2 in byte 0, C 1 |
 
-A structure whose members fall on their boundaries without padding,
-as in the last row, is laid out the same by both.  Character-only
-structures always are.  Until this is changed, take care where a
-structure's storage is shared with something PLI370 did not compile:
-a record written by a PL/I (F) program, a BASED structure laid over a
-system control block or an assembler DSECT, or the UNSPEC of a
-structure.  Declaring the padding as FILLER members, so that every
-member starts on its own boundary, gives the same layout under both
-compilers.
+Where they still differ:
+
+- A `CHARACTER(n) VARYING` member takes n+2 bytes, its current length
+  in a halfword before the characters, as in the Optimizer.  PL/I (F)
+  keeps the length outside the structure, so the member takes n
+  bytes.
+- An UNALIGNED bit string that is dimensioned, or whose length is
+  known only at run time, or that is a member of a UNION or follows a
+  REFER, starts on a byte.
+
+Where a structure's storage is shared with something PLI370 did not
+compile, such as a record written by a PL/I (F) program, avoid VARYING
+members.  The same goes for a BASED structure laid over a system
+control block or an assembler DSECT.
 
 ## Arithmetic
 
@@ -243,22 +248,16 @@ program that uses them needs changes before PLI370 compiles it.
 
 | PL/I (F) | In PLI370 |
 |---|---|
-| COMPLEX data and its built-ins (REAL, IMAG, CONJG) | refused |
+| COMPLEX data | refused |
 | Multitasking: `CALL ... TASK`, PRIORITY, DELAY | refused (EVENT and WAIT are taken) |
 | Record I/O with EVENT; EXCLUSIVE files, UNLOCK, NOLOCK | refused |
 | LOCATE and the IGNORE option | refused |
 | DISPLAY, with or without REPLY | refused |
 | The CHECK condition and prefix | refused |
 | The C format item | refused |
-| GENERIC in PL/I (F)'s form, `GENERIC(E1 ENTRY(...), ...)` | refused; the Optimizer's form, with WHEN, is taken |
-| Array expressions (`A = B + 1`) and cross-sections (`A(*, 1)`) | refused: write the loop |
-| A whole structure assigned a single value, `S = 0` | refused |
 | Character pictures (`X`, `A`), floating-point pictures, `T`, `I`, `R`, `Y` | refused |
 | A negative scale factor, `FIXED DECIMAL(7,-2)` | refused |
-| Binary constants with a fraction or exponent, `1.1B` | refused |
-| The EXIT statement | refused: STOP ends the program |
-| MAX and MIN of more than two arguments | refused: nest them |
-| The built-ins ONCHAR, ONLOC, ANY, ALL and PRECISION | not yet: the name becomes an undeclared EXTERNAL ENTRY, with a warning |
+| The built-ins ONLOC, ONCOUNT, COMPLETION, STATUS, PRIORITY, REAL, IMAG and CONJG | refused by name: declare an ENTRY if the name is a procedure of yours |
 | PLIDUMP, PLICKPT, the PLISRT sort entries | not in PLIRT: the link step finds them unresolved |
 
 For example:

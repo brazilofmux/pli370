@@ -159,6 +159,8 @@ struct Ast {
     Ast  *esig;          /* ENTRY: its shape, the procedure callers see */
     int   stno;          /* a statement, and WHEN: its number as PL/I (F)
                           * numbers it (pl_stmt_begin) */
+    int   nstar;         /* a reference: the asterisks of a subscript
+                          * list of nothing else, dropped (A(*) is A) */
 };
 
 /* --- Declarations --------------------------------------------------- */
@@ -634,6 +636,31 @@ static Ast *p_ref1(void) {
         c->z = q;
         c = q;
     }
+    /* every subscript an asterisk, A(*,*) or S(*).X(*): the whole
+     * array, as IBM's take it -- the name without them, the count kept
+     * for resolve to check against the dimensions */
+    {
+        int any;
+        int all;
+        any = 0;
+        all = 1;
+        for (c = r; c; c = c->z) {
+            Ast *a;
+            if (!c->hasargs) continue;
+            any = 1;
+            for (a = c->args; a; a = a->next)
+                if (a->k != E_REF || !a->s || strcmp(a->s, "*") != 0 || a->hasargs || a->z) all = 0;
+            if (!c->args) all = 0;
+        }
+        if (any && all)
+            for (c = r; c; c = c->z) {
+                Ast *a;
+                if (!c->hasargs) continue;
+                for (a = c->args; a; a = a->next) c->nstar++;
+                c->hasargs = 0;
+                c->args = NULL;
+            }
+    }
     return r;
 }
 
@@ -649,8 +676,42 @@ static Ast *p_primary(void) {
              * a bit of precision; the text kept as the decimal value */
             char *c;
             long v;
-            char b[32];
+            char b[64];
             p_beyond("a binary constant (101B) is IBM's, not Subset G (G App. D)");
+            if (strchr(e->s, '.') || strchr(e->s, 'E') || strchr(e->s, 'e')) {
+                /* PL/I (F)'s 1.1B, FIXED BINARY(p,q), and 101E3B, FLOAT
+                 * BINARY(p): p the digits, q those after the point; the
+                 * text kept as the exact decimal value (flags 0x400
+                 * fixed, op q; 0x200 float) */
+                double m;
+                double f;
+                int nd;
+                int nq;
+                int dot;
+                nd = 0; nq = 0; dot = 0; m = 0;
+                for (c = e->s; *c == '0' || *c == '1' || *c == '.'; c++) {
+                    if (*c == '.') { dot = 1; continue; }
+                    m = m * 2 + (*c - '0');
+                    nd++;
+                    if (dot) nq++;
+                }
+                f = ldexp(m, -nq);
+                if (*c == 'E' || *c == 'e') {
+                    f = ldexp(f, atoi(c + 1));
+                    if (nd > 53) p_error("a binary float constant has at most 53 digits");
+                    snprintf(b, sizeof b, "%.17E", f);
+                    e->flags |= 0x200;
+                } else {
+                    if (nd > 31) p_error("a binary constant has at most 31 digits");
+                    snprintf(b, sizeof b, "%.*f", nq, f);
+                    e->flags |= 0x400;
+                    e->op = nq;
+                }
+                e->len = nd > 0 ? nd : 1;
+                e->s = pl_save(b, (int)strlen(b));
+                adv();
+                return e;
+            }
             v = 0;
             for (c = e->s; *c == '0' || *c == '1'; c++) v = v * 2 + (*c - '0');
             e->len = (int)(c - e->s);
@@ -1031,8 +1092,8 @@ static void p_attrs(Attr *a) {
             }
         }
         else if (is_kw("GENERIC")) {
-            /* full PL/I's GENERIC (the Optimizer's form): entries, each
-             * chosen WHEN its descriptors match the arguments */
+            /* full PL/I's GENERIC: entries, each chosen when its
+             * descriptors match the arguments */
             adv();
             p_beyond("GENERIC is full PL/I's, not Subset G (G App. D)");
             a->has |= AT_GENERIC;
@@ -1046,7 +1107,12 @@ static void p_attrs(Attr *a) {
                 a->gname[a->ngen] = tk_s[tp];
                 a->gdesc[a->ngen] = NULL;
                 adv();
-                if (!is_kw("WHEN")) { p_error("a GENERIC member is name WHEN(descriptors)"); break; }
+                /* name WHEN(descriptors), the Optimizer's; name
+                 * ENTRY(descriptors), PL/I (F)'s (GC28-8201-4) */
+                if (!is_kw("WHEN") && !is_kw("ENTRY")) {
+                    p_error("a GENERIC member is name WHEN(descriptors), or name ENTRY(descriptors) as PL/I (F) writes it");
+                    break;
+                }
                 adv();
                 expect(T_LP, "(");
                 a->gnd[a->ngen] = p_descs(&a->gdesc[a->ngen], 1);
@@ -2488,7 +2554,10 @@ static Ast *p_stmt1(void) {
         expect(T_RP, ")");
         if (!expect(T_SEMI, ";")) skip_stmt();
         if (nlbl == 0) pl_error_at(line, "a FORMAT statement is named by its label");
-    } else if (is_kw("STOP")) {
+    } else if (is_kw("STOP") || (is_kw("EXIT") && tk_at(tp + 1) == T_SEMI)) {
+        /* EXIT (PL/I (F)'s): the task's end, its attached tasks'; in
+         * the major task, the one pli has, STOP (GC28-8201-4) */
+        if (is_kw("EXIT")) p_beyond("EXIT is PL/I (F)'s, not Subset G's (STOP is G's)");
         adv();
         s = new_ast(S_STOP, line);
         if (!expect(T_SEMI, ";")) skip_stmt();

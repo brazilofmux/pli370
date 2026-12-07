@@ -1,0 +1,6 @@
+/* EXPECT: B's bounds are not the target's */
+ AXB: PROC OPTIONS(MAIN);
+    DCL A(4) FIXED BIN(31), B(0:3) FIXED BIN(31);
+    B = 1;
+    A = B + 1;
+ END AXB;

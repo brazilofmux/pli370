@@ -156,6 +156,13 @@ END TIMER;
 `WAIT(e1, e2, ...) (n)` waits until n of the events are complete, or
 all of them without n.  It issues MVS's WAIT on the ECBs.  An EVENT
 cannot be assigned or given INITIAL; nothing in PL/I posts it.
+
+MVS's POST needs an ECB on a fullword boundary.  An EVENT declared on
+its own always is.  One inside a structure may not be yet: PLI370
+lays the structure out as PL/I (F) does, but does not yet place the
+structure itself as F does, so a member's offset can leave the EVENT
+two bytes off.  Until that is fixed, give an EVENT its own
+declaration, or put it first in its structure.
 PL/I (F)'s tasking, which completes events by itself, is not taken
 (section 1.6).
 

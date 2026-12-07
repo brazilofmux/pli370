@@ -99,6 +99,8 @@ static void bit_store(int addr, PTy t, Val x);
 static Val v_bitmem(int addr, int lenv, int slen);
 static Val to_bits(Val x);
 static Val bit_mem(Val x);
+static int bit_place(int slen, int lenv);
+static int path_dims(Sym *m);
 
 /* --- per function --------------------------------------------------- */
 
@@ -607,7 +609,7 @@ static int init_prec(Ast *e, int *bin) {
         return 0;
     }
     if (e->k == E_NUM) {
-        if (e->flags & 0x100) { *bin = 1; return e->len; }
+        if (e->flags & (0x100 | 0x200 | 0x400)) { *bin = 1; return e->len; }
         return (int)strlen(e->s);
     }
     if (e->k == E_UN && (e->op == T_PLUS || e->op == T_MINUS)) return init_prec(e->x, bin);
@@ -768,7 +770,36 @@ static void init_static_members(Sym *st, int base) {
             int e;
             for (e = 0; e < path_nelem(m); e++) area_images(ps_ginit_pool + b + elem_off(m, e), m->ty, 1);
         }
-        if (m->at && (m->at->has & AT_INIT)) {
+        if (m->at && (m->at->has & AT_INIT) && m->packed) {
+            /* packed to the bit: its elements' images made at the
+             * pool's end, then each one's bits put at the boff'th bit of
+             * its byte */
+            int save;
+            int sc;
+            int ne;
+            int e;
+            int k;
+            ne = path_nelem(m);
+            sc = PS_MAX_INIT_POOL - (elem_off(m, ne - 1) + m->size);
+            if (sc <= b + elem_off(m, ne - 1) + m->size + 8) { w_error("too much STATIC INITIAL data"); continue; }
+            for (k = 0; k < elem_off(m, ne - 1) + m->size; k++) ps_ginit_pool[sc + k] = 0;
+            save = ps_ginit_pool_len;
+            ps_ginit_pool_len = sc;
+            init_walk(m, m->at->init, 0, ne, init_static_one, NULL);
+            ps_ginit_pool_len = save;
+            for (e = 0; e < ne; e++) {
+                unsigned char *d;
+                unsigned char *f;
+                d = ps_ginit_pool + b + elem_off(m, e);
+                f = ps_ginit_pool + sc + elem_off(m, e);
+                for (k = 0; k < m->ty.len; k++) {
+                    int at;
+                    at = m->boff + k;
+                    if ((f[k / 8] >> (7 - k % 8)) & 1) d[at / 8] = (unsigned char)(d[at / 8] | (0x80 >> (at % 8)));
+                    else d[at / 8] = (unsigned char)(d[at / 8] & ~(0x80 >> (at % 8)));
+                }
+            }
+        } else if (m->at && (m->at->has & AT_INIT)) {
             int save;
             save = ps_ginit_pool_len;
             ps_ginit_pool_len = b;
@@ -1008,6 +1039,14 @@ static int narrow(int v, PTy t) {
 
 static Val load_at(int addr, PTy t, Sym *s) {
     Val r;
+    if (s && s->packed && t.k == TK_BIT) {
+        /* an UNALIGNED bit string packed to the bit: its bits from
+         * the boff'th of the byte at addr, to a place of its own */
+        int place;
+        place = bit_place(t.len, iconst(t.len));
+        call4("pli_bitsub", place, addr, iconst(s->boff), iconst(t.len));
+        return v_bitmem(place, iconst(t.len), t.len);
+    }
     memset(&r, 0, sizeof(r));
     r.t = t;
     switch (t.k) {
@@ -1189,6 +1228,15 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         if (cond_enabled(C_STRINGSIZE)) {
             if (x.t.k != TK_BIT) x = to_bits(x);
             if (x.mem) strz_check(x.len, iconst(t.len));
+        }
+        if (s && s->packed) {
+            /* packed to the bit: from the boff'th bit of the byte */
+            int a[5];
+            if (x.t.k != TK_BIT) x = to_bits(x);
+            x = bit_mem(x);
+            a[0] = addr; a[1] = iconst(s->boff); a[2] = iconst(t.len); a[3] = x.v; a[4] = x.len;
+            call_n("pli_bitput", 5, a);
+            return;
         }
         bit_store(addr, t, x);
         return;
@@ -1381,6 +1429,28 @@ static Val v_arith(int v, PTy t) {
 
 static Val v_bit(int v) { return v_arith(v, ty_bit(1)); }
 
+/* PL/I (F)'s built-ins (GC28-8201-4) that pli does not take: written
+ * undeclared they are the built-in to IBM's compilers, so they are
+ * refused by name, not declared an EXTERNAL ENTRY the link step cannot
+ * find */
+static int f_builtin_untaken(const char *nm) {
+    static const char *bif[] = {
+        "ONLOC", "ONCOUNT", "COMPLETION", "STATUS", "PRIORITY",
+        "COMPLEX", "REAL", "IMAG", "CONJG", NULL };
+    int i;
+    for (i = 0; bif[i]; i++)
+        if (strcmp(nm, bif[i]) == 0) return 1;
+    return 0;
+}
+
+static void f_builtin_msg(char *m, const char *nm) {
+    const char *why;
+    why = strcmp(nm, "ONLOC") == 0 ? "" :
+          (strcmp(nm, "ONCOUNT") == 0 || strcmp(nm, "COMPLETION") == 0 || strcmp(nm, "STATUS") == 0 ||
+           strcmp(nm, "PRIORITY") == 0) ? " (a tasking built-in)" : " (COMPLEX data)";
+    sprintf(m, "%s is PL/I (F)'s built-in%s, which pli does not take: declare it ENTRY if it is a procedure of yours", nm, why);
+}
+
 /* --- FIXED DECIMAL values ------------------------------------------ */
 
 static long long pow10ll(int n) {
@@ -1560,6 +1630,17 @@ static Val ex_num(Ast *e) {
     long long v;
     p = 0; q = 0; dot = 0; v = 0;
     if (e->flags & 0x100) return v_arith(iconst(atoi(e->s)), ty_fixbin(e->len));    /* 101B */
+    if (e->flags & 0x200) return flt_const_text(e->s, ty_flt(TK_FLTBIN, e->len < N_FLTBIN ? e->len : N_FLTBIN));
+    if (e->flags & 0x400) {
+        /* 1.1B: the decimal value's exact, to FIXED BINARY(p,q) */
+        Ast d;
+        PTy t;
+        d = *e;
+        d.flags &= ~0x400;
+        t = ty_fixbin(e->len);
+        t.q = e->op;
+        return fix_to(ex_num(&d), t);
+    }
     for (c = e->s; *c; c++) {
         if (*c == '.') { dot = 1; continue; }
         if (*c == 'E' || *c == 'e') {
@@ -1635,6 +1716,19 @@ static Sym *resolve(Ast *r) {
         }
         if (cnt > 1 && !resolve_quiet) ambiguous(c->s);
         s = f;
+    }
+    {
+        /* A(*): as many asterisks as dimensions */
+        int ns;
+        ns = 0;
+        for (c = r; c; c = c->z) ns += c->nstar;
+        if (ns && ns != path_dims(s)) {
+            char m[200];
+            sprintf(m, "%s has %d dimension%s; %d subscript%s given", s->name, path_dims(s),
+                    path_dims(s) == 1 ? "" : "s", ns, ns == 1 ? "" : "s");
+            if (!resolve_quiet) w_error(m);
+            return NULL;
+        }
     }
     return s;
 }
@@ -1905,6 +1999,8 @@ static int static_ty(Ast *a, PTy *t, int *ndim) {
         int q;
         int dot;
         if (a->flags & 0x100) { *t = ty_fixbin(a->len); return 1; }
+        if (a->flags & 0x200) { *t = ty_flt(TK_FLTBIN, a->len < N_FLTBIN ? a->len : N_FLTBIN); return 1; }
+        if (a->flags & 0x400) { *t = ty_fixbin(a->len); t->q = a->op; return 1; }
         n = 0; q = 0; dot = 0;
         for (p = a->s; *p && *p != 'E' && *p != 'e'; p++) {
             if (*p == '.') { dot = 1; continue; }
@@ -2054,12 +2150,20 @@ static Val ex_ref_val(Ast *e) {
                     return r;
                 }
                 if (done) sprintf(m, "%s is not declared: a built-in function is written %s() or declared BUILTIN (G 4.5.4)", e->s, e->s);
+                else if (f_builtin_untaken(e->s)) f_builtin_msg(m, e->s);
                 else sprintf(m, "%s is not declared (G App. D.5.2)", e->s);
                 w_error(m);
                 return v_bad();
             }
             r = builtin(e, &done);
             if (done) return r;
+            if (f_builtin_untaken(e->s)) {
+                /* IBM's would take it as the built-in: never an
+                 * external entry that the link step cannot find */
+                f_builtin_msg(m, e->s);
+                w_error(m);
+                return v_bad();
+            }
             if (!pl_strict) {
                 /* IBM's: a name with arguments, no built-in, is an
                  * external entry by its context */

@@ -1,0 +1,5 @@
+/* EXPECT: M has 2 dimensions; 1 subscript given */
+ AXT: PROC OPTIONS(MAIN);
+    DCL M(3,4) FIXED BIN(31);
+    M(*) = 0;
+ END AXT;

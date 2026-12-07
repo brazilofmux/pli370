@@ -261,3 +261,22 @@ MAX and MIN take two arguments ("MAX takes 2 arguments"); PL/I (F)'s
 take any number.  PRECISION, and the tasking built-ins COMPLETION,
 STATUS, PRIORITY and ONCOUNT, become implicit EXTERNAL ENTRYs, as
 ONCHAR, ONLOC, ANY and ALL do.
+
+## Taken up by pli, 2026-12-06
+
+Of the gaps above, pli took at `91573ae7`, `58e13487`, `2118a421`,
+`09a3d425`, `5d7c4a5c` and `00697289`: IBM's structure mapping
+with UNALIGNED honoured and bit strings packed; ONCHAR, ANY, ALL,
+PRECISION and MAX and MIN of any number of arguments, with F's other
+built-ins refused by name; a structure assigned a scalar; binary
+constants with a fraction or exponent; EXIT; F's GENERIC form; array
+expressions and cross-sections; an unused bad DEFINED refused.  Still
+open: F's pictures, negative scale factors, iSUB.
+
+Asked for since: a seam to place a major structure at a doubleword
+boundary plus its dwoff/8, as F does.  Without it a member that the
+mapping puts on its boundary relative to the doubleword is off it in
+storage: an EVENT after a halfword sits at 2 mod 4 in AUTOMATIC,
+STATIC and ALLOCATEd storage alike (measured on MVS), and POST's CS
+on it would take a specification exception.  Allocation is the front
+end's (frame_alloc, the up-level frame, ALLOCATE's size).

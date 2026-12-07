@@ -1,0 +1,16 @@
+ /* STRING of cross-sections (IBM's): a row and a column of a
+    CONTROLLED matrix of run-time extents, bit strings */
+ SX: PROC OPTIONS(MAIN);
+    DCL MATRIX(*,*) CHAR(1) CONTROLLED, (I, J, N) FIXED BIN(31);
+    DCL BB(2,3) BIT(2), C CHAR(20) VAR;
+    N = 3;
+    ALLOCATE MATRIX(N, 2**N);
+    MATRIX(*,*) = '.';
+    DO I = 1 TO N; MATRIX(I, I * 2) = 'X'; END;
+    DO I = 1 TO HBOUND(MATRIX, 1);
+       PUT SKIP LIST(STRING(MATRIX(I,*)));
+    END;
+    C = STRING(MATRIX(*,2)); PUT SKIP LIST(C, LENGTH(C));
+    BB = '01'B; BB(2,*) = '10'B;
+    PUT SKIP LIST(STRING(BB(*,1)), STRING(BB(2,*)));
+ END SX;

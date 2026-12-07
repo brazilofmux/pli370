@@ -1,0 +1,25 @@
+ /* the bits of packed and ALIGNED members in storage, read through
+    a BASED overlay; offsets after flags (GC28-8201-4 Section K) */
+ PK: PROC OPTIONS(MAIN);
+    DCL 1 S8, 2 B BIT(3), 2 B2 BIT(4), 2 C CHAR(1);
+    DCL 1 S9 ALIGNED, 2 B BIT(3), 2 B2 BIT(4), 2 C CHAR(1);
+    DCL 1 FL, 2 F1 BIT(1), 2 F2 BIT(1), 2 F3 BIT(1), 2 F4 BIT(1),
+          2 F5 BIT(1), 2 F6 BIT(1), 2 F7 BIT(1), 2 F8 BIT(1),
+          2 N FIXED BIN(15);
+    DCL X CHAR(4) BASED(Q), Q PTR;
+    DCL Y CHAR(4) BASED(R), R PTR;
+    DCL (I, J) FIXED BIN(31);
+    Q = ADDR(S8); X = 'ZZZZ';
+    S8.B = '101'B; S8.B2 = '1111'B; S8.C = 'C';
+    PUT SKIP EDIT(UNSPEC(X))(B);
+    PUT SKIP LIST(S8.B, S8.B2, S8.C);
+    Q = ADDR(S9); X = 'ZZZZ';
+    S9.B = '101'B; S9.B2 = '1111'B; S9.C = 'C';
+    PUT SKIP EDIT(UNSPEC(X))(B);
+    R = ADDR(FL); Y = 'ZZZZ';
+    FL = '0'B; F2 = '1'B; F8 = '1'B; N = 3;
+    PUT SKIP EDIT(UNSPEC(Y))(B);
+    PUT SKIP LIST(F1, F2, F8, N);
+    UNSPEC(I) = UNSPEC(ADDR(FL));
+    UNSPEC(J) = UNSPEC(ADDR(FL.N)); PUT SKIP LIST('FL.N', J - I);
+ END PK;

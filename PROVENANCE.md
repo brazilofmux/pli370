@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `1670a642` on 2026-12-06: its milestones P2
+the SLOW-32 tree's commit `00697289` on 2026-12-06: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -228,8 +228,26 @@ output; this side holds the table to PL/I (F)'s, `tests/listing/atr1`,
 At `1670a642`, a DEFINED refused says why and what to write instead,
 once at the DECLARE (a user's report); `tests/refuse/defredef` came
 with it.
-`ref/slow32/libpli.c`, the run time's reference, is at `ccc1710f`
-(unchanged at `1670a642`; COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
+At `91573ae7` and `58e13487`, asked for from this side's manual
+(docs/FRONTEND-NOTES.md, 2026-12-06): structures mapped by IBM's
+structure-mapping algorithm, UNALIGNED honoured (`tests/p10/structmap`,
+held to PL/I (F)'s run); ONCHAR, ANY, ALL, PRECISION and MAX and MIN
+of any number of arguments (`tests/p10/fbifs`); F's built-ins pli does
+not take refused by name; an unused bad DEFINED refused; and a
+nonvarying argument to a CHARACTER(*) VARYING parameter passed as a
+VARYING dummy (`tests/p10/varydum`).  libpli's `pli_onchar` and
+`pli_onchar_set` are PLIONCHR and PLIONCST here.
+At `2118a421`, `09a3d425` and `5d7c4a5c`: a structure assigned a
+scalar (`tests/p10/structsc`); binary constants with a fraction or
+exponent, EXIT, and F's GENERIC(E ENTRY(...)) (`bincon`, `genf`); and
+UNALIGNED bit strings packed to the bit, as F packs them (`bitpack`,
+`bitpack2`), through `pli_bitsub` and `pli_bitput`.  libpli unchanged.
+At `00697289`: array expressions and cross-sections, rewritten by
+the front end into loops of scalar statements (`arrexpr`, `strxsec`,
+`strxsec2`).
+`ref/slow32/libpli.c`, the run time's reference, is at `91573ae7`
+(ONCHAR's position); before it at `ccc1710f`
+(COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
 (CONTROLLED, FIXED BINARY(p,q)); before it at `99d6a8b4`
 (P10's first entries); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
 `card_load`); before it at `37c68781`
@@ -338,7 +356,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `1670a642`,
+The copied front end is byte-identical to its original at `00697289`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -346,16 +364,16 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 
 ```
 6b19dd191f31ae0bd26198d5dccc77aad26793817e55ee5b9136781dc297a8be  src/gen_lexer.sh
-a23062c0bc7574e652982d8f709b36524de8b4a41aa683bf836b9c0b2aadb7ef  src/pli_lexer_gen.c
-ca0224ab3d265be901c2daca905e8ff0144ee9f3a2f9290adcae28dbcea7ae3f  src/pli_lexer.rl
+79a5ec124c058da06c2208ada247c96dd60ccc350f7548a4ecd3064e50381cc2  src/pli_lexer_gen.c
+da3ec874f18812acafd2a3cadceb063a6f4284d08d6e6f87a5c8d53b0cc763c5  src/pli_lexer.rl
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 b630e0563bb4924da033f38c789c37dedddbb0fd953ae254530223ee2fb8b8a7  src/pli_float.h
 6c2a8aa7c355e9cce73829d844be400092a7eb3fef428dfdcb3dba4b9dd1da2c  src/pli_pic.h
-d63d7ed003c903c0f8a225380f1e3c90a840993ea0c9d885218b1ae1a0111e25  src/pli_lower.h
-671cf67153e3af812b8dae45816d395a93408e78cc5e2f32c9c75f06166f178c  src/pli_parse.h
+c28b24f05998f649d23daeedf7b172a4a26f783aea15eb79876f3651ed7cf7d4  src/pli_lower.h
+329331827371905f1a28cddb86ed6d7104f5c14cd307308aed42849168dca82b  src/pli_parse.h
 cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
-43220deb12dcf8b609812fb0566c3fe45046b284594a98e11b49f0f1893715e5  src/pli_stmt.h
-954bca713bdd69b800c7f78bb0211a45d7e257f6167b235507a7475532b0705c  src/pli_walk.h
+07b9af8f452f3c0f567f750c375ef194c2a5337cc16abac189db837d8ae7f1ee  src/pli_stmt.h
+63abe84a6ef7199964a5058693887ca0b67076df86dab7d5cf680dad7204a27a  src/pli_walk.h
 0d346a58e1fc9c5d54400fb59933d79ac6c39729e66c0c02b80218d84ceecad9  src/pli.c
 ```
 

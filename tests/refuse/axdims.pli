@@ -1,0 +1,6 @@
+/* EXPECT: M has 2 free dimensions where the target has 1 */
+ AXD: PROC OPTIONS(MAIN);
+    DCL A(4) FIXED BIN(31), M(3,4) FIXED BIN(31);
+    M = 0;
+    A = M + 1;
+ END AXD;

@@ -234,6 +234,16 @@ struct Sym {
     int   lidx;          /* a label reached by longjmp: its number (1..), else 0 */
     int   size;          /* one element's bytes (a structure: laid out) */
     int   align;
+    int   dwoff;         /* a structure: its start's offset in bits from
+                          * a doubleword boundary in IBM's mapping */
+    int   bits;          /* a structure: its length in bits */
+    int   abits;         /* a structure: its alignment in bits */
+    int   relbits;       /* a member: its position in bits from its
+                          * structure's start (struct_layout's) */
+    int   boff;          /* a member: the bit of its first byte it starts
+                          * at (0 the high-order), off being that byte's
+                          * offset from its structure's first byte */
+    int   packed;        /* an UNALIGNED bit string packed to the bit */
     /* CONTROLLED (beyond G): the run time keeps each generation with a
      * header -- the generation below it, then every dimension's lower
      * bound and extent, then a string's length -- and the variable's
@@ -1379,41 +1389,182 @@ static int own_nelem(Sym *s) {
     return n;
 }
 
-/* Members laid out in order, each at its own alignment (a structure's
- * the widest of its members'; a union's members all at 0), the size
- * rounded to the alignment so that arrays of it stay aligned.  The
- * storage of a structure is not G's to fix; this is S/370's habit. */
+/* UNALIGNED in effect for a member: its own ALIGNED or UNALIGNED, else
+ * the nearest containing structure's, else the default -- UNALIGNED
+ * for strings and pictures, ALIGNED for the rest (GC28-8201-4) */
+static int mem_unaligned(Sym *m) {
+    Sym *x;
+    for (x = m; x; x = x->parent)
+        if (x->at && (x->at->has & (AT_ALIGNED | AT_UNALIGNED))) return (x->at->has & AT_UNALIGNED) != 0;
+    return m->ty.k == TK_CHAR || m->ty.k == TK_BIT || m->ty.k == TK_PIC;
+}
+
+/* a member element's alignment in a structure, IBM's (GC28-8201-4
+ * Figures K-1, K-2): halfword FIXED BINARY(15), fullword the longer and
+ * short floats, doubleword the long, byte the rest; UNALIGNED takes
+ * arithmetic data and strings to the byte (pointers, files, labels,
+ * entries, areas and events cannot be unaligned).  A VARYING string
+ * ALIGNED is halfword, as the Optimizer has it: its length prefix */
+static int mem_align(Sym *m) {
+    PTy t;
+    int un;
+    t = m->ty;
+    un = mem_unaligned(m);
+    switch (t.k) {
+    case TK_FIXBIN: return un ? 1 : t.p <= 15 ? 2 : 4;
+    case TK_FLTBIN: return un ? 1 : t.p > 21 ? 8 : 4;
+    case TK_FLTDEC: return un ? 1 : t.p > 6 ? 8 : 4;
+    case TK_FIXDEC: case TK_BIT: case TK_PIC: return 1;
+    case TK_CHAR: return t.var && !un ? 2 : 1;
+    default: return ty_align(t);
+    }
+}
+
+/* G leaves a structure's layout to the implementation; pli maps it as
+ * IBM's compilers do (GC28-8201-4 Section K, "Structure Mapping"; the
+ * Optimizer and PL/I for MVS & VM the same), so that a record or a
+ * control block a PL/I (F) program shares has the same offsets.  Minor
+ * structures first, each then a unit of known length, alignment and
+ * offset from a doubleword boundary; a structure's members are combined
+ * in pairs: the next member at the first position after the unit that
+ * its alignment (and, a minor structure, its offset) allows, and the
+ * unit shifted toward it as far as the unit's own alignment allows, so
+ * that the padding between members is the least.  A structure's length
+ * is its members' and the padding between them; dimensioned, each
+ * element is padded to its alignment, so that every element has the
+ * same offset.  Differences from PL/I (F)'s: a VARYING string keeps its
+ * two-byte length in its storage, as the Optimizer's does (F keeps it
+ * in a descriptor), and an UNALIGNED bit string takes whole bytes.  A
+ * structure holding REFER is laid out in order, each member at its
+ * alignment, as lay_walk finds offsets at run time. */
+/* a member's alignment in bits: a packed bit string's 1 */
+static int mem_abits(Sym *m) {
+    if (m->packed) return 1;
+    if (m->ty.k == TK_STRUCT) return m->abits;
+    return m->align * 8;
+}
+
+/* its length in bits, every element */
+static int mem_lbits(Sym *m) {
+    if (m->packed) return m->ty.len;
+    if (m->ty.k == TK_STRUCT && !m->ndim) return m->bits;
+    return m->size * own_nelem(m) * 8;
+}
+
+/* the major structure's members' byte offsets and first bits, from
+ * their positions in bits: off from the parent's first byte, boff the
+ * bit of the member's first byte */
+static void struct_fix_offsets(Sym *s, int abs) {
+    Sym *m;
+    for (m = s->members; m; m = m->sib) {
+        int a;
+        a = abs + m->relbits;
+        m->off = a / 8 - abs / 8;
+        m->boff = a % 8;
+        if (m->ty.k == TK_STRUCT) struct_fix_offsets(m, m->ndim ? a - a % 8 : a);
+    }
+}
+
 static void struct_layout(Sym *s) {
     Sym *m;
-    int off;
+    Sym *maj;
     int al;
-    int max;
     if (s->ty.k != TK_STRUCT) {
         s->size = ty_bytes(s->ty);
-        s->align = ty_align(s->ty);
+        s->align = s->parent ? mem_align(s) : ty_align(s->ty);
         if (s->size < 1) s->size = 1;
+        s->dwoff = 0;
+        /* an UNALIGNED bit string of a known length, not dimensioned,
+         * in a structure that is neither a union nor laid out at run
+         * time: packed to the bit (GC28-8201-4 Figure K-2) */
+        s->packed = s->parent && s->ty.k == TK_BIT && s->ty.len > 0 && s->ndim == 0 && !s->parent->isunion &&
+                    mem_unaligned(s);
+        for (maj = s; maj->parent; maj = maj->parent) ;
+        if (s->packed && maj->refm) s->packed = 0;
         return;
     }
-    off = 0;
+    for (maj = s; maj->parent; maj = maj->parent) ;
+    for (m = s->members; m; m = m->sib) struct_layout(m);
     al = 1;
-    max = 0;
-    for (m = s->members; m; m = m->sib) {
-        int sz;
-        struct_layout(m);
-        if (m->align > al) al = m->align;
-        sz = m->referk ? 0 : m->size * own_nelem(m);   /* REFER: the generation's */
-        if (s->isunion) {
-            m->off = 0;
-            if (sz > max) max = sz;
-        } else {
-            off = align_up(off, m->align);
-            m->off = off;
-            off = off + sz;
+    if (s->isunion || maj->refm) {
+        int off;
+        int max;
+        off = 0;
+        max = 0;
+        for (m = s->members; m; m = m->sib) {
+            int sz;
+            if (m->align > al) al = m->align;
+            sz = m->referk ? 0 : m->size * own_nelem(m);   /* REFER: the generation's */
+            if (s->isunion) {
+                m->off = 0;
+                if (sz > max) max = sz;
+            } else {
+                off = align_up(off, m->align);
+                m->off = off;
+                off = off + sz;
+            }
+            m->relbits = m->off * 8;
         }
+        s->align = al;
+        s->dwoff = 0;
+        s->size = align_up(s->isunion ? max : off, al);
+        s->bits = s->size * 8;
+    } else {
+        /* the pairing, in bits: positions in a model of doublewords
+         * (begin and end of the unit, ub and ue); a member's relbits
+         * is its position until the unit's start is known */
+        int ub, ue, ab;
+        ub = ue = 0;
+        ab = 1;
+        for (m = s->members; m; m = m->sib) {
+            int lb;
+            int a;
+            lb = mem_lbits(m);
+            a = mem_abits(m);
+            if (m == s->members) {
+                ub = m->ty.k == TK_STRUCT ? m->dwoff % a : 0;
+                m->relbits = ub;
+                ue = ub + lb;
+                ab = a;
+            } else {
+                int p;
+                int sh;
+                int want;
+                Sym *x;
+                want = m->ty.k == TK_STRUCT ? m->dwoff % a : 0;
+                p = ue;
+                while (p % a != want) p++;
+                /* the unit toward it: by its alignment's multiples */
+                sh = (p - ue) / ab * ab;
+                if (sh) {
+                    for (x = s->members; x != m; x = x->sib) x->relbits += sh;
+                    ub += sh;
+                }
+                m->relbits = p;
+                ue = p + lb;
+                if (a > ab) ab = a;
+            }
+        }
+        for (m = s->members; m; m = m->sib) m->relbits -= ub;
+        s->bits = ue - ub;
+        /* dimensioned, each element begins at a byte */
+        if (s->ndim) {
+            int d;
+            d = ub % 8;
+            for (m = s->members; m; m = m->sib) m->relbits += d;
+            s->bits += d;
+            ub -= d;
+            if (ab < 8) ab = 8;
+        }
+        s->dwoff = ub % 64;
+        s->abits = ab;
+        s->align = ab / 8 > 1 ? ab / 8 : 1;
+        s->size = (ub % 8 + s->bits + 7) / 8;
+        if (s->ndim > 0) s->size = align_up(s->size, s->align);
     }
-    s->align = al;
-    s->size = align_up(s->isunion ? max : off, al);
+    if (s->isunion || maj->refm) s->abits = s->align * 8;
     if (s->size < 1) s->size = 1;
+    if (!s->parent) struct_fix_offsets(s, s->dwoff % 8);
 }
 
 /* the members of s in order, depth first, into v (n of them) */

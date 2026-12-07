@@ -365,6 +365,8 @@ void pli_size_dec(const unsigned char *a, int ad, int td, int line) __asm__("PLI
 void pli_size_int(int v, int td, int line) __asm__("PLISIZEI");
 int pli_oncode(void) __asm__("PLIONCOD");
 char *pli_onsource(int *len) __asm__("PLIONSRC");
+char *pli_onchar(int *len) __asm__("PLIONCHR");
+void pli_onchar_set(const char *s, int n, int line) __asm__("PLIONCST");
 void pli_onsource_set(const char *s, int n, int line) __asm__("PLIONSST");
 void pli_start(void) __asm__("PLISTART");
 void pli_finish(void) __asm__("PLIFINSH");
@@ -2042,7 +2044,20 @@ static double pli_math_hfp(int fn, double x, double y, int line) {
 
 void pli_dbl2dec(unsigned char *r, int rd, double x);
 
+/* where the last conversion failed, for ONCHAR: an index into the
+ * string, -1 not known (the first character then) */
+static int conv_pos = -1;
+
+static int num_parse1(const char *s, int n, Dec *x, double *fv, int *isflt, int *at);
+
 static int num_parse(const char *s, int n, Dec *x, double *fv, int *isflt) {
+    int at;
+    if (num_parse1(s, n, x, fv, isflt, &at)) return 1;
+    conv_pos = at;
+    return 0;
+}
+
+static int num_parse1(const char *s, int n, Dec *x, double *fv, int *isflt, int *at) {
     int i;
     int neg;
     int seen;
@@ -2071,7 +2086,7 @@ static int num_parse(const char *s, int n, Dec *x, double *fv, int *isflt) {
                 dot = 1;
             } else break;
         }
-        if (!seen) return 0;
+        if (!seen) { *at = i; return 0; }
         for (k = 0; k < nd; k++) x->d[k] = dg[nd - 1 - k];
         x->n = nd;
         x->neg = neg;
@@ -2087,7 +2102,7 @@ static int num_parse(const char *s, int n, Dec *x, double *fv, int *isflt) {
         e = 0;
         edig = 0;
         while (i < n && s[i] >= '0' && s[i] <= '9') { e = e * 10 + (s[i] - '0'); i++; edig = 1; }
-        if (!edig) return 0;
+        if (!edig) { *at = i; return 0; }
         *isflt = 1;
         {
             double v;
@@ -2097,6 +2112,7 @@ static int num_parse(const char *s, int n, Dec *x, double *fv, int *isflt) {
         }
     }
     while (i < n && s[i] == ' ') i++;
+    *at = i;
     return i == n;
 }
 
@@ -2269,6 +2285,7 @@ void pli_char2bit(unsigned char *r, const char *s, int n, int line) {
         for (i = 0; i < n; i++)
             if (s[i] != '0' && s[i] != '1') break;
         if (i == n) break;
+        conv_pos = i;
         conv_retry(&s, &n, 615, line);
     }
     for (i = 0; i < on; i++) bit_set(r, i, i < n && s[i] == '1');
@@ -2508,6 +2525,7 @@ typedef struct {
     void *link;
     char *src;          /* ONSOURCE: the string being converted */
     int srclen;
+    int srcpos;         /* ONCHAR: the character of src it failed at */
     const char *onfile; /* ONFILE: the file's name, or NULL */
     char *onkey;        /* ONKEY: the key, or NULL */
     int onkeylen;
@@ -2722,7 +2740,9 @@ static int interrupt(int cond, int oncode, int line, const char *name, const cha
         if (!e.src) { fprintf(stderr, "pli: no storage for ONSOURCE\n"); exit(1); }
         memcpy(e.src, src, (size_t)srclen);
         e.srclen = srclen;
+        e.srcpos = conv_pos >= 0 && conv_pos < srclen ? conv_pos : 0;
     }
+    conv_pos = -1;
     at = on_push(&e);
     for (i = at - 1; i >= 0; i--)
         if (on_st[i].kind == K_ON && on_st[i].cond == cond) break;
@@ -2906,6 +2926,28 @@ char *pli_onsource(int *len) {
     if (!e || !e->src) { *len = 0; return ""; }
     *len = e->srclen;
     return e->src;
+}
+
+/* PL/I (F)'s ONCHAR: the character the conversion failed at, a blank
+ * outside a CONVERSION ON-unit (or of a null ONSOURCE) */
+char *pli_onchar(int *len) {
+    OnEnt *e;
+    e = on_current();
+    *len = 1;
+    if (!e || !e->src || e->srclen <= 0) return " ";
+    return e->src + e->srcpos;
+}
+
+/* ONCHAR as a pseudo-variable: that character replaced by the value's
+ * first (a blank for a null string) */
+void pli_onchar_set(const char *s, int n, int line) {
+    OnEnt *e;
+    e = on_current();
+    if (!e || !e->src) {
+        pli_raise(C_ERROR, 3798, line, NULL, "ONCHAR assigned outside an ON-unit for CONVERSION");
+        return;
+    }
+    if (e->srclen > 0) e->src[e->srcpos] = n > 0 ? s[0] : ' ';
 }
 
 /* ONSOURCE as a pseudo-variable (G 7.6.4.2): to its length */

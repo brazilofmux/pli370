@@ -1,0 +1,5 @@
+ /* EXPECT: ANY and ALL take an array of bit strings */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL B BIT(4) INIT('1010'B);
+    PUT SKIP LIST(ANY(B));
+ END R;

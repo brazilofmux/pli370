@@ -191,5 +191,6 @@ A procedure called as a function returns a value with `RETURN(e)`;
 one called by CALL returns with `RETURN;` or by reaching its END.
 
 RETURN from the main procedure ends the program.  STOP ends it from
-anywhere, after raising FINISH.  The step's return code is the value
+anywhere, after raising FINISH.  PL/I (F)'s EXIT is taken, and is
+STOP.  The step's return code is the value
 given to PLIRETC, or 0 (section 2.7).

@@ -1,0 +1,15 @@
+ /* a nonvarying argument to a CHARACTER(*) VARYING parameter: a
+    VARYING dummy (G 6.4.7), constant, variable and expression */
+ VARYDUM: PROC OPTIONS(MAIN);
+    DCL K CHAR(6) INIT('kitten');
+    DCL V CHAR(6) VAR INIT('mitten');
+    CALL TEST(V);
+    CALL TEST(K);
+    CALL TEST('sitting');
+    CALL TEST(K || V);
+    CALL TEST('');
+ TEST: PROC(S);
+    DCL S CHAR(*) VAR;
+    PUT SKIP LIST(LENGTH(S), '>' || S || '<');
+ END TEST;
+ END VARYDUM;

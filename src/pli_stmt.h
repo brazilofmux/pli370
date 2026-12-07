@@ -92,7 +92,7 @@ static int struct_same(Sym *a, Sym *b) {
     for (k = 0; k < a->ndim; k++) if (a->lo[k] != b->lo[k] || a->ext[k] != b->ext[k]) return 0;
     if (a->ty.k != TK_STRUCT) return same_type(a->ty, b->ty) && same_type(b->ty, a->ty);
     for (x = a->members, y = b->members; x && y; x = x->sib, y = y->sib)
-        if (x->off != y->off || !struct_same(x, y)) return 0;
+        if (x->off != y->off || x->boff != y->boff || x->packed != y->packed || !struct_same(x, y)) return 0;
     return !x && !y;
 }
 
@@ -163,6 +163,15 @@ static void poly_body(int i, void *p) {
     store_at(c->acc, c->rt, ex_arith2(T_PLUS, load_at(c->acc, c->rt, NULL),
                                       ex_arith2(T_STAR, load_at(elem_at(c->s, i), c->s->ty, c->s), pw)), NULL);
     store_at(c->pw, c->rt, ex_arith2(T_STAR, pw, c->x), NULL);
+}
+
+/* ANY and ALL's accumulation */
+typedef struct { Sym *s; int acc; PTy bt; int op; } BitAccCx;
+
+static void bitacc_body(int i, void *p) {
+    BitAccCx *c;
+    c = p;
+    store_at(c->acc, c->bt, bit_logic(c->op, load_at(c->acc, c->bt, NULL), load_at(elem_at(c->s, i), c->s->ty, c->s)), NULL);
 }
 
 /* HBOUND LBOUND DIMENSION SUM PROD (G 9.5.4), EVERY SOME: 1 if e is one */
@@ -239,6 +248,32 @@ static int aggregate_bif(Ast *e, Val *r) {
         elem_loop(nelem_v(s), poly_body, &c);
         agg_end(s);
         *r = load_at(c.acc, c.rt, NULL);
+        return 1;
+    }
+    if (strcmp(n, "ANY") == 0 || strcmp(n, "ALL") == 0) {
+        /* PL/I (F)'s ANY and ALL (GC28-8201-4): of an array of bit
+         * strings, the string whose bits are the elements' or-ed (ANY)
+         * or and-ed (ALL); an element is refused, as F refuses it
+         * (IEM1058I) */
+        BitAccCx c;
+        if (pl_strict) { w_error("ANY and ALL are PL/I (F)'s, not Subset G's (EVERY and SOME are G's)"); *r = v_bad(); return 1; }
+        if (!e->hasargs || nargs_of(e) != 1) { w_error("ANY and ALL take one argument, a bit string array"); *r = v_bad(); return 1; }
+        if (!(s = whole_array(e->args)) || s->ty.k != TK_BIT || s->ty.len < 0 || len_dyn(s)) {
+            w_error("ANY and ALL take an array of bit strings of a constant length");
+            *r = v_bad();
+            return 1;
+        }
+        c.s = s;
+        c.op = n[1] == 'N' ? T_OR : T_AND;
+        c.bt = ty_bit(s->ty.len);
+        c.acc = frame_alloc((s->ty.len + 7) / 8 > 4 ? (s->ty.len + 7) / 8 : 4, 4);
+        agg_begin(s);
+        /* ANY from zeros; ALL from the first element (and-ed again) */
+        if (c.op == T_OR) store_at(c.acc, c.bt, v_bit(iconst(0)), NULL);
+        else store_at(c.acc, c.bt, load_at(elem_at(s, iconst(0)), s->ty, s), NULL);
+        elem_loop(nelem_v(s), bitacc_body, &c);
+        agg_end(s);
+        *r = load_at(c.acc, c.bt, NULL);
         return 1;
     }
     if (strcmp(n, "EVERY") == 0 || strcmp(n, "SOME") == 0) {
@@ -426,7 +461,12 @@ static void str_put(int addr, Sym *el, void *p) {
     c = p;
     pos = hi_emit(HI_LOAD, TY_INT, c->pos, -1, 0, NULL);
     k = el->ty.k == TK_PIC ? ty_bytes(el->ty) : el->ty.len;
-    if (el->ty.k == TK_BIT) {
+    if (el->ty.k == TK_BIT && el->packed) {
+        int place;
+        place = bit_place(k, iconst(k));
+        call4("pli_bitsub", place, c->src, pos, iconst(k));
+        store_at(addr, el->ty, v_bitmem(place, iconst(k), k), el);
+    } else if (el->ty.k == TK_BIT) {
         call4("pli_bitsub", addr, c->src, pos, iconst(k));      /* BIT VARYING is not G's */
     } else if (el->ty.k == TK_PIC) call3("memmove", addr, bin(HI_ADD, c->src, pos), iconst(k));
     else if (el->ty.var) call4("pli_vmove", addr, iconst(k), bin(HI_ADD, c->src, pos), iconst(k));
@@ -436,6 +476,8 @@ static void str_put(int addr, Sym *el, void *p) {
 
 /* STRING(x) (G 9.5.4.69): x's elements as one string, in place when
  * they are nonvarying characters, which lie together */
+static int string_xsec(Ast *x, Val *r);
+
 static int string_of(Ast *x, Val *r) {
     Sym *s;
     int addr;
@@ -443,6 +485,7 @@ static int string_of(Ast *x, Val *r) {
     int var;
     int maxl;
     StrCx c;
+    if (string_xsec(x, r)) return r->t.k != 0;
     s = string_operand(x, &addr, &cls, &var, &maxl);
     if (!s) return 0;
     memset(r, 0, sizeof(*r));
@@ -646,6 +689,55 @@ static Val builtin(Ast *e, int *done) {
         }
         return to_flt(a[0], rt);
     }
+    if ((strcmp(n, "MAX") == 0 || strcmp(n, "MIN") == 0) && e->hasargs && nargs_of(e) > 2) {
+        /* PL/I (F)'s: any number of arguments, MAX(MAX(a,b),c): the
+         * precision rules compose (the most integer digits, the
+         * largest scale; the common float) */
+        Ast *inner, *last, *c, *t, **tail;
+        if (pl_strict) { w_error("MAX and MIN of more than two arguments are PL/I (F)'s, not Subset G's"); return v_bad(); }
+        inner = new_ast(E_REF, e->line);
+        *inner = *e;
+        inner->next = NULL;
+        inner->args = NULL;
+        tail = &inner->args;
+        for (c = e->args; c->next; c = c->next) {
+            t = new_ast(c->k, c->line);
+            *t = *c;
+            t->next = NULL;
+            *tail = t;
+            tail = &t->next;
+        }
+        last = new_ast(c->k, c->line);
+        *last = *c;
+        last->next = NULL;
+        inner->next = last;
+        t = new_ast(E_REF, e->line);
+        *t = *e;
+        t->next = NULL;
+        t->args = inner;
+        return builtin(t, done);
+    }
+    if (strcmp(n, "PRECISION") == 0 || strcmp(n, "PREC") == 0) {
+        /* PL/I (F)'s PRECISION(x, p[, q]): x of its own base and scale,
+         * at precision (p,q) */
+        PTy rt;
+        int p;
+        if (pl_strict) { w_error("PRECISION is PL/I (F)'s, not Subset G's"); return v_bad(); }
+        if (!bif_args(e, 2, 3, a)) return v_bad();
+        if (a[0].t.k == TK_CHAR) a[0] = char_to_arith(a[0], ty_fixdec(N_FIXDEC, 0));
+        if (!need_arith(&a[0], n)) return v_bad();
+        if (ty_float(a[0].t)) {
+            if (nargs_of(e) == 3) { w_error("q is for a fixed value (GC28-8201-4 PRECISION)"); return v_bad(); }
+            if (!bif_prec(a[1], &p)) return v_bad();
+            rt = a[0].t;
+            if (p < 1 || p > (ty_bin(rt) ? N_FLTBIN : N_FLTDEC)) { w_error("a precision outside 1 to N (G 9.5.2.2.1)"); return v_bad(); }
+            rt.p = p;
+            return to_flt(a[0], rt);
+        }
+        if (nargs_of(e) != 3) { w_error("PRECISION of a fixed value takes p and q, as PL/I (F)'s does (IEM1061I)"); return v_bad(); }
+        if (!bif_pq(e, a, 1, a[0].t.k, a[0].t, &rt)) return v_bad();
+        return fix_to(a[0], rt);
+    }
     if (strcmp(n, "MOD") == 0 || strcmp(n, "MAX") == 0 || strcmp(n, "MIN") == 0) {
         int k; PTy x; PTy y; PTy r;
         if (!bif_args(e, 2, 2, a) || !need_arith(&a[0], n) || !need_arith(&a[1], n)) return v_bad();
@@ -819,6 +911,20 @@ static Val builtin(Ast *e, int *done) {
         k = n[0] == 'D' ? TK_FIXDEC : n[0] == 'B' ? TK_FIXBIN : a[0].t.k;
         if (!bif_pq(e, a, 1, k, ty_conv_fixed(a[0].t, k), &r)) return v_bad();
         return fix_to(a[0], r);
+    }
+    if (strcmp(n, "ONCHAR") == 0) {
+        /* PL/I (F)'s: the character of ONSOURCE that the conversion
+         * failed at, CHARACTER(1); a blank outside a CONVERSION ON-unit */
+        Val r;
+        int lp;
+        if (pl_strict) { w_error("ONCHAR is PL/I (F)'s, not Subset G's"); return v_bad(); }
+        if (e->hasargs && e->args) { w_error("this built-in takes no arguments"); return v_bad(); }
+        memset(&r, 0, sizeof(r));
+        r.t = ty_char(-1, 0);
+        lp = frame_alloc(4, 4);
+        r.v = call1("pli_onchar", lp);
+        r.len = hi_emit(HI_LOAD, TY_INT, lp, -1, 0, NULL);
+        return r;
     }
     if (strcmp(n, "ONCODE") == 0 || strcmp(n, "ONSOURCE") == 0 || strcmp(n, "ONFILE") == 0 ||
         strcmp(n, "ONKEY") == 0) {
@@ -1006,7 +1112,12 @@ static Val builtin(Ast *e, int *done) {
             r.v = base_addr(s);
             return r;
         }
-        if (!ref_addr(e->args, &addr, &t, &s)) { w_error("ADDR takes a variable"); return v_bad(); }
+        addr = -1;
+        if (!ref_addr(e->args, &addr, &t, &s) && !(addr >= 0 && s && s->ty.k == TK_STRUCT)) {
+            /* (a structure's element, S(2), has its address) */
+            w_error("ADDR takes a variable");
+            return v_bad();
+        }
         r.v = addr;
         return r;
     }
@@ -1314,12 +1425,13 @@ static Val builtin(Ast *e, int *done) {
             wl_line = e->line;
             if (x.t.k == TK_CHAR) return v_bitmem(x.v, bin(HI_SLL, x.len, iconst(3)), x.t.len >= 0 ? x.t.len * 8 : -1);
             if (x.t.k == TK_BIT) return x;
-            if (!ty_arith(x.t)) { w_error("UNSPEC of this value is not yet taken"); return v_bad(); }
+            if (!ty_arith(x.t) && x.t.k != TK_PTR) { w_error("UNSPEC of this value is not yet taken"); return v_bad(); }
             t = x.t;
             addr = frame_alloc(ty_bytes(t) > 0 ? ty_bytes(t) : 1, 4);
             store_at(addr, t, x, NULL);
         }
         if (t.k == TK_CHAR && t.len < 0) { w_error("UNSPEC of a CHARACTER(*) parameter is not yet taken"); return v_bad(); }
+        if (s && s->packed) return load_at(addr, t, s);    /* its own bits, packed */
         nb = ty_bytes(t) * 8;
         return v_bitmem(addr, iconst(nb), nb);
     }
@@ -1459,7 +1571,8 @@ static void assign_substr(Ast *s) {
     strz_check(x.len, n);
     {
         int a[5];
-        a[0] = addr; a[1] = addi(i, -1); a[2] = n; a[3] = x.v; a[4] = x.len;
+        /* a packed member's bits begin at its boff'th */
+        a[0] = addr; a[1] = addi(i, ts && ts->packed ? ts->boff - 1 : -1); a[2] = n; a[3] = x.v; a[4] = x.len;
         call_n("pli_bitput", 5, a);
     }
 }
@@ -1546,6 +1659,13 @@ static void assign_unspec(Ast *s) {
     wl_line = s->line;
     if (x.t.k != TK_BIT) x = to_bits(x);
     x = bit_mem(x);
+    if (!agg && ts && ts->packed) {
+        /* packed to the bit: its own bits */
+        int a[5];
+        a[0] = addr; a[1] = iconst(ts->boff); a[2] = iconst(t.len); a[3] = x.v; a[4] = x.len;
+        call_n("pli_bitput", 5, a);
+        return;
+    }
     call4("pli_bitmove", addr, iconst(nb), x.v, x.len);
 }
 
@@ -1655,6 +1775,13 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
     Blk *cb;
     int slots[64];
     int ns;
+    /* packed bit strings passed by reference: by a copy, put back
+     * after the call (PL/I (F) passes them by reference, with their bit
+     * offset; pli's arguments are addresses) */
+    Sym *cbs[64];
+    int cbaddr[64];
+    int cbtmp[64];
+    int ncb;
     int i;
     Ast *a;
     int np;
@@ -1663,6 +1790,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
     int picchars;
     picchars = call_pic_chars;
     call_pic_chars = 0;
+    ncb = 0;
     if (p->bad) { w_error(p->bad); return v_bad(); }
 #ifdef PLI_TARGET_S370
     if (p->s370opts) return pli_s370_call(p, ref, want_value);
@@ -1813,6 +1941,17 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         if (a->k == E_REF && !(a->flags & 4)) {
             as = arg_var(a);
             if (as && same_type(as->ty, ps->ty) && ref_addr(a, &addr, &at, &as)) {
+                if (as->packed && ncb < 64) {
+                    Val x;
+                    x = load_at(addr, as->ty, as);
+                    cbs[ncb] = as;
+                    cbaddr[ncb] = addr;
+                    cbtmp[ncb] = x.v;
+                    ncb++;
+                    slots[ns++] = x.v;
+                    if (len_dyn(ps)) slots[ns++] = iconst(as->ty.len);
+                    continue;
+                }
                 slots[ns++] = addr;
                 if (len_dyn(ps)) {
                     sym_fresh(as);
@@ -1839,7 +1978,17 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
                     if (ty_fixed(x.t)) x = to_char_val(x);
                     else { w_error("this argument to CHARACTER(*) is not yet taken (P2)"); x = v_bad(); }
                 }
-                slots[ns++] = x.v;
+                if (ps->ty.var) {
+                    /* CHARACTER(*) VARYING: a VARYING dummy (G 6.4.7),
+                     * its length prefix and the characters, its maximum
+                     * length theirs */
+                    int t;
+                    t = dyn_alloc(addi(x.len, 2));
+                    hi_emit(HI_STORE, TY_SHORT, t, x.len, 0, NULL);
+                    call3("memmove", addi(t, 2), x.v, x.len);
+                    slots[ns++] = t;
+                } else
+                    slots[ns++] = x.v;
                 slots[ns++] = x.len;
             } else {
                 int t;
@@ -1860,6 +2009,8 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
             c = hi_emit(HI_CALLP, TY_INT, call_ev->v, -1, ns, NULL);
             h_cbase[c] = cb2;
         } else c = call_n(p->link, ns, slots);
+        for (i = 0; i < ncb; i++)
+            store_at(cbaddr[i], cbs[i]->ty, v_bitmem(cbtmp[i], iconst(cbs[i]->ty.len), cbs[i]->ty.len), cbs[i]);
         if (!ret_hidden(callee)) r.v = c;
         if (callee->ret && ty_float(r.t)) {
             r.vhi = -1;
@@ -3002,6 +3153,425 @@ static int get_sp, get_np; /* the item's text and length, from the run time */
 
 typedef struct { Sym *s; int f; } GetArr;
 static void get_struct(int f, Sym *s, int addr);
+/* --- array expressions and cross-sections (IBM's, beyond G: App.
+ * D.7.2 item 11) -----------------------------------------------------
+ * A = B + 1, M(I,*) = 0, S.X = V(*): the assignment once for each
+ * element of the target, row-major, each array of the expression given
+ * the loop's subscripts -- appended to a name written without them, in
+ * place of the asterisks of a cross-section.  An element of the target
+ * assigned before another is read is read new, as IBM's do (A = A/A(1)
+ * divides A(1) by itself first).  The arguments of a function are not
+ * looked into: SUM(A) is SUM's. */
+
+#define AX_MAX (MAX_DIM * 4)
+
+/* s's dimensions, its major structure's first: level and dimension */
+static int ax_dims(Sym *s, Sym **lv, int *dv) {
+    Sym *path[64];
+    int np;
+    int n;
+    int i;
+    int d;
+    np = 0;
+    for (; s && np < 64; s = s->parent) path[np++] = s;
+    n = 0;
+    for (i = np - 1; i >= 0; i--)
+        for (d = 0; d < path[i]->ndim && n < AX_MAX; d++) {
+            lv[n] = path[i];
+            dv[n] = d;
+            n++;
+        }
+    return n;
+}
+
+static int ax_star(Ast *a) { return a->k == E_REF && a->s && strcmp(a->s, "*") == 0 && !a->hasargs && !a->z; }
+
+/* a reference's free dimensions, their positions among its subscripts
+ * in pos (all of them when it is written without); 0 for an element or
+ * anything not a variable, -1 when its subscripts are not its
+ * dimensions' number (the reference's own lowering says so) */
+static int ax_free(Ast *r, Sym **sp, int *pos) {
+    Sym *s;
+    Ast *c;
+    Ast *a;
+    int d;
+    int g;
+    int f;
+    int k;
+    if (!r || r->k != E_REF || !r->s || strcmp(r->s, "*") == 0) return 0;
+    resolve_quiet = 1;
+    s = resolve(r);
+    resolve_quiet = 0;
+    if (!s || s->kind != SK_VAR || s->ty.k == TK_ENTRY || s->ty.k == TK_STRUCT) return 0;
+    d = path_dims(s);
+    if (d == 0) return 0;
+    g = 0;
+    for (c = r; c; c = c->z)
+        for (a = c->args; a; a = a->next) g++;
+    *sp = s;
+    if (g == 0) {
+        for (k = 0; k < d; k++) pos[k] = k;
+        return d;
+    }
+    if (g != d) return -1;
+    f = 0;
+    k = 0;
+    for (c = r; c; c = c->z)
+        for (a = c->args; a; a = a->next, k++)
+            if (ax_star(a)) pos[f++] = k;
+    return f;
+}
+
+static int ax_has(Ast *e) {
+    Sym *s;
+    int pos[AX_MAX];
+    if (!e) return 0;
+    if (e->k == E_BIN) return ax_has(e->x) || ax_has(e->y);
+    if (e->k == E_UN) return ax_has(e->x);
+    if (e->k == E_REF) return ax_free(e, &s, pos) > 0;
+    return 0;
+}
+
+typedef struct {
+    int nf;               /* the target's free dimensions */
+    Sym *lv[AX_MAX];      /* each one's level and dimension */
+    int dv[AX_MAX];
+    int idx[AX_MAX];      /* each one's subscript, this element's */
+    int bad;
+} AxCx;
+
+static Ast *ax_hv(int v, int line) {
+    Ast *h;
+    h = new_ast(E_HV, line);
+    h->len = v;
+    return h;
+}
+
+/* e with each array given the element's subscripts */
+static Ast *ax_sub(Ast *e, AxCx *c) {
+    Ast *n;
+    Sym *s;
+    int pos[AX_MAX];
+    int f;
+    char m[200];
+    if (!e || c->bad) return e;
+    if (e->k == E_BIN || e->k == E_UN) {
+        n = new_ast(e->k, e->line);
+        *n = *e;
+        n->x = ax_sub(e->x, c);
+        if (e->k == E_BIN) n->y = ax_sub(e->y, c);
+        return n;
+    }
+    if (e->k != E_REF) return e;
+    f = ax_free(e, &s, pos);
+    if (f <= 0) return e;
+    if (f != c->nf) {
+        sprintf(m, "%s has %d free dimension%s where the target has %d: an array expression's arrays have as many", s->name, f,
+                f == 1 ? "" : "s", c->nf);
+        w_error(m);
+        c->bad = 1;
+        return e;
+    }
+    {
+        Sym *lv[AX_MAX];
+        int dv[AX_MAX];
+        int k;
+        ax_dims(s, lv, dv);
+        for (k = 0; k < f; k++) {
+            Sym *a;
+            Sym *b;
+            a = lv[pos[k]];
+            b = c->lv[k];
+            if (!a->dyn && !b->dyn &&
+                (a->lo[dv[pos[k]]] != b->lo[c->dv[k]] || a->ext[dv[pos[k]]] != b->ext[c->dv[k]])) {
+                sprintf(m, "%s's bounds are not the target's: an array expression's arrays have the same bounds", s->name);
+                w_error(m);
+                c->bad = 1;
+                return e;
+            }
+        }
+    }
+    {
+        /* the reference again, its subscripts the element's */
+        Ast *r;
+        Ast *p;
+        Ast *q;
+        Ast *last;
+        int g;
+        int k;
+        r = NULL;
+        last = NULL;
+        g = 0;
+        for (p = e; p; p = p->z) if (p->args) g = 1;
+        k = 0;
+        for (p = e; p; p = p->z) {
+            q = new_ast(E_REF, p->line);
+            *q = *p;
+            q->z = NULL;
+            q->nstar = 0;
+            if (g) {
+                Ast *a;
+                Ast *t;
+                Ast *al;
+                q->args = NULL;
+                al = NULL;
+                for (a = p->args; a; a = a->next) {
+                    if (ax_star(a)) t = ax_hv(c->idx[k++], a->line);
+                    else {
+                        t = new_ast(a->k, a->line);
+                        *t = *a;
+                    }
+                    t->next = NULL;
+                    if (al) al->next = t; else q->args = t;
+                    al = t;
+                }
+            }
+            if (last) last->z = q; else r = q;
+            last = q;
+        }
+        if (!g) {
+            /* written without subscripts: all of them, on the last name
+             * (S.X(I) is S(I).X) */
+            Ast *al;
+            al = NULL;
+            last->hasargs = 1;
+            last->args = NULL;
+            for (k = 0; k < f; k++) {
+                Ast *t;
+                t = ax_hv(c->idx[k], e->line);
+                if (al) al->next = t; else last->args = t;
+                al = t;
+            }
+        }
+        return r;
+    }
+}
+
+/* the first array of e, its free dimensions' number (0 for none) */
+static int ax_first(Ast *e, Sym **sp, int *pos) {
+    int f;
+    if (!e) return 0;
+    if (e->k == E_BIN) {
+        f = ax_first(e->x, sp, pos);
+        return f ? f : ax_first(e->y, sp, pos);
+    }
+    if (e->k == E_UN) return ax_first(e->x, sp, pos);
+    if (e->k == E_REF) {
+        f = ax_free(e, sp, pos);
+        return f > 0 ? f : 0;
+    }
+    return 0;
+}
+
+static void put_items(int f, Ast *a);
+static void get_items(int f, Ast *a);
+static void w_stmt1(Ast *s);
+
+/* what the loop does with each element: an assignment (its value once,
+ * or the expression each time), or a data list's item put or got */
+#define AX_ASSIGN 0
+#define AX_PUT    1
+#define AX_GET    2
+#define AX_EACH   3   /* fn on each element's address */
+
+typedef struct {
+    int mode;
+    Ast *s;
+    Val x;
+    int once;
+    int f;
+    void (*fn)(int, Sym *, void *);
+    void *cx;
+    int slot[AX_MAX];
+    AxCx c;
+} AxAsg;
+
+static void ax_loop(AxAsg *a, int k) {
+    int lo;
+    int hi;
+    int bhead;
+    int bbody;
+    int bexit;
+    int i;
+    lo = dim_lo(a->c.lv[k], a->c.dv[k]);
+    hi = bin(HI_ADD, lo, dim_ext(a->c.lv[k], a->c.dv[k]));
+    a->slot[k] = frame_alloc(4, 4);
+    hi_emit(HI_STORE, TY_INT, a->slot[k], lo, 0, NULL);
+    bhead = hir_new_block();
+    bbody = hir_new_block();
+    bexit = hir_new_block();
+    goto_blk(bhead);
+    begin_blk(bhead);
+    i = hi_emit(HI_LOAD, TY_INT, a->slot[k], -1, 0, NULL);
+    hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, i, hi), bbody, bexit, NULL);
+    begin_blk(bbody);
+    if (k + 1 < a->c.nf) ax_loop(a, k + 1);
+    else {
+        int j;
+        Ast *t;
+        for (j = 0; j < a->c.nf; j++) a->c.idx[j] = hi_emit(HI_LOAD, TY_INT, a->slot[j], -1, 0, NULL);
+        t = ax_sub(a->s->x, &a->c);
+        if (a->mode == AX_EACH) {
+            int addr;
+            PTy ty;
+            Sym *ts;
+            if (!a->c.bad && ref_addr(t, &addr, &ty, &ts)) a->fn(addr, ts, a->cx);
+        } else if (a->mode != AX_ASSIGN) {
+            if (!a->c.bad) {
+                t->next = NULL;
+                if (a->mode == AX_PUT) put_items(a->f, t);
+                else get_items(a->f, t);
+            }
+        } else if (a->once) {
+            int addr;
+            PTy ty;
+            Sym *ts;
+            if (!a->c.bad && ref_addr(t, &addr, &ty, &ts)) store_at(addr, ty, a->x, ts);
+        } else {
+            Ast one;
+            Ast *y;
+            y = ax_sub(a->s->y, &a->c);
+            if (!a->c.bad) {
+                one = *a->s;
+                one.x = t;
+                one.y = y;
+                one.args = NULL;
+                w_stmt1(&one);
+            }
+        }
+    }
+    i = hi_emit(HI_LOAD, TY_INT, a->slot[k], -1, 0, NULL);
+    hi_emit(HI_STORE, TY_INT, a->slot[k], addi(i, 1), 0, NULL);
+    goto_blk(bhead);
+    begin_blk(bexit);
+}
+
+/* the loop's dimensions: those of ts the free ones of a reference to
+ * it at pos */
+static void ax_shape(AxAsg *a, Sym *ts, int *pos, int f) {
+    Sym *lv[AX_MAX];
+    int dv[AX_MAX];
+    int k;
+    a->c.nf = f;
+    ax_dims(ts, lv, dv);
+    for (k = 0; k < f; k++) {
+        a->c.lv[k] = lv[pos[k]];
+        a->c.dv[k] = dv[pos[k]];
+    }
+}
+
+/* a data list's item that is an array expression, a cross-section or
+ * an array of structures' member: 1 when transmitted here, element by
+ * element */
+static int ax_item(int mode, int f, Ast *it) {
+    AxAsg a;
+    Sym *s;
+    int pos[AX_MAX];
+    int n;
+    if (it->k != E_REF && it->k != E_BIN && it->k != E_UN) return 0;
+    if (whole_array(it) || whole_struct(it)) return 0;
+    n = ax_first(it, &s, pos);
+    if (n <= 0) return 0;
+    if (pl_strict) {
+        w_error("array expressions and cross-sections are not Subset G (G App. D.7.2 item 11)");
+        return 1;
+    }
+    memset(&a, 0, sizeof(a));
+    a.mode = mode;
+    a.f = f;
+    a.s = new_ast(S_ASSIGN, it->line);
+    a.s->x = it;
+    ax_shape(&a, s, pos, n);
+    ax_loop(&a, 0);
+    return 1;
+}
+
+/* STRING of a cross-section or of an array of structures' member
+ * (IBM's, beyond G): its elements concatenated, as of an array, the
+ * number of them known perhaps only at run time.  1 when it is one
+ * (r's type 0 after an error), else 0 */
+static int string_xsec(Ast *x, Val *r) {
+    AxAsg a;
+    Sym *s;
+    int pos[AX_MAX];
+    int n;
+    int k;
+    int ne;
+    int el;
+    int cls;
+    StrCx c;
+    if (x->k != E_REF || whole_array(x) || whole_struct(x)) return 0;
+    n = ax_free(x, &s, pos);
+    if (n <= 0) return 0;
+    memset(r, 0, sizeof(*r));
+    if (pl_strict) {
+        w_error("array expressions and cross-sections are not Subset G (G App. D.7.2 item 11)");
+        return 1;
+    }
+    if (s->ty.k == TK_BIT) cls = 1;
+    else if (s->ty.k == TK_CHAR || s->ty.k == TK_PIC) cls = 2;
+    else {
+        w_error("STRING's argument is all bit strings or all characters and pictures (G 9.5.4.69)");
+        return 1;
+    }
+    if (len_dyn(s)) {
+        w_error("STRING of a cross-section of strings of run-time lengths is not yet taken");
+        return 1;
+    }
+    memset(&a, 0, sizeof(a));
+    a.mode = AX_EACH;
+    a.s = new_ast(S_ASSIGN, x->line);
+    a.s->x = x;
+    ax_shape(&a, s, pos, n);
+    ne = iconst(1);
+    for (k = 0; k < n; k++) ne = vmul(ne, dim_ext(a.c.lv[k], a.c.dv[k]));
+    el = s->ty.k == TK_PIC ? ty_bytes(s->ty) : s->ty.len;
+    c.pos = frame_alloc(4, 4);
+    hi_emit(HI_STORE, TY_INT, c.pos, iconst(0), 0, NULL);
+    c.buf = cls == 1 ? bit_place(-1, vmul(ne, iconst(el))) : dyn_alloc(addi(vmul(ne, iconst(el)), 1));
+    c.src = -1;
+    a.fn = str_get;
+    a.cx = &c;
+    ax_loop(&a, 0);
+    if (cls == 1) {
+        *r = v_bitmem(c.buf, hi_emit(HI_LOAD, TY_INT, c.pos, -1, 0, NULL), -1);
+        return 1;
+    }
+    r->v = c.buf;
+    r->len = hi_emit(HI_LOAD, TY_INT, c.pos, -1, 0, NULL);
+    r->t = ty_char(-1, 1);
+    return 1;
+}
+
+/* an assignment to an array or cross-section that assign_array does
+ * not take: 1 when lowered here */
+static int ax_assign(Ast *s) {
+    AxAsg a;
+    Sym *ts;
+    int pos[AX_MAX];
+    int f;
+    f = ax_free(s->x, &ts, pos);
+    if (f <= 0) return 0;
+    if (whole_array(s->x) && (!ax_has(s->y) || whole_array(s->y))) return 0;
+    if (pl_strict) {
+        w_error("array expressions and cross-sections are not Subset G (G App. D.7.2 item 11)");
+        return 1;
+    }
+    memset(&a, 0, sizeof(a));
+    a.s = s;
+    ax_shape(&a, ts, pos, f);
+    if (!ax_has(s->y)) {
+        /* a scalar: evaluated once, as for a whole array */
+        a.once = 1;
+        a.x = ex(s->y);
+        wl_line = s->line;
+        if (a.x.t.k == TK_FIXDEC) dec_addr(&a.x);
+        if (a.x.t.k == 0) return 1;
+    }
+    ax_loop(&a, 0);
+    return 1;
+}
+
 static void get_items(int f, Ast *a);
 static void get_at(int f, int addr, PTy ty, Sym *ts);
 
@@ -3098,6 +3668,8 @@ static void get_items(int f, Ast *a) {
             begin_blk(bexit);
         } else if (a->k != E_REF) {
             w_error("a GET target is a variable (G CH125)");
+        } else if (ax_item(AX_GET, f, a)) {
+            continue;
         } else if ((arr = whole_struct(a)) != NULL) {
             if (arr->refm) { w_error("a structure with REFER is transmitted by its members here"); continue; }
             get_struct(f, arr, base_addr(arr));
@@ -3357,6 +3929,8 @@ static void put_items(int f, Ast *a) {
             specs_loop(a, bexit, put_dolist_body, f);
             goto_blk(bexit);
             begin_blk(bexit);
+        } else if (ax_item(AX_PUT, f, a)) {
+            continue;
         } else if ((arr = whole_struct(a)) != NULL) {
             if (arr->refm) { w_error("a structure with REFER is transmitted by its members here"); continue; }
             put_struct(f, arr, base_addr(arr));
@@ -3728,6 +4302,60 @@ static void asg_elem(int i, void *p) {
     store_at(elem_at(c->s, i), c->s->ty, c->x, c->s);
 }
 
+/* a structure assigned a scalar (IBM's, beyond G: App. D.7.2 item 12):
+ * the value, evaluated once as for an array, to every element of every
+ * member, the structure's at base (a HIR address) */
+static int sts_members(Sym *st, int base, Val x) {
+    Sym *m;
+    for (m = st->members; m; m = m->sib) {
+        int a;
+        if (m->referk || m->hasref) { w_error("a structure with REFER is assigned by its members here"); return 0; }
+        a = addi(base, m->off);
+        if (m->ty.k == TK_STRUCT) {
+            if (m->ndim) {
+                int i;
+                if (sym_nelem(m) > 4096) { w_error("a scalar to a structure's array of structures this large is not yet taken"); return 0; }
+                for (i = 0; i < sym_nelem(m); i++)
+                    if (!sts_members(m, addi(a, i * m->size), x)) return 0;
+            } else if (!sts_members(m, a, x)) return 0;
+        } else if (m->ndim) {
+            ArrAsg c;
+            c.s = m;
+            c.x = x;
+            m->aggbase = a;
+            m->aggset = 1;
+            elem_loop(nelem_v(m), asg_elem, &c);
+            agg_end(m);
+        } else store_at(a, m->ty, x, m);
+    }
+    return 1;
+}
+
+typedef struct { Sym *s; Val x; } StsCx;
+
+static void sts_elem(int i, void *p) {
+    StsCx *c;
+    c = p;
+    sts_members(c->s, elem_at(c->s, i), c->x);
+}
+
+static void assign_struct_scalar(Sym *ts, int base, Ast *src) {
+    Val x;
+    x = ex(src);
+    wl_line = src->line;
+    if (x.t.k == TK_STRUCT || x.t.k == 0) { w_error("a structure is assigned a structure or a scalar"); return; }
+    if (x.t.k == TK_FIXDEC) dec_addr(&x);
+    if (ts->ndim) {
+        StsCx c;
+        c.s = ts;
+        c.x = x;
+        ts->aggbase = base;
+        ts->aggset = 1;
+        elem_loop(nelem_v(ts), sts_elem, &c);
+        agg_end(ts);
+    } else sts_members(ts, base, x);
+}
+
 static void assign_array(Sym *ts, Ast *tloc, Ast *src) {
     Sym *ss;
     ArrAsg c;
@@ -3742,6 +4370,10 @@ static void assign_array(Sym *ts, Ast *tloc, Ast *src) {
     sa = ss ? base_addr(ss) : -1;
     cur_loc = NULL;
     if (ts->ty.k == TK_STRUCT) {
+        if (!ss && !pl_strict && !whole_struct(src)) {
+            assign_struct_scalar(ts, dst, src);
+            return;
+        }
         if (!ss || !struct_same(ss, ts)) {
             w_error("an array of structures is assigned one described alike in Subset G (G App. D.7.2 item 12)");
             return;
@@ -4763,6 +5395,7 @@ static void w_stmt1(Ast *s) {
             return;
         }
         if (s->args) { w_assign_many(s); return; }
+        if (ax_assign(s)) return;
         if (s->x->k == E_REF && strcmp(s->x->s, "PAGENO") == 0 && s->x->hasargs && s->x->args && !s->x->args->next &&
             (!lookup(cur_env, "PAGENO") || lookup(cur_env, "PAGENO")->kind == SK_BUILTIN)) {
             /* PAGENO(f) as a pseudo-variable (G 7.6.4.3) */
@@ -4774,19 +5407,27 @@ static void w_stmt1(Ast *s) {
             call3("pli_set_pageno", f, to_int(x), iconst(pl_rtline(s->line)));
             return;
         }
-        if (s->x->k == E_REF && strcmp(s->x->s, "ONSOURCE") == 0 && !s->x->args && !s->x->z && !s->x->cv &&
-            ((s->x->hasargs && !lookup(cur_env, "ONSOURCE")) ||
-             (lookup(cur_env, "ONSOURCE") && lookup(cur_env, "ONSOURCE")->kind == SK_BUILTIN))) {
-            /* ONSOURCE() undeclared, or ONSOURCE declared BUILTIN (G 4.5.4) */
+        if (s->x->k == E_REF && (strcmp(s->x->s, "ONSOURCE") == 0 || strcmp(s->x->s, "ONCHAR") == 0) &&
+            !s->x->args && !s->x->z && !s->x->cv &&
+            ((s->x->hasargs && !lookup(cur_env, s->x->s)) ||
+             (!pl_strict && !lookup(cur_env, s->x->s)) ||
+             (lookup(cur_env, s->x->s) && lookup(cur_env, s->x->s)->kind == SK_BUILTIN))) {
+            /* ONSOURCE() undeclared, or ONSOURCE declared BUILTIN (G 4.5.4);
+             * IBM's: ONSOURCE alone, and PL/I (F)'s ONCHAR */
             /* ONSOURCE() as a pseudo-variable (G 7.6.4.2): the value as
-             * characters, to ONSOURCE's length */
+             * characters, to ONSOURCE's length; ONCHAR: its first
+             * character, in the place of the one that failed */
+            int och;
+            och = s->x->s[2] == 'C';
+            if (och && pl_strict) { w_error("ONCHAR is PL/I (F)'s, not Subset G's"); return; }
             x = ex(s->y);
             wl_line = s->line;
             if (x.t.k != TK_CHAR) {
                 if (ty_arith(x.t) || x.t.k == TK_BIT) x = to_char_val(x);
-                else { w_error("ONSOURCE is assigned a value convertible to characters"); return; }
+                else { w_error(och ? "ONCHAR is assigned a value convertible to characters"
+                                   : "ONSOURCE is assigned a value convertible to characters"); return; }
             }
-            call3("pli_onsource_set", x.v, x.len, iconst(pl_rtline(s->line)));
+            call3(och ? "pli_onchar_set" : "pli_onsource_set", x.v, x.len, iconst(pl_rtline(s->line)));
             return;
         }
         if (pseudo_target(s->x)) {
@@ -4796,12 +5437,29 @@ static void w_stmt1(Ast *s) {
             else assign_unspec(s);
             return;
         }
+        addr = -1;
         if (!ref_addr(s->x, &addr, &t, &ts)) {
             Sym *ss;
+            if (ts && ts->kind == SK_VAR && ts->ty.k == TK_STRUCT && path_dims(ts) > 0 && addr >= 0 && !pl_strict &&
+                !whole_struct(s->y) && !whole_array(s->y)) {
+                /* an element of an array of structures, S(2) = 0 */
+                Val x;
+                x = ex(s->y);
+                wl_line = s->line;
+                if (x.t.k == TK_FIXDEC) dec_addr(&x);
+                sts_members(ts, addr, x);
+                return;
+            }
             if (ts && ts->kind == SK_VAR && ts->ty.k == TK_STRUCT && path_dims(ts) == 0) {
                 /* a structure assigned a structure described alike
                  * (G App. D.7.2 item 12): its bytes */
                 ss = whole_struct(s->y);
+                if (!ss && !pl_strict && !whole_array(s->y)) {
+                    cur_loc = s->x->cv;
+                    assign_struct_scalar(ts, base_addr(ts), s->y);
+                    cur_loc = NULL;
+                    return;
+                }
                 if (!ss || !struct_same(ts, ss)) {
                     w_error("a structure is assigned a structure described alike in Subset G (G App. D.7.2 item 12)");
                     return;
@@ -5066,6 +5724,31 @@ static void defined_refused(Sym *s, Sym *bs, int nb) {
              "storage another way, declare %s BASED(ADDR(%s))",
              s->name, bs->name, why, bs->name, s->name, bs->name);
     pl_error_at(s->line, m);
+}
+
+/* a DEFINED variable checked as its procedure is lowered, used or not
+ * (PL/I (F) refuses it at the DECLARE, IEM0152I): simple defining or a
+ * string overlay; what defined_addr says of a base DEFINED or BASED,
+ * or of POSITION, it says at a use */
+static void defined_check(Sym *s) {
+    Ast *r;
+    Sym *bs;
+    Blk *save;
+    int simple, nb;
+    r = s->at ? s->at->defref : NULL;
+    if (!r || s->at->pos || s->defbad) return;
+    save = cur_env;
+    cur_env = s->blk;
+    resolve_quiet = 1;
+    bs = resolve(r);
+    resolve_quiet = 0;
+    cur_env = save;
+    if (!bs || major_of(bs)->sc == SC_DEFINED || major_of(bs)->sc == SC_BASED) return;
+    simple = s->ty.k == TK_STRUCT ? (bs->ty.k == TK_STRUCT && struct_same(s, bs)) : same_type(s->ty, bs->ty);
+    if (simple && s->ndim != (r->hasargs ? 0 : bs->ndim)) simple = 0;
+    nb = r->hasargs ? (bs->ty.k == TK_STRUCT ? bs->size : ty_bytes(bs->ty)) : sym_bytes(bs);
+    if (!simple && !(str_class(s) && str_class(s) == str_class(bs) && sym_bytes(s) <= nb))
+        defined_refused(s, bs, nb);
 }
 
 /* DEFINED (G 4.x; App. D.5.2): the base reference's address, read in
@@ -5350,6 +6033,14 @@ static void assign_params(int n) {
 static void lower_proc(Node *fn, Ast *proc) {
     cur_proc = proc;
     cur_env = proc->blk;
+    {
+        Blk *b;
+        Sym *l;
+        for (b = blk_all; b; b = b->allnext)
+            if (b->proc == proc)
+                for (l = b->syms; l; l = l->next)
+                    if (l->sc == SC_DEFINED && !l->parent) defined_check(l);
+    }
     fn->nparams = proc_params(proc);
     assign_params(fn->nparams);
     cur_up = -1;

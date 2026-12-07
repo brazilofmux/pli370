@@ -1,0 +1,7 @@
+/* STRICT EXPECT: array expressions and cross-sections are not */
+ AXS: PROC OPTIONS(MAIN);
+    DCL A(4) FIXED BIN(31), M(3,4) FIXED BIN(31);
+    M = 0;
+    A = M(2,*);
+    PUT LIST(A);
+ END AXS;

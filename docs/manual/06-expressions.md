@@ -216,7 +216,27 @@ evaluated once, and each target receives its own conversion of it:
 
 An array may be assigned a single value or an array of the same
 shape, and a structure a structure described alike, or BY NAME
-(section 4.7).  Pseudo-variables, such as SUBSTR, UNSPEC and STRING,
+(section 4.7).  A structure may also be assigned a single value,
+which goes to each member, as in PL/I (F); `--strict` refuses it:
+
+```{.pli .stmts .compile .run}
+   DECLARE 1 TOTALS,
+             2 COUNT FIXED BINARY(31),
+             2 AMOUNT FIXED DECIMAL(7,2),
+             2 LABEL CHARACTER(4);
+   TOTALS = 0;
+   PUT SKIP LIST(COUNT, AMOUNT, '[' || LABEL || ']');
+```
+
+```{.output}
+             0                0.00              [   0]
+```
+
+Each member gets the value converted to its type.  The constant 0 is
+FIXED DECIMAL(1), which converts to a character string of p+3
+characters, `'   0'`, so that is LABEL's value.
+
+  Pseudo-variables, such as SUBSTR, UNSPEC and STRING,
 may be targets:
 
 ```{.pli .stmts .compile .run}

@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: assigned a structure described alike in Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL 1 S, 2 A FIXED BINARY(15), 2 B CHARACTER(2);
+    S = 0;
+    PUT SKIP LIST(A);
+ END R;

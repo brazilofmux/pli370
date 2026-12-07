@@ -1,0 +1,25 @@
+ /* array expressions and cross-sections, as IBM's compilers take
+    them: element by element, row-major (A = A/A(1) included) */
+ AX: PROC OPTIONS(MAIN);
+    DCL (A(4), B(4)) FIXED BIN(31), M(3,4) FIXED BIN(31);
+    DCL SW(4) FIXED BIN(31), (I, J) FIXED BIN(31);
+    DCL 1 S(3), 2 X FIXED BIN(31), 2 Y FIXED DEC(5,1);
+    DCL V(2,3) FLOAT DEC(6), T CHAR(40);
+    DO I = 1 TO 4; A(I) = I * 2; B(I) = 10 * I; END;
+    A = A / A(1); PUT SKIP LIST(A);
+    DO I = 1 TO 4; A(I) = I; END;
+    A = A + B * 2 - 1; PUT SKIP LIST(A);
+    A = -A; PUT SKIP LIST(A);
+    DO I = 1 TO 3; DO J = 1 TO 4; M(I,J) = 10 * I + J; END; END;
+    SW = M(2,*); PUT SKIP LIST(SW);
+    M(3,*) = B; PUT SKIP LIST(M(3,*));
+    M(*,1) = 0; PUT SKIP LIST(M(*,1), M(*,4));
+    M(1,*) = M(2,*) + M(3,*); PUT SKIP LIST(M(1,*));
+    S.X = M(*,2); S.Y = S.X * 1.5; PUT SKIP LIST(S.X, S.Y);
+    S(*).X = S.X + 1; PUT SKIP LIST(S(*).X);
+    PUT SKIP LIST(M(2,*) * 2, S.Y + 1);
+    V = 0;
+    T = '1.5, 2.5, 3.5, 4.5, 5.5, 6.5';
+    GET STRING(T) LIST(V(*,2), V(1,3), V(2,1), V(*,3));
+    PUT SKIP LIST(V);
+ END AX;

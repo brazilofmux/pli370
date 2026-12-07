@@ -65,6 +65,24 @@ taken:
    DECLARE HUNDREDS FIXED DECIMAL(7,-2);
 ```
 
+A constant's digits give its base and precision: `12.50` is FIXED
+DECIMAL(4,2), `1.5E-3` FLOAT DECIMAL(2).  A binary constant ends in
+B, and may have a fraction or an exponent, as in PL/I (F): `101B` is
+FIXED BINARY(3) and 5, `1.1B` is FIXED BINARY(2,1) and 1.5, and
+`101E3B` is FLOAT BINARY(3) and 40.  The exponent of a binary constant
+is a power of 2, so `101E3B` is 5 times 2**3:
+
+```{.pli .stmts .compile .run}
+   DECLARE (X, Y) FLOAT DECIMAL(6);
+   X = 1.1B;
+   Y = 101E3B;
+   PUT SKIP LIST(101B, X, Y);
+```
+
+```{.output}
+    5                    1.50000E+00             4.00000E+01
+```
+
 PLI370 has no COMPLEX data (section 1.6).  REAL may be written and
 means nothing more.
 
@@ -242,21 +260,36 @@ argument.
 
 A whole array may be assigned a single value or another array of the
 same shape, and may be written by PUT LIST and read by GET LIST.
-PL/I (F)'s array expressions, `A = B + 1` and `A = A * B`, and its
-cross-sections, `A(*, 1)`, are not taken yet.  Write the loop:
+So may an **array expression**, PL/I (F)'s: an expression with
+arrays as operands is computed element by element, and a scalar
+operand goes with every element.  A **cross-section** names a row or
+column, a `*` standing for every subscript in that dimension.
+`--strict` refuses both, since Subset G has neither:
 
-```{.pli .stmts .refuse expect="array expressions are not Subset G"}
-   DECLARE (A, B)(5) FIXED BINARY(31);
-   A = B + 1;
+```{.pli .compile .run}
+ARREX: PROCEDURE OPTIONS(MAIN);
+   DECLARE (A, B)(3) FIXED BINARY(31),
+           M(2, 3) FIXED BINARY(31) INITIAL(1, 2, 3, 4, 5, 6);
+   B = 10;
+   A = B * 2 - 1;
+   PUT SKIP LIST(A);
+   A = A / A(1);
+   PUT SKIP LIST(A);
+   PUT SKIP LIST(M(2, *));
+   PUT SKIP LIST(M(*, 3));
+END ARREX;
 ```
 
-```{.pli .stmts .compile}
-   DECLARE (A, B)(5) FIXED BINARY(31), I FIXED BINARY(15);
-   B = 1;
-   DO I = 1 TO 5;
-      A(I) = B(I) + 1;
-   END;
+```{.output}
+            19                      19                      19
+             1                      19                      19
+             4                       5                       6
+             3                       6
 ```
+
+As in PL/I (F), the elements are computed in order, and `A(1)` in
+`A = A / A(1)` is read afresh for each: after the first element it
+is 1.
 
 ## Structures
 
@@ -338,8 +371,8 @@ word or doubleword.  CHARACTER, BIT and PICTURE are UNALIGNED by
 default.  ALIGNED and UNALIGNED may be declared on a member or on a
 structure, whose members inherit them.
 
-PLI370 places each member of a structure at the next boundary its
-alignment needs, starting from the structure's beginning, and pads
-the structure's length to its widest member's boundary.  Members of
-a UNION all start at the beginning.  **This is not yet PL/I (F)'s
-layout** for every structure; section 1.2 shows where they differ.
+PLI370 maps a structure as PL/I (F) does, by IBM's
+structure-mapping algorithm: the members need the least padding, and
+an UNALIGNED structure's members are packed to the byte, its bit
+strings to the bit.  Section 1.2 gives examples and the few
+differences.  Members of a UNION all start at the beginning.

@@ -97,6 +97,48 @@ Included text is read the same way; `*PROCESS` is then looked for in
 the column before L too.  A column is a character (the not sign in
 UTF-8 is one).  Errors name the record a line began in.
 
+## Storage: choices within G
+
+G does not fix how a structure's members lie in storage.  pli maps a
+structure as IBM's compilers do (GC28-8201-4 Section K, "Structure
+Mapping"; the Optimizer and PL/I for MVS & VM the same), so that a
+record or control block shared with PL/I (F) programs has the same
+offsets (tests/p10/structmap, held to PL/I (F) on TK5):
+
+- minor structures first; then each structure's members are paired,
+  the next member at the first position its alignment allows after
+  the unit so far, and the unit shifted toward it as far as its own
+  alignment allows -- the least padding, the structure's start at an
+  offset from a doubleword boundary (C CHAR(1) then W FIXED BIN(31)
+  puts W at offset 1, not 4);
+- alignments as IBM's Figures K-1 and K-2: FIXED BINARY(15) halfword,
+  FIXED BINARY(31), POINTER and short floats fullword, long floats
+  doubleword, decimal, strings and pictures byte; UNALIGNED -- the
+  member's own, else its nearest structure's, else the default
+  (UNALIGNED for strings and pictures, ALIGNED for the rest) -- takes
+  arithmetic data and VARYING strings to the byte;
+- a structure's length is its members' and the padding between them;
+  dimensioned, each element is padded to the alignment;
+- an UNALIGNED bit string -- the default for bit strings in a
+  structure -- is packed to the bit: BIT(3) then BIT(4) share a byte,
+  eight BIT(1) flags make one (tests/p10/bitpack, bitpack2).  Its
+  value moves through pli_bitsub and pli_bitput; passed where it would
+  go by reference, it goes as a copy put back after the call (F passes
+  its bit offset; pli's arguments are addresses), which differs only if
+  the procedure reads it through another name meanwhile.
+
+Where pli differs from PL/I (F): a VARYING string keeps its two-byte
+current length in its storage, as the Optimizer's does (F keeps it in
+a descriptor, so F's VARYING CHAR(5) takes 5 bytes, pli's 7); a
+dimensioned bit string, a bit string of a length known only at run
+time, and one in a union take whole bytes for each element (F packs a
+bit array too); an array of structures begins each element at a byte;
+a structure is allocated at its alignment, not at its
+doubleword offset (its members may then lie off their boundaries,
+which neither machine requires); and a structure holding REFER is
+laid out in order, each member at its alignment, since its offsets
+are found at run time.
+
 ## Built-ins: choices within G
 
 CURRENTSIZE (9.5.4.19), whose units G leaves to the implementation,
@@ -110,8 +152,10 @@ string's two-byte length included.
   precision raises it (ONCODE 310) -- the classic (X/2)*(X/2) of a
   FIXED DECIMAL(5), scale 20 in 15 digits -- as S/370's decimal
   instructions do; a FIXED BINARY one does not on SLOW-32, and wraps
-  as the machine's word does.  pli370 raises both from S/370's
-  fixed-point and decimal overflow interrupts.
+  as the machine's word does.  pli370 does the same: it masks
+  S/370's fixed-point and decimal overflow interrupts, finds a
+  decimal result's overflow by the condition code of the ZAP that
+  stores it, and lets FIXED BINARY wrap.
 - A CONVERSION ON-unit that returns normally with ONSOURCE as it was
   would, by G 9.6.1.7 Case 3.1.2, be entered again forever; pli raises
   ERROR, PL/I (F)'s ONCODE 3799, instead.
@@ -266,9 +310,11 @@ tests/refuse's `STRICT EXPECT:` tests hold both behaviours.
 | `DO FOREVER;` | `DO LOOP;` | the same |
 | `(n)'AB'`, `(n)'01'B`, n an integer constant (IBM's string repetition factor) | `'ABAB...'` written out | the string n times, as one constant; only the factor next to the string, so in `INIT((18)(1)' ')` the 18 is an iteration factor (G CH52 refuses `(n)'...'`, wanting `(n)('...')`) |
 | `101B` (IBM's binary constant) | `5` | FIXED BINARY, a bit of precision to a digit |
+| `1.1B`, `101E3B` (PL/I (F)'s binary constants) | `1.5`, `40E0` | FIXED BINARY(p,q), p the digits and q those after the point; FLOAT BINARY(p), the exponent a power of two.  PL/I (F) agrees (tests/p10/bincon) |
+| `EXIT;` (PL/I (F)'s) | `STOP;` | the task's end and its attached tasks'; pli has the major task alone, where F's EXIT is STOP (GC28-8201-4) |
 | `ENTRY(PTR, , FIXED BIN(31))`, a null descriptor (full PL/I's) | a descriptor written | the argument as it is: a variable by reference, whatever its type, a whole array or structure by its address, an expression as a dummy of its own type; DEFAULT gives it nothing |
 | REFER on more than one member, or not the last (IBM's) | one REFER, the structure's last (G 4.7.3 Step 2) | a member after a REFER member is where its generation's REFER values put it, laid out at run time as struct_layout lays it out; ALLOCATE sets every REFER member; a whole structure with REFER is not assigned, PUT or GET (by its members); READ INTO and WRITE FROM move the generation's bytes |
-| `GENERIC(E1 WHEN(FIXED), E2 WHEN(*, CHAR))` (the Optimizer's form) | a call to the entry wanted | the first entry whose WHEN descriptors match the arguments: every attribute written the argument's, a precision or length written equal, dimensions alike, `*` any; an argument is a variable, member, element or constant (its type known before it is evaluated) |
+| `GENERIC(E1 WHEN(FIXED), E2 WHEN(*, CHAR))` (the Optimizer's form), or `GENERIC(E1 ENTRY(FIXED), ...)` (PL/I (F)'s, tests/p10/genf) | a call to the entry wanted | the first entry whose WHEN descriptors match the arguments: every attribute written the argument's, a precision or length written equal, dimensions alike, `*` any; an argument is a variable, member, element or constant (its type known before it is evaluated) |
 | `L(3): stmt`, a subscripted label prefix (IBM's) | `L(3) = X; ... X: stmt` | sets element 3 of the block's AUTOMATIC LABEL array L as the block is entered: the prefixes are L's INITIAL, `*` where none is |
 | `%N = 2;` with no `%DECLARE N` (an error in IBM's compilers, which recover) | `%DECLARE N CHARACTER;` | a warning; N is CHARACTER and not activated, so it is not replaced in the text until an `%ACTIVATE` names it (GC33-0009-3 p. 232) |
 | `DEF L POS(n)`, IBM's POSITION | `DEF L` on a SUBSTR-sized base | string overlay from the n-th character (or bit, a constant at a byte's first bit), n evaluated at each reference; outside the base: refused if constant, ERROR (ONCODE 3) at run time; a structure of character strings may overlay a string |
@@ -281,6 +327,8 @@ tests/refuse's `STRICT EXPECT:` tests hold both behaviours.
 | `EVENT`, and `WAIT(e, ...) [(n)]` (IBM's, P10, for its tasks; G App. D.5.3 leaves them out; the user's ruling, 2026-12-05) | none: SLOW-32 runs one task | EVENT is declared on both targets: one word, an MVS ECB, 0 (incomplete) when its storage is allocated -- AUTOMATIC, STATIC, BASED, CONTROLLED, in structures and arrays; no INITIAL, not assigned, passed by reference (an ENTRY(EVENT) descriptor), its address taken.  WAIT is MVS's alone: pli370 makes it a WAIT on the ECBs (pli_s370_wait: their addresses and n, or -1).  On SLOW-32 nothing would complete an event and the WAIT would never end, so it is refused.  COMPLETION and STATUS not yet taken.  PL/I (F) on TK5 agrees (tests/p10/event) |
 | several labels on one statement, `T(0): T(1): stmt` (IBM's, P10; G App. D.1.1 has one) | one label, a GO TO to it | each label names the statement, for GO TO, LEAVE, ITERATE and END; elements of a label array among them.  Not on a PROCEDURE, ENTRY or PACKAGE (several names of one entry: not yet taken).  PL/I (F) agrees (tests/p10/mlabel) |
 | `A = B, BY NAME` (IBM's, P10; G App. D.3.3 leaves it out) | the member assignments written out | IBM's expansion: for each member of the target in order, an assignment of the members of that name where every structure operand on the right has one, itself BY NAME where it assigns a structure from structures; names any structure lacks are left alone.  The right side may be an expression of structures; either side an element of an array of structures.  BY NAME of a whole array of structures, or with several targets, not yet taken.  PL/I (F) agrees (tests/p10/bynmasg) |
+| `S = x`, a structure assigned a scalar (IBM's; G App. D.7.2 item 12 leaves it out) | each member assigned | x evaluated once, as for an array assigned a scalar (IBM evaluates it for each element: it differs only where x reads the target), and converted to every element of every member, minor structures and dimensioned members included; S may be an array of structures, or one element of one (`R(2) = 5`).  `--strict` refuses it.  PL/I (F) agrees (tests/p10/structsc) |
+| array expressions and cross-sections, `A = B * 2 - 1`, `M(I,*) = V`, `S.X = M(*,2)`, `A(*) = 0` (IBM's; G App. D.7.2 item 11 leaves them out) | element by element | the assignment once for each element of the target, row-major, each array of the expression given the loop's subscripts: an element assigned before it is read is read new, as IBM's do (`A = A/A(1)` divides A(1) first).  A reference whose subscripts are all asterisks is the whole array.  Every array of the expression has the target's number of free dimensions, and its bounds where both are known when compiling.  The arguments of a function are not looked into (`SUM(A)` is SUM's).  PUT and GET take such items element by element, STRING a cross-section's elements concatenated (connected or not: the F manual's STRING; F itself reads S.X's bytes as if connected).  `--strict` refuses them.  PL/I (F) agrees (tests/p10/arrexpr, strxsec) |
 | ENTRY members of structures, called through (IBM's; G has ENTRY variables, not as members, App. D) | ENTRY variables | a member ENTRY is a variable with its descriptors; `S.F(X)`, `F(X)` named alone, `T(2).F(X)` in an element of an array of structures, `P -> F` in a BASED one; `CALL S.G` likewise.  An array of ENTRY members called through: not yet taken (tests/p10/entmemb; PL/I (F) has no ENTRY variables) |
 | `LIKE s`, a structure with another's members (IBM's, P10; G App. D.5.3 leaves it out) | the members written out | IBM's rules: s a major or a minor structure (qualified, A.B), known in the declaring block, declared before or after; its members' names and attributes copied under the LIKE item, levels shifted; s's own dimensions and storage class are not.  Expanded before DEFAULT applies.  Neither s nor anything in its major structure may have LIKE, written or made (no chains); s has no REFER; the LIKE item no members of its own.  PL/I (F) agrees (tests/p10/like) |
 

@@ -1,0 +1,6 @@
+ /* EXPECT: ONLOC is PL/I (F)'s built-in, which pli does not take */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL C CHAR(8) VARYING;
+    ON ERROR C = ONLOC();
+    SIGNAL ERROR;
+ END R;

@@ -1,0 +1,8 @@
+ /* STRING of an array of structures' member, S.X: its elements
+    concatenated, as the F manual's STRING has it (Section G); F
+    itself reads the bytes from S(1).X on, as if S.X were connected */
+ SX2: PROC OPTIONS(MAIN);
+    DCL 1 S(3), 2 X CHAR(2), 2 Y PIC'99';
+    S.X = 'AB'; S(2).X = 'CD'; S.Y = 7;
+    PUT SKIP LIST(STRING(S.X) || STRING(S.Y));
+ END SX2;

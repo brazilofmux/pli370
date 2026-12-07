@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""manual.py -- the PLI370 reference manual (docs/manual): its examples
+held to the compiler, and the book made from its chapters.
+
+    python3 -I tools/manual.py check          # every example, by out/pli
+    python3 -I tools/manual.py build [html|pdf|all]
+
+The chapters are docs/manual/*.md in the order docs/manual/manual.yaml
+lists them.  An example is a fenced code block whose first class is
+`pli`; what it must do is in its other classes and attributes:
+
+    ```{.pli .compile}      a whole program: compiles, no message at all
+    ```{.pli .warn expect="is not declared"}
+                            compiles, return code 0, with that message
+    ```{.pli .refuse expect="COMPLEX"}
+                            refused (an error), with that message
+    ```{.pli .strict expect="is not Subset G"}
+                            compiles, and --strict refuses it so
+    ```{.pli .stmts ...}    the block is statements: wrapped in
+                            EX: PROCEDURE OPTIONS(MAIN); ... END EX;
+    ```{.pli}               a fragment: shown, not compiled
+
+`margins="2,72"` compiles a card-image example as PLI370 on MVS reads
+SYSIN.  `check` also holds every line of a code block to 72 columns.
+It runs in `make test` and needs only the host compiler.
+
+`build` writes out/manual/pli370.md (the chapters joined, the release
+and commit in the title block), pli370.html by the host's pandoc, and
+pli370.pdf by pandoc and xelatex in a container (podman, the image
+localhost/pandoc, --network=none: no TeX on the host).
+"""
+import os, re, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MAN = os.path.join(ROOT, 'docs', 'manual')
+OUT = os.path.join(ROOT, 'out', 'manual')
+PLI = os.path.join(ROOT, 'out', 'pli.exe' if os.name == 'nt' else 'pli')
+
+
+def config():
+    """manual.yaml: a few `key: value` lines and a `chapters:` list of
+    `- file.md` (no YAML library: the stdlib only, as the tests are)."""
+    meta, chapters, inlist = {}, [], False
+    for line in open(os.path.join(MAN, 'manual.yaml'), encoding='utf-8'):
+        line = line.rstrip('\n')
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        if line.startswith('chapters:'):
+            inlist = True
+            continue
+        if inlist and line.lstrip().startswith('- '):
+            chapters.append(line.lstrip()[2:].split('#')[0].strip())
+            continue
+        inlist = False
+        k, _, v = line.partition(':')
+        meta[k.strip()] = v.strip().strip('"')
+    return meta, chapters
+
+
+FENCE = re.compile(r'^```\{([^}]*)\}[ \t]*\n(.*?)^```[ \t]*$', re.M | re.S)
+ATTR = re.compile(r'(\.[\w-]+)|(#[\w-]+)|([\w-]+)="([^"]*)"')
+
+
+CODE = re.compile(r'^```[^\n]*\n(.*?)^```[ \t]*$', re.M | re.S)
+
+
+def long_lines(path):
+    """Lines of code blocks past 72 columns: a card's text, and what
+    the PDF's page holds (its code is not broken across lines)."""
+    text = open(path, encoding='utf-8').read()
+    for m in CODE.finditer(text):
+        first = text.count('\n', 0, m.start(1)) + 1
+        for i, l in enumerate(m.group(1).split('\n')):
+            if len(l) > 72:
+                yield first + i
+
+
+def examples(path):
+    text = open(path, encoding='utf-8').read()
+    for m in FENCE.finditer(text):
+        classes, attrs = [], {}
+        for c, i, k, v in ATTR.findall(m.group(1)):
+            if c: classes.append(c[1:])
+            elif k: attrs[k] = v
+        if not classes or classes[0] != 'pli':
+            continue
+        line = text.count('\n', 0, m.start()) + 1
+        yield line, classes[1:], attrs, m.group(2)
+
+
+def compile_one(src, opts):
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'ex.pli')
+        open(p, 'w', encoding='utf-8').write(src)
+        r = subprocess.run([PLI] + opts + [p, os.path.join(d, 'ex.s')],
+                           capture_output=True, text=True)
+        msgs = [l for l in r.stderr.splitlines() if l and 'compilation failed' not in l]
+        return r.returncode, '\n'.join(msgs)
+
+
+def check():
+    if not os.path.exists(PLI):
+        sys.exit('manual: out/pli is not built (make)')
+    meta, chapters = config()
+    n = bad = 0
+    for ch in chapters:
+        for line in long_lines(os.path.join(MAN, ch)):
+            bad += 1
+            print(f'FAIL {ch}:{line}: a line of code past 72 columns')
+        for line, cls, attrs, body in examples(os.path.join(MAN, ch)):
+            kinds = [c for c in cls if c in ('compile', 'warn', 'refuse', 'strict')]
+            if not kinds:
+                continue                       # a fragment
+            src = body
+            if 'stmts' in cls:
+                src = 'EX: PROCEDURE OPTIONS(MAIN);\n' + body + 'END EX;\n'
+            opts = []
+            if 'margins' in attrs:
+                opts.append('--margins=' + attrs['margins'])
+            want = attrs.get('expect', '')
+            where = f'{ch}:{line}'
+            n += 1
+            rc, msg = compile_one(src, opts)
+            why = None
+            k = kinds[0]
+            if k == 'compile' and (rc != 0 or msg):
+                why = f'expected a clean compile, got rc {rc}: {msg[:200]}'
+            elif k == 'warn' and (rc != 0 or want not in msg):
+                why = f'expected rc 0 and "{want}", got rc {rc}: {msg[:200]}'
+            elif k == 'refuse' and (rc == 0 or want not in msg):
+                why = f'expected a refusal with "{want}", got rc {rc}: {msg[:200]}'
+            elif k == 'strict':
+                if rc != 0:
+                    why = f'expected it to compile without --strict, got rc {rc}: {msg[:200]}'
+                else:
+                    rc2, msg2 = compile_one(src, opts + ['--strict'])
+                    if rc2 == 0 or want not in msg2:
+                        why = f'expected --strict to refuse it with "{want}", got rc {rc2}: {msg2[:200]}'
+            if why:
+                bad += 1
+                print(f'FAIL {where}: {why}')
+    print(f'manual: {n} examples, {bad} failures')
+    return bad == 0
+
+
+def assemble():
+    meta, chapters = config()
+    os.makedirs(OUT, exist_ok=True)
+    commit = subprocess.run(['git', '-C', ROOT, 'log', '-1', '--format=%h %cs'],
+                            capture_output=True, text=True).stdout.split()
+    head = ['---']
+    for k in ('title', 'subtitle', 'author'):
+        if k in meta:
+            head.append(f'{k}: "{meta[k]}"')
+    if commit:
+        head.append(f'date: "{meta.get("status", "")} -- from {commit[0]}, {commit[1]}"')
+    head.append('---\n')
+    parts = ['\n'.join(head)]
+    for ch in chapters:
+        parts.append(open(os.path.join(MAN, ch), encoding='utf-8').read().rstrip('\n') + '\n')
+    md = os.path.join(OUT, 'pli370.md')
+    open(md, 'w', encoding='utf-8').write('\n'.join(parts))
+    return md
+
+
+def build(what):
+    md = assemble()
+    common = ['-f', 'markdown', '--toc', '--toc-depth=2', '--number-sections']
+    if what in ('html', 'all'):
+        r = subprocess.run(['pandoc'] + common + [
+            '-s', '--embed-resources', '--css', os.path.join(MAN, 'manual.css'),
+            md, '-o', os.path.join(OUT, 'pli370.html')])
+        if r.returncode: sys.exit('manual: pandoc (html) failed')
+        print('manual: out/manual/pli370.html')
+    if what in ('pdf', 'all'):
+        rel = lambda p: os.path.relpath(p, ROOT)
+        r = subprocess.run(['podman', 'run', '--rm', '--network=none',
+                            '-v', f'{ROOT}:/data', '-w', '/data', 'localhost/pandoc'] + common + [
+            '--pdf-engine=xelatex',
+            '-V', 'documentclass=report', '-V', 'papersize=letter',
+            '-V', 'geometry=margin=1in', '-V', 'fontsize=10pt',
+            '-V', 'mainfont=DejaVu Serif', '-V', 'sansfont=DejaVu Sans',
+            '-V', 'monofont=DejaVu Sans Mono', '-V', 'monofontoptions=Scale=0.85',
+            '-V', 'colorlinks=true',
+            '--include-in-header', rel(os.path.join(MAN, 'header.tex')),
+            rel(md), '-o', rel(os.path.join(OUT, 'pli370.pdf'))])
+        if r.returncode: sys.exit('manual: pandoc (pdf, in the container) failed')
+        print('manual: out/manual/pli370.pdf')
+
+
+def main():
+    a = sys.argv[1:]
+    if not a: sys.exit(__doc__)
+    if a[0] == 'check':
+        sys.exit(0 if check() else 1)
+    if a[0] == 'build':
+        build(a[1] if len(a) > 1 else 'all')
+        return
+    sys.exit(__doc__)
+
+
+if __name__ == '__main__':
+    main()

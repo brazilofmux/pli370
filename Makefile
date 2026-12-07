@@ -5,7 +5,9 @@
 #                     cc370 (mvslovers' cc370 and libc370)
 #   make test         the host checks: runtime/plirt.c is what port.py
 #                     makes of ref/slow32/libpli.c; tests/refuse refused;
-#                     the listing (tests/listing.sh)
+#                     the listing (tests/listing.sh); the manual's
+#                     examples (tools/manual.py check)
+#   make manual       the reference manual, out/manual/pli370.{html,pdf}
 #   make check-asm    every test program compiles to the assembler
 #                     tests/asm.sha256 names (CI, on each platform)
 #   make asm          rewrite tests/asm.sha256 after a deliberate change
@@ -108,6 +110,12 @@ test: out/pli
 	  cmp runtime/plirt.c out/plirt.c.check && echo "port: runtime/plirt.c is port.py's"
 	@bash tests/refuse.sh
 	@bash tests/listing.sh
+	@python3 -I tools/manual.py check
+
+# The reference manual, docs/manual: out/manual/pli370.html by pandoc,
+# pli370.pdf by pandoc and xelatex in a container (tools/manual.py)
+manual:
+	python3 -I tools/manual.py build
 
 # The compiler on MVS: the same C by cc370, at -Os -- at -O1 its
 # assembler passes as370's 131,071 statements, and the symbols defined
@@ -148,4 +156,4 @@ out/pli-guest: $(SRC)
 s370-test: out/pli runtime
 	@sh tests/run370.sh
 
-.PHONY: all runtime test check-asm asm s370-test mvs zip
+.PHONY: all runtime test check-asm asm s370-test mvs zip manual

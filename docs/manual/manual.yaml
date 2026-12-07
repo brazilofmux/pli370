@@ -1,0 +1,8 @@
+# The PLI370 reference manual: its title block and its chapters, in
+# order (tools/manual.py reads this; `make manual` builds the book).
+title: "PLI370 Language Reference"
+subtitle: "PL/I for MVS 3.8j"
+status: "Alpha: not feature complete"
+chapters:
+  - 00-preface.md
+  - 01-differences.md

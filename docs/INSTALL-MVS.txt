@@ -363,13 +363,14 @@ with that abend.
 8.  Beyond Subset G
 -------------------
 
-PLI370 takes some of IBM's spellings of what Subset G already has:
-*PROCESS and %PROCESS lines (ignored), DO FOREVER (G's DO LOOP), PUT
-(list) and GET (list) (LIST understood), A, B = e; (one assignment a
-target) and ITERATE [label] (to the group's END).  PARM='--strict' on
-the PLI step refuses them all, each with the standard's reason.  The
-preprocessor's %REPLACE name BY constant; is taken too, as PL/I-80's
-and IBM's spelling of G's DEFINE CONSTANT.  What would be a feature
-rather than a spelling -- conditions G does not have (SUBSCRIPTRANGE
-and the like), PUT and GET DATA, a DO with several specifications --
-is refused by name.
+PLI370 takes much of IBM's PL/I (F) and Optimizer language that
+Subset G leaves out: the preprocessor, DEFAULT, GENERIC, implicit
+declaration, the checkout conditions, PUT and GET DATA, CONTROLLED,
+LIKE, BY NAME, the ENTRY statement, EVENT and WAIT, PLIRETC, ENTRY
+OPTIONS(ASSEMBLER), and IBM's spellings such as *PROCESS, DO FOREVER
+and PUT (list).  PARM='--strict' on the PLI step refuses them all,
+each with the standard's reason.  What PL/I (F) has that PLI370
+refuses -- COMPLEX, multitasking, DISPLAY, LOCATE, the CHECK
+condition, among others -- and where the two compilers give different
+answers for the same program are in the reference manual,
+docs/manual, chapter 1.

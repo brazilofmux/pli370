@@ -172,3 +172,24 @@ side's, `s370/select.py`'s `pl_parm_margins`, not pli's; first asked
 of pli by mistake, PREFIX(c,...) is done the same way here:
 `pl_parm_prefix` hands the list to pli's own `set_prefix`.  Nothing
 asked of pli.
+
+## PL/I (F)'s that pli lacks, found writing the manual (2026-12-06)
+
+Probed with small programs for `docs/manual/01-differences.md`; for
+pli to weigh, nothing asked yet:
+
+- ONCHAR, ANY and ALL, PL/I (F)'s built-ins (GC28-8201-4 Section G),
+  are not built-ins in pli.  Used with arguments, each becomes an
+  implicitly declared EXTERNAL ENTRY RETURNS(FLOAT DECIMAL(6)), with
+  the implicit-declaration warning, and the link step then finds it
+  unresolved.  ONCHAR is the pair of ONSOURCE in a CONVERSION ON-unit
+  (and a pseudo-variable); ANY and ALL take a bit-string array.
+- PL/I (F)'s own GENERIC form, `GENERIC(E1 ENTRY(FIXED), E2
+  ENTRY(FLOAT))`, is refused ("a GENERIC member is name
+  WHEN(descriptors)"); only the Optimizer's WHEN form is taken.
+- impl.md, G 1.5.2's Conditions list, says "pli370 raises both"
+  (decimal and binary FIXEDOVERFLOW) "from S/370's fixed-point and
+  decimal overflow interrupts".  pli370 masks both
+  (`runtime/plispie.asm`): decimal overflow is found by the ZAP's
+  condition code, and a FIXED BINARY result past 31 bits wraps, as
+  INSTALL-MVS.txt section 6 says.  The sentence is pli's to correct.

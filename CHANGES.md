@@ -6,6 +6,46 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
+## 2026-12-07
+
+PL/I (F)'s language, asked for while the reference manual was
+written: structures laid out and placed as F lays them out, F's
+built-ins, array expressions, and more of the CBT tape's programs
+compile.  The run time (PLIRT) changed: reinstall it with the
+compiler.  The manual is attached to the release
+(`pli370-manual.pdf`; `make manual` builds it from `docs/manual`).
+
+- **Structures as PL/I (F) maps them,** by IBM's structure-mapping
+  algorithm, held to F's own runs on TK5: members packed with the
+  least padding, the structure shifted within its doubleword, an
+  UNALIGNED structure's members to the byte and its bit strings to the
+  bit.  `1 S, 2 C CHAR(1), 2 W FIXED BIN(31)` puts W at offset 1, as
+  F does; it was 4.  And each structure is placed in storage where F
+  places it, so every member is on its own boundary: an EVENT in a
+  structure is a fullword MVS can POST.  **Records and BASED overlays
+  written for the old layout change:** a structure whose members
+  already fell on their boundaries is laid out as before.  A VARYING
+  member still keeps its length before its characters (the manual's
+  section 1.2).
+- **F's built-ins:** ONCHAR (also a pseudo-variable), ANY, ALL,
+  PRECISION, and MAX and MIN of any number of arguments.  F's
+  built-ins still not taken -- ONLOC, the tasking ones, COMPLEX's --
+  are refused by name, where they became an EXTERNAL ENTRY the link
+  step could not find.
+- **Array expressions and cross-sections,** `A = B * 2 - 1`,
+  `A = A / A(1)`, `M(I, *) = V`, in assignments, PUT and GET.
+- **A structure assigned a scalar,** `S = 0`; **binary constants with
+  a fraction or exponent,** `1.1B`, `101E3B` (40); **EXIT**; **F's
+  GENERIC form,** `GENERIC(E1 ENTRY(...), ...)`.
+- For the CBT tape: REFER naming a qualified member; a complete
+  qualification names its member where partial ones are ambiguous;
+  FILE implied by the other file attributes (`DCL F RECORD
+  SEQUENTIAL KEYED`).
+- A nonvarying argument to a `CHARACTER(*) VARYING` parameter is
+  passed as a VARYING dummy; it was passed as its characters.
+
+`--strict` refuses all of these that Subset G does not have.
+
 ## 2026-12-06
 
 Requests from the first user's weekend with PLI370 (issues #1, #2 and

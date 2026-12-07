@@ -29,8 +29,10 @@ development reaches an end point and use, not its own tests, is what
 turns up the bugs, take it as alpha.  Reports of what breaks are the
 most useful thing a user can send.
 
-**Last released 2026-12-06** (`CHANGES.md`): the compiler and its run time
-for MVS 3.8j, on tape and as XMITs, with PLICLG and PLICC; IBM's return
+**Last released 2026-12-07** (`CHANGES.md`): the compiler and its run time
+for MVS 3.8j, on tape and as XMITs, with PLICLG and PLICC, and a
+language reference manual; structures laid out as PL/I (F) lays them
+out, F's built-ins and array expressions; IBM's return
 codes, PL/I (F)'s options from PARM, and F's listing on SYSPRINT, with
 ATR, XREF and LIST; record files
 on MVS's own data sets -- sequential, ISAM, BDAM as REGIONAL(1), and

@@ -17,3 +17,4 @@ chapters:
   - 10-record.md
   - 11-assembler.md
   - 12-builtins.md
+  - 13-preprocessor.md

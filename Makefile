@@ -137,12 +137,7 @@ out/mvs/PLIRT.upd: out/pli runtime tools/mkrtlib.py tools/xmitpds.py
 
 out/mvs/PLI370.xmit: $(SRC)
 	@mkdir -p out/mvs
-	$(MVSCLOCK) cc370 -Os -w -DPLI_TARGET_S370 -I s370 -I backend -S -o out/mvs/pli.raw.s src/pli.c
-	# cc370 numbers its page labels across the file, @@PGE, @@PGT and
-	# @@FEN and the number: past 999 pages or functions (pli.c has
-	# more) the name is longer than MVS's 8.  Shorter prefixes, @@E,
-	# @@T and @@N, which cc370 does not use, leave room to 99999.
-	sed -E 's/@@PGE([0-9])/@@E\1/g; s/@@PGT([0-9])/@@T\1/g; s/@@FEN([0-9])/@@N\1/g' out/mvs/pli.raw.s > out/mvs/pli.s
+	$(MVSCLOCK) cc370 -Os -w -DPLI_TARGET_S370 -I s370 -I backend -S -o out/mvs/pli.s src/pli.c
 	$(MVSCLOCK) as370 -o out/mvs/pli.o out/mvs/pli.s > out/mvs/pli.lst
 	cd out/mvs && $(MVSCLOCK) cc370 -o PLI370 pli.o -Wl,--sparse-text -flinker-output=xmit
 

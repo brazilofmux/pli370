@@ -23,7 +23,9 @@ lists them.  An example is a fenced code block whose first class is
     ```{.pli .compile .run} also run on MVS by `run`: the code block
                             after it, ```{.output}```, is what SYSPRINT
                             must hold, its blank lines before the first
-                            line of print and trailing blanks aside
+                            line of print and trailing blanks aside;
+                            a ```{.input}``` block between them is the
+                            program's SYSIN
 
 `margins="2,72"` compiles a card-image example as PLI370 on MVS reads
 SYSIN.  `check` also holds every line of a code block to 72 columns.
@@ -93,6 +95,7 @@ def examples(path):
         yield line, classes[1:], attrs, m.group(2)
 
 
+INPUT = re.compile(r'\s*```\{\.input\}[ \t]*\n(.*?)^```[ \t]*$', re.M | re.S)
 OUTPUT = re.compile(r'\s*```\{\.output\}[ \t]*\n(.*?)^```[ \t]*$', re.M | re.S)
 
 
@@ -107,16 +110,18 @@ def runs():
             if not classes or classes[0] != 'pli' or 'run' not in classes:
                 continue
             line = text.count('\n', 0, m.start()) + 1
-            o = OUTPUT.match(text, m.end())
+            inp = INPUT.match(text, m.end())
+            o = OUTPUT.match(text, inp.end() if inp else m.end())
             if not o:
-                yield None, f'{ch}:{line}', None, None
+                yield None, f'{ch}:{line}', None, None, None
                 continue
             src = m.group(2)
             if 'stmts' in classes:
                 src = 'EX: PROCEDURE OPTIONS(MAIN);\n' + src + 'END EX;\n'
             name = 'M' + ch[:2] + chr(ord('A') + k)
             k += 1
-            yield name, f'{ch}:{line}', src, o.group(1).rstrip('\n').split('\n')
+            yield (name, f'{ch}:{line}', src, o.group(1).rstrip('\n').split('\n'),
+                   inp.group(1) if inp else None)
 
 
 def run():
@@ -125,14 +130,18 @@ def run():
     d = os.path.join(OUT, 'run')
     os.makedirs(d, exist_ok=True)
     todo, bad = [], 0
-    for name, where, src, want in runs():
+    for name, where, src, want, inp in runs():
         if name is None:
             print(f'FAIL {where}: a .run example with no {{.output}} block after it')
             bad += 1
             continue
         p = os.path.join(d, name + '.pli')
         open(p, 'w', encoding='utf-8').write(src)
-        todo.append((name, where, p, want))
+        arg = p
+        if inp is not None:
+            open(os.path.join(d, name + '.in'), 'w', encoding='utf-8').write(inp)
+            arg = p + ':' + os.path.join(d, name + '.in')
+        todo.append((name, where, arg, want))
     if todo:
         res = os.path.join(d, 'res')
         # A job holds 255 steps and run370 takes about ten a program:

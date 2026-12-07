@@ -257,7 +257,7 @@ program that uses them needs changes before PLI370 compiles it.
 | A negative scale factor, `FIXED DECIMAL(7,-2)` | refused |
 | Binary constants with a fraction or exponent, `1.1B` | refused |
 | The EXIT statement | refused: STOP ends the program |
-| The built-ins ONCHAR, ANY and ALL | not yet: the name becomes an undeclared EXTERNAL ENTRY, with a warning |
+| The built-ins ONCHAR, ONLOC, ANY and ALL | not yet: the name becomes an undeclared EXTERNAL ENTRY, with a warning |
 | PLIDUMP, PLICKPT, the PLISRT sort entries | not in PLIRT: the link step finds them unresolved |
 
 For example:

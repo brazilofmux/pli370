@@ -248,3 +248,9 @@ overlay -- Bob's SPLBLK case, tests/refuse/defredef -- is refused only
 when the variable is referenced: declared and never used, it compiles
 without a word.  Harmless, but the message says it comes "at the
 DECLARE".
+
+## ONLOC (2026-12-06, for chapter 8)
+
+PL/I (F)'s ONLOC, the name of the entry in which the condition was
+raised, is not a built-in in pli: like ONCHAR, it becomes an
+implicitly declared EXTERNAL ENTRY with a warning.

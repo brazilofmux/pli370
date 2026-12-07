@@ -1,0 +1,300 @@
+# Record input and output
+
+Record I/O moves whole records between a file and a variable, with no
+conversion: READ, WRITE, REWRITE and DELETE.  On MVS a record file is
+a data set reached through the system's own access methods, so
+PLI370 programs read and write the same data sets as PL/I (F)'s,
+COBOL's and assembler's.  This chapter covers the statements, then
+each kind of data set.
+
+## Record files
+
+A record file is declared FILE RECORD, with attributes that say how
+it is used:
+
+| Attribute | Meaning |
+|---|---|
+| `INPUT`, `OUTPUT`, `UPDATE` | read, write, or read and rewrite |
+| `SEQUENTIAL` | records in order (the default) |
+| `DIRECT` | records by key, in any order |
+| `KEYED` | records have keys: KEY, KEYFROM and KEYTO may be used |
+| `ENVIRONMENT(...)` | PL/I (F)'s options: CONSECUTIVE, INDEXED, REGIONAL(1), F(n), V(n), and the like are accepted and ignored |
+
+INPUT, OUTPUT, UPDATE, SEQUENTIAL and DIRECT may be given on OPEN
+instead, so one file can be loaded and then read in one run.  As in
+PL/I (F), the DD decides what the data set is: a program declared
+`ENVIRONMENT(INDEXED)` reads ISAM or VSAM depending on its DD.
+
+The statements:
+
+| Statement | Does |
+|---|---|
+| `READ FILE(f) INTO(v);` | the next record into v |
+| `READ FILE(f) INTO(v) KEY(k);` | the record with key k |
+| `READ FILE(f) SET(p);` | the next record, in a buffer p points to |
+| `READ FILE(f) INTO(v) KEYTO(k);` | the next record, and its key into k |
+| `WRITE FILE(f) FROM(v);` | v as a new record |
+| `WRITE FILE(f) FROM(v) KEYFROM(k);` | v as a new record with key k |
+| `REWRITE FILE(f) FROM(v);` | v over the record last read |
+| `REWRITE FILE(f) FROM(v) KEY(k);` | v over the record with key k |
+| `DELETE FILE(f) KEY(k);` | the record with key k, or the one last read |
+
+PL/I (F)'s LOCATE statement and its EVENT and IGNORE options are not
+taken (section 1.6).
+
+A record is its variable's storage, byte for byte.  A structure's
+layout therefore matters when the data set is shared with other
+programs (section 1.2).  A `CHARACTER(n) VARYING` variable that is not
+in a structure or array is a record of its current characters, as in
+PL/I (F): WRITE writes them, and READ INTO sets its length to the
+record's.
+
+## Sequential data sets
+
+A RECORD file that is not KEYED is the DD's data set read and written
+sequentially through QSAM, PL/I (F)'s CONSECUTIVE.  It can be any data
+set another program wrote, cards in the job stream among them.  The
+DCB is the DD's, or the data set's label's.  A new data set whose DD
+gives none is RECFM=VB, LRECL=136, BLKSIZE=32760.
+
+| RECFM | A record is |
+|---|---|
+| F, FB | LRECL bytes |
+| V, VB | its data, without its RDW: up to LRECL-4 bytes |
+| U | its block |
+
+READ INTO a variable whose size differs from the record raises RECORD,
+ONCODE 21 when the variable is smaller and 22 when it is larger, and
+leaves the variable as it was.  WRITE of a variable that does not fit
+an F record pads it with blanks, or cuts it, and raises RECORD with
+the same codes.
+
+```{.pli .compile .run dd="CARDS RECFM=FB,LRECL=80,BLKSIZE=800"}
+SEQ: PROCEDURE OPTIONS(MAIN);
+   DECLARE CARDS FILE RECORD,
+           1 CARD,
+             2 NAME   CHARACTER(10),
+             2 AMOUNT PICTURE '99999V99',
+             2 REST   CHARACTER(63),
+           SHORT CHARACTER(40) INITIAL(''),
+           MORE BIT(1) INITIAL('1'B);
+   ON ENDFILE(CARDS) MORE = '0'B;
+   ON RECORD(CARDS) PUT SKIP LIST('RECORD, ONCODE', ONCODE());
+   OPEN FILE(CARDS) OUTPUT;
+   REST = '';
+   NAME = 'SMITH'; AMOUNT = 125.50;
+   WRITE FILE(CARDS) FROM(CARD);
+   NAME = 'JONES'; AMOUNT = 42;
+   WRITE FILE(CARDS) FROM(CARD);
+   CLOSE FILE(CARDS);
+   OPEN FILE(CARDS) INPUT;
+   READ FILE(CARDS) INTO(CARD);
+   DO WHILE(MORE);
+      PUT SKIP LIST(NAME, AMOUNT);
+      READ FILE(CARDS) INTO(CARD);
+   END;
+   CLOSE FILE(CARDS);
+   OPEN FILE(CARDS) INPUT;
+   READ FILE(CARDS) INTO(SHORT);
+   PUT SKIP LIST('SHORT IS UNCHANGED:', SHORT = '');
+END SEQ;
+```
+
+```{.output}
+SMITH                   0012550
+JONES                   0004200
+RECORD, ONCODE                      21
+SHORT IS UNCHANGED:     '1'B
+```
+
+AMOUNT, a picture, is printed as its characters: `0012550`, the V
+marking the point without printing one.  The 80-byte record does not
+fit SHORT, so the READ raises RECORD and leaves SHORT as it was.
+
+The DD in PLICLG's GO step for a data set the program creates:
+
+```
+//GO.CARDS DD DSN=HERC01.AMOUNTS,DISP=(NEW,CATLG),UNIT=SYSDA,
+//            SPACE=(TRK,(5,5)),DCB=(RECFM=FB,LRECL=80,BLKSIZE=800)
+```
+
+A SEQUENTIAL UPDATE file is read whole at OPEN and written back at
+CLOSE, so give its DD `DISP=OLD`, not MOD.  SYSIN declared `FILE
+RECORD INPUT` reads the job's cards as 80-byte records.
+
+## Indexed data sets (ISAM)
+
+A KEYED file whose DD is an indexed data set, DSORG=IS, is that data
+set, through QISAM and BISAM: PL/I (F)'s INDEXED organization.  The
+records are F or FB.
+
+| Opened | Does |
+|---|---|
+| SEQUENTIAL OUTPUT | loads the data set: WRITE with KEYFROM, keys ascending |
+| SEQUENTIAL INPUT | reads it in key order; READ with KEY starts at a key |
+| SEQUENTIAL UPDATE | as INPUT, with REWRITE and DELETE of the record read |
+| DIRECT INPUT, DIRECT UPDATE | READ, WRITE, REWRITE and DELETE by key |
+
+A key is padded with blanks or cut to KEYLEN.  When the records are
+blocked, the key is part of the record, at RKP, and KEYFROM must agree
+with it; unblocked (RKP=0), the key is kept apart from the data.
+DELETE needs OPTCD=L: it puts X'FF' in the record's first byte, so
+keep that byte for it.  KEY's ONCODEs are PL/I (F)'s:
+
+| ONCODE | KEY was raised because |
+|---|---|
+| 51 | no record has the key (a deleted one included) |
+| 52 | a record has the key already |
+| 53 | a load out of key order |
+| 55 | KEYFROM does not match the key in a blocked record |
+| 57 | no space for the record |
+
+```{.pli .compile .run dd="KD DSORG=IS,RECFM=F,LRECL=12,BLKSIZE=12,KEYLEN=4,RKP=0,OPTCD=L,CYLOFL=1"}
+INDEX: PROCEDURE OPTIONS(MAIN);
+   DECLARE KD FILE RECORD KEYED ENVIRONMENT(INDEXED),
+           1 R,
+             2 ID   FIXED BINARY(31),
+             2 NAME CHARACTER(8),
+           K CHARACTER(4),
+           MORE BIT(1);
+   ON KEY(KD) PUT SKIP LIST('KEY [' || ONKEY() || '] ONCODE',
+                            ONCODE());
+   OPEN FILE(KD) SEQUENTIAL OUTPUT;
+   ID = 1; NAME = 'FIRST';
+   WRITE FILE(KD) FROM(R) KEYFROM('AAAA');
+   ID = 2; NAME = 'SECOND';
+   WRITE FILE(KD) FROM(R) KEYFROM('MMMM');
+   ID = 3; NAME = 'THIRD';
+   WRITE FILE(KD) FROM(R) KEYFROM('GGGG');
+   CLOSE FILE(KD);
+   OPEN FILE(KD) DIRECT UPDATE;
+   ID = 4; NAME = 'FOURTH';
+   WRITE FILE(KD) FROM(R) KEYFROM('GGGG');
+   READ FILE(KD) INTO(R) KEY('MMMM');
+   NAME = 'CHANGED';
+   REWRITE FILE(KD) FROM(R) KEY('MMMM');
+   DELETE FILE(KD) KEY('AAAA');
+   CLOSE FILE(KD);
+   MORE = '1'B;
+   ON ENDFILE(KD) MORE = '0'B;
+   OPEN FILE(KD) SEQUENTIAL INPUT;
+   READ FILE(KD) INTO(R) KEYTO(K);
+   DO WHILE(MORE);
+      PUT SKIP LIST(K, ID, NAME);
+      READ FILE(KD) INTO(R) KEYTO(K);
+   END;
+   CLOSE FILE(KD);
+END INDEX;
+```
+
+```{.output}
+KEY [GGGG] ONCODE                   53
+GGGG                                 4          FOURTH
+MMMM                                 2          CHANGED
+```
+
+The load's third WRITE is out of key order, so KEY 53 is raised and
+GGGG is not loaded.  The DIRECT WRITE of GGGG then adds it, the
+REWRITE changes MMMM, and the DELETE removes AAAA, which the
+sequential read no longer finds.
+
+A new indexed data set is allocated as for PL/I (F):
+
+```
+//GO.KD    DD DSN=&&KD(PRIME),DISP=(NEW,PASS),UNIT=SYSDA,
+//            SPACE=(CYL,1),DCB=(DSORG=IS,RECFM=FB,LRECL=80,
+//            BLKSIZE=800,KEYLEN=8,RKP=1,OPTCD=L,CYLOFL=1)
+```
+
+An existing one needs only DSN and DISP.
+
+## Direct data sets: REGIONAL(1)
+
+A KEYED file whose DD is a direct data set, DSORG=DA with RECFM=F, is
+PL/I (F)'s REGIONAL(1), through BSAM and BDAM.  Each record is a
+region, numbered from 0, and a key is the region's number as
+characters: `KEYFROM('12')`, blanks around the digits allowed.  KEYTO
+gives the number as eight characters, right-aligned.
+
+SEQUENTIAL OUTPUT creates the data set, keys ascending; the regions it
+skips, and the rest of the space, become dummy records, X'FF' in their
+first byte.  DIRECT OUTPUT makes it all dummies at OPEN.  A READ
+returns a dummy like any other record; WRITE and REWRITE write the
+region whatever it held, and DELETE makes it a dummy.  A record is
+padded with blanks or cut to the block size, without RECORD.
+
+| ONCODE | KEY was raised because |
+|---|---|
+| 53 | SEQUENTIAL OUTPUT: a key not after the last |
+| 54 | the key is not a number |
+| 55 | the key is null |
+| 56 | the region is past the data set's space |
+
+```{.pli .compile .run dd="RG DSORG=DA,RECFM=F,LRECL=10,BLKSIZE=10"}
+REGION: PROCEDURE OPTIONS(MAIN);
+   DECLARE RG FILE RECORD KEYED ENVIRONMENT(REGIONAL(1)),
+           REC CHARACTER(10),
+           K CHARACTER(8);
+   OPEN FILE(RG) DIRECT OUTPUT;
+   REC = 'SEVEN';
+   WRITE FILE(RG) FROM(REC) KEYFROM('7');
+   REC = 'TWO';
+   WRITE FILE(RG) FROM(REC) KEYFROM(' 2 ');
+   CLOSE FILE(RG);
+   OPEN FILE(RG) DIRECT INPUT;
+   READ FILE(RG) INTO(REC) KEY('7');
+   PUT SKIP LIST(REC);
+   READ FILE(RG) INTO(REC) KEY('3');
+   PUT SKIP LIST('REGION 3 IS A DUMMY:', UNSPEC(SUBSTR(REC, 1, 1)));
+   CLOSE FILE(RG);
+END REGION;
+```
+
+```{.output}
+SEVEN
+REGION 3 IS A DUMMY:    '11111111'B
+```
+
+A new direct data set, as for PL/I (F):
+
+```
+//GO.RG    DD DSN=&&RG,DISP=(NEW,PASS),UNIT=SYSDA,
+//            SPACE=(TRK,10),DCB=(DSORG=DA,RECFM=F,BLKSIZE=80)
+```
+
+## VSAM
+
+A RECORD file whose DD is a VSAM cluster is that cluster.  PL/I (F)
+never had VSAM; PLI370 gives each kind of cluster the behaviour of the
+organization it resembles:
+
+| Cluster | Is used as | Key |
+|---|---|---|
+| KSDS | an INDEXED file: load, scan, READ KEY, and by key READ, WRITE, REWRITE, DELETE | the cluster's key, as characters |
+| RRDS | a REGIONAL(1) file | the record's number, from 1 |
+| ESDS | a sequential file | none |
+
+KEY's ONCODEs are the same as ISAM's and REGIONAL(1)'s: 51 for a key
+not found, 52 for a duplicate, 56 for an RRDS record number past the
+cluster's space, and 57 for a KSDS with no room.  OUTPUT empties a
+REUSE cluster first.
+
+A KSDS whose DD has `AMP=('RECFM=F')` or `AMP=('RECFM=FB')` goes
+instead through ISAM's macros, which OPEN hands to MVS's ISAM
+Interface Program, exactly as a PL/I (F) INDEXED program on VSAM did.
+So an INDEXED program moves from ISAM to VSAM by changing its DD alone:
+
+```
+//GO.KD    DD DSN=HERC01.CUSTOMER.KSDS,DISP=OLD,AMP=('RECFM=FB')
+```
+
+The cluster is defined beforehand with IDCAMS, as for any VSAM
+program.
+
+## Other keyed data sets
+
+A KEYED file on any other data set, such as a sequential one, is
+PLI370's own form: each record's key and data with their lengths, as
+a stream of bytes, held in storage while the file is open.  It is for
+data PLI370 programs share among themselves.  Give its DD
+`RECFM=VB,LRECL=255,BLKSIZE=3120` or the like.

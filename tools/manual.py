@@ -25,7 +25,9 @@ lists them.  An example is a fenced code block whose first class is
                             must hold, its blank lines before the first
                             line of print and trailing blanks aside;
                             a ```{.input}``` block between them is the
-                            program's SYSIN
+                            program's SYSIN; dd="NAME DCB;..." gives its
+                            GO step scratch data sets (run370's NAME.dd
+                            lines, ; between them)
 
 `margins="2,72"` compiles a card-image example as PLI370 on MVS reads
 SYSIN.  `check` also holds every line of a code block to 72 columns.
@@ -113,15 +115,16 @@ def runs():
             inp = INPUT.match(text, m.end())
             o = OUTPUT.match(text, inp.end() if inp else m.end())
             if not o:
-                yield None, f'{ch}:{line}', None, None, None
+                yield None, f'{ch}:{line}', None, None, None, None
                 continue
             src = m.group(2)
             if 'stmts' in classes:
                 src = 'EX: PROCEDURE OPTIONS(MAIN);\n' + src + 'END EX;\n'
             name = 'M' + ch[:2] + chr(ord('A') + k)
             k += 1
+            dd = re.search(r'dd="([^"]*)"', m.group(1))
             yield (name, f'{ch}:{line}', src, o.group(1).rstrip('\n').split('\n'),
-                   inp.group(1) if inp else None)
+                   inp.group(1) if inp else None, dd.group(1) if dd else None)
 
 
 def run():
@@ -130,13 +133,18 @@ def run():
     d = os.path.join(OUT, 'run')
     os.makedirs(d, exist_ok=True)
     todo, bad = [], 0
-    for name, where, src, want, inp in runs():
+    for name, where, src, want, inp, dd in runs():
         if name is None:
             print(f'FAIL {where}: a .run example with no {{.output}} block after it')
             bad += 1
             continue
         p = os.path.join(d, name + '.pli')
         open(p, 'w', encoding='utf-8').write(src)
+        ddf = os.path.join(d, name + '.dd')
+        if dd:
+            open(ddf, 'w', encoding='utf-8').write(''.join(x.strip() + '\n' for x in dd.split(';')))
+        elif os.path.exists(ddf):
+            os.remove(ddf)
         arg = p
         if inp is not None:
             open(os.path.join(d, name + '.in'), 'w', encoding='utf-8').write(inp)

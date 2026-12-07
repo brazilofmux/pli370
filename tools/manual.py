@@ -135,10 +135,13 @@ def run():
         todo.append((name, where, p, want))
     if todo:
         res = os.path.join(d, 'res')
-        r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'run370.py'),
-                            '--out', res] + [t[2] for t in todo])
-        if r.returncode:
-            print(f'manual: run370 ended with {r.returncode}')
+        # A job holds 255 steps and run370 takes about ten a program:
+        # twenty programs a job
+        for i in range(0, len(todo), 20):
+            r = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'run370.py'),
+                                '--out', res] + [t[2] for t in todo[i:i + 20]])
+            if r.returncode:
+                print(f'manual: run370 ended with {r.returncode}')
         for name, where, p, want in todo:
             try:
                 got = open(os.path.join(res, name + '.out'), encoding='utf-8').read().split('\n')

@@ -6,6 +6,24 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
+## 2026-12-07.1
+
+More of PL/I (F)'s array and structure assignment, the same day,
+found by pli's random test programs run under F on TK5.  The run
+time (PLIRT) is unchanged; only the compiler needs reinstalling.
+
+- **Built-ins of arrays:** a string, arithmetic or mathematical
+  built-in given an array applies to each element, `B = MOD(A, 7)`;
+  SUM and PROD take an array expression, `SUM(A * 2)`.
+- **A structure assigned another of the same structuring,** its
+  members of other types, each converted; **an array assigned an
+  array of other attributes,** element by element.  Both are IBM's;
+  `--strict` keeps G's rule.
+- One difference stays, the standard's (G 7.6.3): an array assigned
+  an expression with no array in it, `D = D(1) * 10 + 1`, gets the
+  value computed once; PL/I (F) computes it again for each element.
+  The manual's section 1.3.5.
+
 ## 2026-12-07
 
 PL/I (F)'s language, asked for while the reference manual was

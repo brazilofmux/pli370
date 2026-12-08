@@ -280,6 +280,8 @@ struct pli_recds {
 /* the external names (backend/s370_rtnames.h) */
 extern struct pli_file pli_sysprint __asm__("PLISYSPR");
 extern struct pli_file pli_sysin __asm__("PLISYSIN");
+struct pli_file;
+struct pli_sort;
 struct pli_file *pli_file_ref(void **slot, const char *name, int attrs) __asm__("PLIFREF");
 struct pli_file *pli_file_std(struct pli_file *f, int attrs) __asm__("PLIFSTD");
 void pli_open(struct pli_file *f, int attrs, const char *title, int tlen, int ls, int ps, int line) __asm__("PLIOPEN");
@@ -420,6 +422,15 @@ int pli_pic_len(const char *ps, int n, int line) __asm__("PLIPICL");
 void pli_edit_dec(char *dst, const char *ps, int n, const unsigned char *a, int ad, int line) __asm__("PLIEDDEC");
 void pli_edit_dbl(char *dst, const char *ps, int n, double v, int line) __asm__("PLIEDDBL");
 void pli_edit_char(char *dst, const char *ps, int n, const char *s, int sn, int line) __asm__("PLIEDCHR");
+struct pli_sort *pli_sort_open(const char *s, int sn, const char *r, int rn, const char *p, int pn, int kind, int line) __asm__("PLISOOPN");
+int pli_sort_more(struct pli_sort *h) __asm__("PLISOMOR");
+void pli_sort_put(struct pli_sort *h, const char *b, int n) __asm__("PLISOPUT");
+void pli_sort_run(struct pli_sort *h) __asm__("PLISORUN");
+int pli_sort_next(struct pli_sort *h) __asm__("PLISONXT");
+char *pli_sort_rec(struct pli_sort *h) __asm__("PLISOREC");
+int pli_sort_len(struct pli_sort *h) __asm__("PLISOLEN");
+void pli_sort_got(struct pli_sort *h) __asm__("PLISOGOT");
+int pli_sort_close(struct pli_sort *h) __asm__("PLISOCLS");
 void pli_rec_begin(struct pli_file *f, int which, int line) __asm__("PLIRBEG");
 int pli_read(struct pli_file *f, const char *k, int kn, int haskey, int line) __asm__("PLIREAD");
 void pli_read_into(struct pli_file *f, void *dst, int n, int line) __asm__("PLIRINTO");
@@ -3214,7 +3225,14 @@ void pli_area_copy(int *d, const int *s, int line) {
 }
 
 void pli_select_error(int line) { raise_error("no WHEN of the SELECT applies and it has no OTHERWISE", line); }
-void pli_no_return(int line) { raise_error("the END of a function procedure was reached", line); }
+static int pli_sort_e15_end(void);
+
+void pli_no_return(int line) {
+    /* an E15 exit that has said there are no more records may end so,
+     * as PL/I (F)'s own example does: what it returns is not used */
+    if (pli_sort_e15_end()) return;
+    raise_error("the END of a function procedure was reached", line);
+}
 
 /* --- EDIT-directed I/O (G 8.8.1.5, 8.8.2.5) ---
  *
@@ -4246,6 +4264,530 @@ static int get_n(FILE *fp, int nb, int *v) {
 static void put_n(FILE *fp, int v, int nb) {
     int i;
     for (i = nb - 1; i >= 0; i--) putc((v >> (8 * i)) & 255, fp);
+}
+
+/* --- the sort interface (PL/I (F)'s IHESRTA-D, GC28-6594 Chapter 14;
+ * IBM's later PLISRTA-D) -------------------------------------------
+ *
+ * The SORT and RECORD statements are read here, and the records sorted
+ * here, as OS/360 Sort/Merge would sort them: SORTIN and SORTOUT are
+ * data sets as a RECORD file's (dataset_path), E15 and E35 the PL/I
+ * procedures the compiler calls around pli_sort_put and pli_sort_next.
+ * The exits' return code is the program's own (PLIRETC, IHESARC), 0 as
+ * each exit is called: E15's 12 inserts the record it returns and
+ * anything else ends the input, E35's 8 stops the records it is
+ * passed, as F has them; 16 from either ends the sort
+ * with return code 16, as IBM's later compilers have it (F's
+ * Sort/Merge passes over 16).  The order of records with equal keys is
+ * the order they came in (EQUALS); CH compares the machine's character
+ * codes, FI and FL the machine's integers and floats. */
+
+#define SORT_FLD 64
+
+struct pli_sort {
+    int kind;                   /* 1-4: A, B, C, D */
+    int bad;                    /* the sort failed: return code 16 */
+    int stop;                   /* no more records: E15's end, E35's 8 */
+    int nf;
+    struct { int bit; int nbits; char fmt[3]; int desc; } f[SORT_FLD];
+    int copy;                   /* FIELDS=COPY */
+    long skip;                  /* SKIPREC */
+    long size;                  /* SIZE or FILSZ, exact; -1 none */
+    int vfmt;                   /* RECORD TYPE=V */
+    int l1;                     /* LENGTH's first: the record's (F) or maximum (V) */
+    char in[9];                 /* SORTIN and SORTOUT, as the prefix makes them */
+    char out[9];
+    char **rec;
+    int *len;
+    int n;
+    int cap;
+    int *ord;
+    int at;
+    int line;
+};
+
+static struct pli_sort *sort_e15;   /* the sort whose E15 is running */
+
+static void sort_fail(struct pli_sort *h, const char *why) {
+    if (!h->bad) {
+        /* Sort/Merge's message on its SYSOUT; stderr here, on a line
+         * of its own after what SYSPRINT has */
+        fflush(stdout);
+        if (pli_sysprint.col > 0) fputc('\n', stderr);
+        fprintf(stderr, "pli: sort at line %d: %s\n", h->line, why);
+        fflush(stderr);
+    }
+    h->bad = 1;
+    h->stop = 1;
+}
+
+/* a number in a control statement; *s moved past it */
+static long sort_num(const char **s, int *ok) {
+    long v;
+    v = 0;
+    if (!pic_isdigit((unsigned char)**s)) { *ok = 0; return 0; }
+    while (pic_isdigit((unsigned char)**s)) { v = v * 10 + (**s - '0'); (*s)++; }
+    return v;
+}
+
+static int sort_kw(const char **s, const char *kw) {
+    size_t n;
+    n = strlen(kw);
+    if (strncmp(*s, kw, n) != 0) return 0;
+    *s = *s + n;
+    return 1;
+}
+
+/* b[.x] or l[.y]: in bits */
+static long sort_bits(const char **s, int *ok, int *dotted) {
+    long v;
+    v = sort_num(s, ok) * 8;
+    *dotted = 0;
+    if (**s == '.') {
+        long x;
+        (*s)++;
+        x = sort_num(s, ok);
+        if (x > 7) *ok = 0;
+        v = v + x;
+        *dotted = 1;
+    }
+    return v;
+}
+
+static const char *sort_fmts[] = { "CH", "BI", "FI", "PD", "ZD", "FL", NULL };
+
+static int sort_fmt(const char **s, char *out) {
+    int i;
+    for (i = 0; sort_fmts[i]; i++)
+        if (strncmp(*s, sort_fmts[i], 2) == 0) {
+            out[0] = sort_fmts[i][0];
+            out[1] = sort_fmts[i][1];
+            out[2] = 0;
+            *s = *s + 2;
+            return 1;
+        }
+    return 0;
+}
+
+/* ' SORT FIELDS=(b,l,f,s,...)[,FORMAT=f][,SIZE=[E]m][,SKIPREC=z]...' */
+static void sort_parse(struct pli_sort *h, const char *s) {
+    char fmt[3];
+    int ok;
+    int i;
+    fmt[0] = 0;
+    ok = 1;
+    while (*s == ' ') s++;
+    if (!sort_kw(&s, "SORT ")) { sort_fail(h, "the SORT statement does not begin with SORT"); return; }
+    while (*s == ' ') s++;
+    if (!sort_kw(&s, "FIELDS=")) { sort_fail(h, "the SORT statement has no FIELDS"); return; }
+    if (sort_kw(&s, "COPY")) h->copy = 1;
+    else {
+        if (*s++ != '(') { sort_fail(h, "FIELDS is not a list in parentheses"); return; }
+        for (;;) {
+            int db;
+            int dl;
+            if (h->nf == SORT_FLD) { sort_fail(h, "more than 64 control fields"); return; }
+            h->f[h->nf].bit = (int)sort_bits(&s, &ok, &db) - 8;
+            if (*s++ != ',') ok = 0;
+            h->f[h->nf].nbits = (int)sort_bits(&s, &ok, &dl);
+            if (*s++ != ',') ok = 0;
+            h->f[h->nf].fmt[0] = 0;
+            if (sort_fmt(&s, h->f[h->nf].fmt) && *s++ != ',') ok = 0;
+            if (*s == 'A' || *s == 'D') h->f[h->nf].desc = *s++ == 'D';
+            else if (ok && *s != ',' && *s != ')') { sort_fail(h, "a control field type that is not CH, BI, FI, PD, ZD or FL"); return; }
+            else ok = 0;
+            if (!ok || h->f[h->nf].bit < 0 || h->f[h->nf].nbits < 1) { sort_fail(h, "a control field is not b,l,f,s"); return; }
+            if ((db || dl) && strcmp(h->f[h->nf].fmt, "BI") != 0 && h->f[h->nf].fmt[0]) {
+                sort_fail(h, "a control field starts or ends within a byte, and is not BI");
+                return;
+            }
+            h->nf = h->nf + 1;
+            if (*s == ')') { s++; break; }
+            if (*s++ != ',') { sort_fail(h, "FIELDS is not b,l,f,s, ..."); return; }
+        }
+    }
+    while (*s == ',') {
+        s++;
+        if (sort_kw(&s, "FORMAT=")) {
+            if (!sort_fmt(&s, fmt)) { sort_fail(h, "a control field type that is not CH, BI, FI, PD, ZD or FL"); return; }
+        } else if (sort_kw(&s, "SIZE=") || sort_kw(&s, "FILSZ=")) {
+            if (*s == 'E') { s++; sort_num(&s, &ok); }
+            else h->size = sort_num(&s, &ok);
+        } else if (sort_kw(&s, "SKIPREC=")) h->skip = sort_num(&s, &ok);
+        else if (sort_kw(&s, "CKPT") || sort_kw(&s, "CHKPT") || sort_kw(&s, "NOEQUALS") || sort_kw(&s, "EQUALS")) ;
+        else { sort_fail(h, "an option of the SORT statement this sort does not know"); return; }
+        if (!ok) { sort_fail(h, "an option of the SORT statement without its number"); return; }
+    }
+    while (*s == ' ') s++;
+    if (*s) { sort_fail(h, "the SORT statement goes on past its options"); return; }
+    for (i = 0; i < h->nf; i++) {
+        char *f;
+        int nb;
+        f = h->f[i].fmt;
+        if (!f[0]) {
+            if (!fmt[0]) { sort_fail(h, "a control field without a type, and no FORMAT"); return; }
+            strcpy(f, fmt);
+        } else if (fmt[0]) { sort_fail(h, "control field types and FORMAT both"); return; }
+        nb = h->f[i].nbits / 8;
+        if (strcmp(h->f[i].fmt, "BI") != 0 && h->f[i].nbits % 8) { sort_fail(h, "a control field's length is in bytes"); return; }
+        if ((h->f[i].fmt[0] == 'F' && h->f[i].fmt[1] == 'I' && nb > 8) ||
+            (h->f[i].fmt[0] == 'F' && h->f[i].fmt[1] == 'L' && nb != 4 && nb != 8) ||
+            (h->f[i].fmt[0] == 'P' && nb > 16) || (h->f[i].fmt[0] == 'Z' && nb > 32) || nb > 256) {
+            sort_fail(h, "a control field too long for its type");
+            return;
+        }
+    }
+}
+
+/* ' RECORD TYPE=F|V,LENGTH=(l1[,...])' */
+static void sort_record(struct pli_sort *h, const char *s) {
+    int ok;
+    ok = 1;
+    while (*s == ' ') s++;
+    if (!sort_kw(&s, "RECORD ")) { sort_fail(h, "the RECORD statement does not begin with RECORD"); return; }
+    while (*s == ' ') s++;
+    if (!sort_kw(&s, "TYPE=")) { sort_fail(h, "the RECORD statement has no TYPE"); return; }
+    if (*s == 'F' || *s == 'V') h->vfmt = *s++ == 'V';
+    else { sort_fail(h, "a record TYPE that is not F or V"); return; }
+    if (*s == 'B') s++;
+    while (*s == ',') {
+        s++;
+        if (sort_kw(&s, "LENGTH=(")) {
+            if (*s != ',') h->l1 = (int)sort_num(&s, &ok);
+            while (*s && *s != ')') s++;
+            if (*s == ')') s++;
+        } else { sort_fail(h, "an option of the RECORD statement this sort does not know"); return; }
+        if (!ok) { sort_fail(h, "the RECORD statement's LENGTH is not a number"); return; }
+    }
+    while (*s == ' ') s++;
+    if (*s) sort_fail(h, "the RECORD statement goes on past its options");
+}
+
+static char *sort_str(const char *s, int n) {
+    char *b;
+    b = malloc((size_t)n + 1);
+    if (!b) { fprintf(stderr, "pli: no storage for the sort\n"); exit(1); }
+    memcpy(b, s, (size_t)n);
+    b[n] = 0;
+    return b;
+}
+
+/* the data sets' names: SORTIN, SORTOUT, the prefix's 1-4 characters
+ * in place of their first */
+static void sort_names(struct pli_sort *h, const char *p, int pn) {
+    int i;
+    strcpy(h->in, "SORTIN");
+    strcpy(h->out, "SORTOUT");
+    for (i = 0; i < pn && i < 4; i++) { h->in[i] = p[i]; h->out[i] = p[i]; }
+}
+
+struct pli_sort *pli_sort_open(const char *s, int sn, const char *r, int rn, const char *p, int pn, int kind, int line) {
+    struct pli_sort *h;
+    char *t;
+    h = calloc(1, sizeof(*h));
+    if (!h) { fprintf(stderr, "pli: no storage for the sort\n"); exit(1); }
+    h->kind = kind;
+    h->size = -1;
+    h->line = line;
+    sort_names(h, p, pn);
+    t = sort_str(s, sn);
+    sort_parse(h, t);
+    free(t);
+    if (!h->bad) {
+        t = sort_str(r, rn);
+        sort_record(h, t);
+        free(t);
+    }
+    return h;
+}
+
+/* a record in, as the RECORD statement makes it: F's padded or cut to
+ * its length, V's cut to its maximum (less the four bytes of its
+ * length, which a record here does not hold) */
+static void sort_add(struct pli_sort *h, const char *b, int n) {
+    int len;
+    char *c;
+    if (h->bad) return;
+    if (h->skip > 0) { h->skip--; return; }
+    len = n;
+    if (!h->vfmt && h->l1 > 0) len = h->l1;
+    if (h->vfmt && h->l1 > 4 && len > h->l1 - 4) len = h->l1 - 4;
+    if (n > len) n = len;
+    if (h->n == h->cap) {
+        h->cap = h->cap ? h->cap * 2 : 64;
+        h->rec = realloc(h->rec, sizeof(char *) * (size_t)h->cap);
+        h->len = realloc(h->len, sizeof(int) * (size_t)h->cap);
+        if (!h->rec || !h->len) { fprintf(stderr, "pli: no storage for the sort\n"); exit(1); }
+    }
+    c = malloc((size_t)len + 1);
+    if (!c) { fprintf(stderr, "pli: no storage for the sort\n"); exit(1); }
+    memcpy(c, b, (size_t)n);
+    if (len > n) memset(c + n, ' ', (size_t)(len - n));
+    h->rec[h->n] = c;
+    h->len[h->n] = len;
+    h->n = h->n + 1;
+}
+
+/* E15 is about to run: 1 while the sort takes records */
+int pli_sort_more(struct pli_sort *h) {
+    if (h->stop) return 0;
+    sort_e15 = h;
+    pli_rc = 0;             /* each exit's own, as F's interface has it */
+    return 1;
+}
+
+/* E15 returned the record b: inserted on 12, the end on anything but
+ * 12 and 16, the sort failed on 16 */
+void pli_sort_put(struct pli_sort *h, const char *b, int n) {
+    sort_e15 = NULL;
+    if (pli_rc == 12) sort_add(h, b, n);
+    else if (pli_rc == 16) sort_fail(h, "the E15 exit's return code is 16");
+    else h->stop = 1;
+}
+
+/* E15 reached its END having said there are no more (F's example does) */
+static int pli_sort_e15_end(void) {
+    return sort_e15 && pli_rc != 12;
+}
+
+/* the byte at a record's offset k, 0 past its end */
+static int sort_byte(struct pli_sort *h, int r, int k) {
+    if (h->vfmt) k = k - 4;
+    return k >= 0 && k < h->len[r] ? (unsigned char)h->rec[r][k] : 0;
+}
+
+static int sort_bit(struct pli_sort *h, int r, int b) {
+    return (sort_byte(h, r, b / 8) >> (7 - b % 8)) & 1;
+}
+
+/* a field's bytes in the machine's order of significance: an integer */
+static long long sort_fi(struct pli_sort *h, int r, int k, int n) {
+    unsigned char b[8];
+    unsigned long long u;
+    union { int i; char c[4]; } e;
+    int i;
+    int little;
+    e.i = 1;
+    little = e.c[0] == 1;
+    for (i = 0; i < n; i++) b[i] = (unsigned char)sort_byte(h, r, k + i);
+    u = 0;
+    for (i = 0; i < n; i++) u = (u << 8) | b[little ? n - 1 - i : i];
+    if (n < 8 && (u >> (8 * n - 1)) & 1) u = u | (~0ull << (8 * n));
+    return (long long)u;
+}
+
+static double sort_fl(struct pli_sort *h, int r, int k, int n) {
+    unsigned char b[8];
+    int i;
+    for (i = 0; i < n; i++) b[i] = (unsigned char)sort_byte(h, r, k + i);
+    if (n == 4) { float f; memcpy(&f, b, 4); return f; }
+    { double d; memcpy(&d, b, 8); return d; }
+}
+
+/* a decimal field as its sign and 32 digits, compared as numbers */
+static int sort_dec(struct pli_sort *h, int r, int k, int n, int packed, char *d) {
+    int i;
+    int nd;
+    int neg;
+    char t[40];
+    nd = 0;
+    neg = 0;
+    if (packed) {
+        for (i = 0; i < n; i++) {
+            int c;
+            c = sort_byte(h, r, k + i);
+            t[nd++] = (char)((c >> 4) & 15);
+            if (i < n - 1) t[nd++] = (char)(c & 15);
+            else neg = (c & 15) == 0xD || (c & 15) == 0xB;
+        }
+    } else {
+        for (i = 0; i < n; i++) {
+            int c;
+            c = sort_byte(h, r, k + i);
+            if (c >= '0' && c <= '9') t[nd++] = (char)(c - '0');
+            else if (c == '-') neg = 1;
+            else if (i == n - 1 && (c >> 4) == 0xD && (c & 15) <= 9) { t[nd++] = (char)(c & 15); neg = 1; }
+        }
+    }
+    for (i = 0; i < 32; i++) d[i] = 0;
+    for (i = 0; i < nd && i < 32; i++) d[31 - i] = t[nd - 1 - i] > 9 ? 0 : t[nd - 1 - i];
+    for (i = 0; i < 32; i++) if (d[i]) return neg ? -1 : 1;
+    return 0;
+}
+
+static int sort_cmp1(struct pli_sort *h, int a, int b) {
+    int i;
+    for (i = 0; i < h->nf; i++) {
+        int c;
+        int k;
+        int n;
+        char *f;
+        c = 0;
+        f = h->f[i].fmt;
+        k = h->f[i].bit / 8;
+        n = h->f[i].nbits / 8;
+        if (f[0] == 'C') {
+            int j;
+            for (j = 0; j < n && !c; j++) c = sort_byte(h, a, k + j) - sort_byte(h, b, k + j);
+        } else if (f[0] == 'B') {
+            int j;
+            for (j = 0; j < h->f[i].nbits && !c; j++) c = sort_bit(h, a, h->f[i].bit + j) - sort_bit(h, b, h->f[i].bit + j);
+        } else if (f[0] == 'F' && f[1] == 'I') {
+            long long x;
+            long long y;
+            x = sort_fi(h, a, k, n);
+            y = sort_fi(h, b, k, n);
+            c = x < y ? -1 : x > y;
+        } else if (f[0] == 'F') {
+            double x;
+            double y;
+            x = sort_fl(h, a, k, n);
+            y = sort_fl(h, b, k, n);
+            c = x < y ? -1 : x > y;
+        } else {
+            char x[32];
+            char y[32];
+            int sx;
+            int sy;
+            int j;
+            sx = sort_dec(h, a, k, n, f[0] == 'P', x);
+            sy = sort_dec(h, b, k, n, f[0] == 'P', y);
+            if (sx != sy) c = sx < sy ? -1 : 1;
+            else {
+                for (j = 0; j < 32 && !c; j++) c = x[j] - y[j];
+                if (sx < 0) c = -c;
+            }
+        }
+        if (c) return h->f[i].desc ? -c : c;
+    }
+    return 0;
+}
+
+/* a merge sort of the records' order: equal keys keep theirs */
+static void sort_merge(struct pli_sort *h, int *o, int *t, int n) {
+    int m;
+    int i;
+    int j;
+    int k;
+    if (n < 2) return;
+    m = n / 2;
+    sort_merge(h, o, t, m);
+    sort_merge(h, o + m, t, n - m);
+    i = 0; j = m; k = 0;
+    while (i < m && j < n) t[k++] = sort_cmp1(h, o[j], o[i]) < 0 ? o[j++] : o[i++];
+    while (i < m) t[k++] = o[i++];
+    while (j < n) t[k++] = o[j++];
+    memcpy(o, t, sizeof(int) * (size_t)n);
+}
+
+/* SORTIN read (A, C), the records sorted, SORTOUT written (A, B) */
+void pli_sort_run(struct pli_sort *h) {
+    int i;
+    int *t;
+    sort_e15 = NULL;
+    if (!h->bad && (h->kind == 1 || h->kind == 3)) {
+        FILE *fp;
+        fp = fopen(dataset_path(h->in), "rb,record");
+        if (!fp) { char m[64]; sprintf(m, "%s cannot be opened", h->in); sort_fail(h, m); }
+        else {
+            char *b;
+            int cap;
+            size_t r;
+            cap = fp->lrecl > fp->blksize ? fp->lrecl : fp->blksize;
+            if (cap < 8) cap = 8;
+            b = malloc((size_t)cap + 8);
+            if (!b) { fprintf(stderr, "pli: no storage for the sort\n"); exit(1); }
+            while (!h->bad && (r = fread(b, 1, (size_t)cap, fp)) > 0) {
+                if ((fp->recfm & _FILE_RECFM_TYPE) == _FILE_RECFM_V)
+                    sort_add(h, b + 4, r > 4 ? (int)r - 4 : 0);
+                else sort_add(h, b, (int)r);
+            }
+            if (ferror(fp)) sort_fail(h, "a record of SORTIN cannot be read");
+            free(b);
+            fclose(fp);
+        }
+    }
+    if (h->bad) return;
+    if (h->size >= 0 && h->n != h->size) { sort_fail(h, "not the number of records SIZE or FILSZ gives"); return; }
+    h->ord = malloc(sizeof(int) * (size_t)(h->n + 1));
+    t = malloc(sizeof(int) * (size_t)(h->n + 1));
+    if (!h->ord || !t) { fprintf(stderr, "pli: no storage for the sort\n"); exit(1); }
+    for (i = 0; i < h->n; i++) h->ord[i] = i;
+    if (!h->copy) sort_merge(h, h->ord, t, h->n);
+    free(t);
+    h->stop = 0;
+    if (h->kind == 1 || h->kind == 2) {
+        FILE *fp;
+        char *b;
+        int cap;
+        fp = fopen(dataset_path(h->out), "wb,record");
+        if (!fp) { char m[64]; sprintf(m, "%s cannot be opened", h->out); sort_fail(h, m); return; }
+        cap = fp->lrecl > fp->blksize ? fp->lrecl : fp->blksize;
+        if (cap < 8) cap = 8;
+        b = malloc((size_t)cap + 8);
+        if (!b) { fprintf(stderr, "pli: no storage for the sort\n"); exit(1); }
+        for (i = 0; i < h->n && !h->bad; i++) {
+            const char *d;
+            int n;
+            int w;
+            d = h->rec[h->ord[i]];
+            n = h->len[h->ord[i]];
+            if ((fp->recfm & _FILE_RECFM_TYPE) == _FILE_RECFM_V) {
+                if (n > fp->lrecl - 4) n = fp->lrecl - 4;
+                if (n < 0) n = 0;
+                b[0] = (char)((n + 4) >> 8);
+                b[1] = (char)((n + 4) & 255);
+                b[2] = 0;
+                b[3] = 0;
+                memcpy(b + 4, d, (size_t)n);
+                w = n + 4;
+            } else if ((fp->recfm & _FILE_RECFM_TYPE) == _FILE_RECFM_F) {
+                if (n > fp->lrecl) n = fp->lrecl;
+                memcpy(b, d, (size_t)n);
+                memset(b + n, ' ', (size_t)(fp->lrecl - n));
+                w = fp->lrecl;
+            } else {
+                if (n > cap) n = cap;
+                if (n == 0) { b[0] = ' '; n = 1; } else memcpy(b, d, (size_t)n);
+                w = n;
+            }
+            if (fwrite(b, 1, (size_t)w, fp) == 0) sort_fail(h, "a record of SORTOUT cannot be written");
+        }
+        free(b);
+        fclose(fp);
+    }
+}
+
+/* the next sorted record for E35: 1 if there is one */
+int pli_sort_next(struct pli_sort *h) {
+    if (h->bad || h->stop || !h->ord || h->at >= h->n) return 0;
+    h->at = h->at + 1;
+    pli_rc = 0;
+    return 1;
+}
+
+char *pli_sort_rec(struct pli_sort *h) { return h->rec[h->ord[h->at - 1]]; }
+
+int pli_sort_len(struct pli_sort *h) { return h->len[h->ord[h->at - 1]]; }
+
+/* E35 returned: 8 stops the records, 16 fails the sort */
+void pli_sort_got(struct pli_sort *h) {
+    if (pli_rc == 8) h->stop = 1;
+    else if (pli_rc == 16) sort_fail(h, "the E35 exit's return code is 16");
+}
+
+/* the end: the sort's return code, 0 or 16 */
+int pli_sort_close(struct pli_sort *h) {
+    int i;
+    int rc;
+    rc = h->bad ? 16 : 0;
+    for (i = 0; i < h->n; i++) free(h->rec[i]);
+    free(h->rec);
+    free(h->len);
+    free(h->ord);
+    if (sort_e15 == h) sort_e15 = NULL;
+    free(h);
+    return rc;
 }
 
 static void rec_add(struct pli_recds *d, int at, const char *key, int klen, const char *data, int len) {

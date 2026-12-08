@@ -346,3 +346,11 @@ packed-decimal code (an SRP of -190 for a scale of -2, which the
 assembler refused); it decodes it signed now (S370_DQ), and its
 integer conversions shift for a negative scale.  `negscale` then
 prints what F prints on MVS.
+
+The sort interface came at `ade0ff9f`, with libpli's own sorter.
+PLIRT keeps it, rather than linking OS/360 Sort/Merge through exit
+shims: SORTIN and SORTOUT are read and written as MVS records (an RDW
+for V, F padded to LRECL), where libpli frames each with a 4-byte
+length.  sortabc and sortd give F's answers on MVS (F's through the
+real Sort/Merge); sortplis, pli's alone, differs only in EBCDIC's
+bits for A, B and F.

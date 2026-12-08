@@ -1,0 +1,39 @@
+ SORTD: PROC OPTIONS(MAIN);
+   /* PL/I (F)'s sort interface, IHESRTD (GC28-6594 Chapter 14): E15
+      gives the records, IHESARC(12) each, IHESARC(8) at the end; E35
+      is passed them sorted, IHESARC(8) to stop.  Each exit's return
+      code is 0 as it is called: an E15 that sets none ends the input,
+      an E35 that sets none is passed the next record */
+   DCL IHESRTD ENTRY(CHAR(*),CHAR(*),FIXED BIN(31),FIXED BIN(31),
+         ENTRY,ENTRY),
+       IHESARC ENTRY(FIXED BIN(31)),
+       RC FIXED BIN(31), (N, M, MODE) FIXED BIN(31) INIT(0);
+   DCL KEYS(6) CHAR(6) INIT('PEAR','APPLE','FIG','KIWI','PLUM',
+         'BANANA');
+   DCL S CHAR(25) INIT(' SORT FIELDS=(1,6,CH,D) ');
+   DCL R CHAR(27) INIT(' RECORD TYPE=F,LENGTH=(20) ');
+   DO MODE = 1 TO 4;
+      N = 0; M = 0;
+      IF MODE = 3 THEN S = ' SORT FIELDS=(1,6,CH,A) ';
+      CALL IHESRTD(S, R, 25000, RC, E15, E35);
+      PUT SKIP LIST('MODE', MODE, 'RC', RC, N, M);
+   END;
+ E15: PROC RETURNS(CHAR(20));
+   N = N + 1;
+   IF N > 6 THEN DO;
+      CALL IHESARC(8);
+      IF MODE = 3 THEN GO TO FIN;   /* F's own example ends so */
+      RETURN('');
+   END;
+   IF MODE ^= 1 THEN CALL IHESARC(12);
+   RETURN(KEYS(N) || N);
+ FIN: END E15;
+ E35: PROC(R);
+   DCL R CHAR(20);
+   M = M + 1;
+   PUT SKIP LIST(MODE, R);
+   IF MODE = 2 THEN RETURN;
+   IF MODE = 4 & M = 2 THEN CALL IHESARC(8);
+   ELSE CALL IHESARC(4);
+ END E35;
+ END SORTD;

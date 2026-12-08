@@ -1,0 +1,5 @@
+ /* EXPECT: PLISRTB takes 5 arguments */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL RC FIXED BIN(31);
+    CALL PLISRTB(' SORT FIELDS=(1,1,CH,A) ', ' RECORD TYPE=F ', 1, RC);
+ END R;

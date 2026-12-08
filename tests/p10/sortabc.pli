@@ -1,0 +1,79 @@
+ SORTABC: PROC OPTIONS(MAIN);
+   /* PL/I (F)'s IHESRTA, B and C: SORTIN and SORTOUT data sets as
+      a RECORD file's; control fields of each type -- CH the
+      machine's characters, FI and FL its integers and floats, PD
+      packed and ZD zoned decimal -- FORMAT, and SKIPREC */
+   DCL (IHESRTA ENTRY(CHAR(*),CHAR(*),FIXED BIN(31),FIXED BIN(31)),
+       IHESRTB ENTRY(CHAR(*),CHAR(*),FIXED BIN(31),FIXED BIN(31),
+         ENTRY),
+       IHESRTC ENTRY(CHAR(*),CHAR(*),FIXED BIN(31),FIXED BIN(31),
+         ENTRY)) EXTERNAL,
+       IHESARC ENTRY(FIXED BIN(31)),
+       (RC, I, K) FIXED BIN(31);
+   DCL SI FILE RECORD OUTPUT ENV(F(24)), SO FILE RECORD INPUT
+         ENV(F(24));
+   DCL 1 REC, 2 N FIXED BIN(31), 2 FL FLOAT DEC(6), 2 NAME CHAR(6),
+         2 D FIXED DEC(5), 2 Z PIC '999', 2 PAD CHAR(4);
+   DCL C CHAR(24) BASED(PC), PC POINTER;
+   DCL NM(7) CHAR(6) INIT('PEAR','APPLE','FIG','KIWI','PLUM',
+         'BANANA','PEACH');
+   DCL NV(7) FIXED BIN(31) INIT(5, -3, 70000, 0, -40, 12, 6);
+   DCL DV(7) FIXED DEC(5) INIT(-12, 400, 3, -9999, 0, 77, 401);
+   DCL ZV(7) FIXED BIN(15) INIT(12, 7, 999, 0, 100, 55, 8);
+   DCL FV(7) FLOAT DEC(6) INIT(1.5, -2E10, 0.25, 3, -0.5, 1E-3, 2);
+   DCL R CHAR(27) INIT(' RECORD TYPE=F,LENGTH=(24) ');
+   DCL EOF BIT(1);
+   PC = ADDR(REC);
+   OPEN FILE(SI) TITLE('SORTIN');
+   DO I = 1 TO 7;
+      PAD = ''; NAME = NM(I); N = NV(I);
+      D = DV(I); Z = ZV(I); FL = FV(I);
+      WRITE FILE(SI) FROM(REC);
+   END;
+   CLOSE FILE(SI);
+   CALL IHESRTA(' SORT FIELDS=(1,4,FI,D) ', R, 25000, RC);
+   CALL SHOW('FI D');
+   CALL IHESRTA(' SORT FIELDS=(15,3,PD,A) ', R, 25000, RC);
+   CALL SHOW('PD A');
+   CALL IHESRTA(' SORT FIELDS=(18,3,ZD,D) ', R, 25000, RC);
+   CALL SHOW('ZD D');
+   CALL IHESRTA(' SORT FIELDS=(5,4,FL,A) ', R, 25000, RC);
+   CALL SHOW('FL A');
+   CALL IHESRTA(' SORT FIELDS=(9,1,A,11,2,D),FORMAT=CH,SKIPREC=2 ',
+         R, 25000, RC);
+   CALL SHOW('CH SKIP');
+   K = 0;
+   CALL IHESRTB(' SORT FIELDS=(9,6,CH,A) ', R, 25000, RC, E15);
+   CALL SHOW('B');
+   K = 0;
+   CALL IHESRTC(' SORT FIELDS=(9,6,CH,D) ', R, 25000, RC, E35);
+   PUT SKIP LIST('C', RC, K);
+ SHOW: PROC(T);
+   DCL T CHAR(*);
+   PUT SKIP LIST(T, RC);
+   OPEN FILE(SO) TITLE('SORTOUT');
+   EOF = '0'B;
+   ON ENDFILE(SO) EOF = '1'B;
+   READ FILE(SO) INTO(REC);
+   DO WHILE(^EOF);
+      PUT SKIP EDIT(NAME, N, D, Z, FL)(A, F(7), F(7), X(1), A,
+         E(12,3));
+      READ FILE(SO) INTO(REC);
+   END;
+   CLOSE FILE(SO);
+ END SHOW;
+ E15: PROC RETURNS(CHAR(24));
+   K = K + 1;
+   IF K > 4 THEN DO; CALL IHESARC(8); RETURN(''); END;
+   NAME = NM(8 - K); N = K; D = K; Z = K; FL = K;
+   CALL IHESARC(12);
+   RETURN(C);
+ END E15;
+ E35: PROC(X);
+   DCL X CHAR(24);
+   K = K + 1;
+   C = X;
+   PUT SKIP LIST('E35', NAME, N);
+   IF K = 3 THEN CALL IHESARC(8); ELSE CALL IHESARC(4);
+ END E35;
+ END SORTABC;

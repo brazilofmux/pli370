@@ -1,0 +1,41 @@
+
+
+V                                    0
+APPLE/             5
+BANANA/             3
+FIG/             2
+KIWI/             4
+PEAR/             1
+COPY                                 0
+FIG/             2
+BANANA/             3
+KIWI/             4
+APPLE/             5
+BI                                   0
+'00010010'B
+'10010010'B
+'00000001'B
+'00010001'B
+'11110001'B
+'01100000'B
+E35                     '00000001'B
+E35                     '00010001'B
+E35                     '00010010'B
+E35                     '01100000'B
+E35                     '10010010'B
+E35                     '11110001'B
+D                                    0                      13
+E15 16                              16
+E35                     '11000001'B
+E35                     '11000010'B
+E35                     '11000110'B
+E35 16                              16                       3
+ SORT FIELDS=(1,1,XY,A)                                     16
+ SORT FIELDS=(1,1,A)                16
+ SORT FIELDS=(1,1,CH,A),SIZE=4                              16
+ SORT FIELDS=(1,1,CH,A),SIZE=E4                              0
+ SORT FIELDS=(1,1,CH,A) EXTRA                               16
+ SORT FIELDS=(1.3,1,CH,A)                                   16
+TYPE X                              16
+NO SORTIN                           16
+

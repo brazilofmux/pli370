@@ -342,3 +342,69 @@ PLI370's own form: each record's key and data with their lengths, as
 a stream of bytes, held in storage while the file is open.  It is for
 data PLI370 programs share among themselves.  Give its DD
 `RECFM=VB,LRECL=255,BLKSIZE=3120` or the like.
+
+## Sorting
+
+PL/I (F)'s sort interface, IHESRTA to IHESRTD, and the later
+compilers' PLISRTA to PLISRTD, sort records by OS/360 Sort/Merge's
+SORT and RECORD statements:
+
+| Entry | The records come from | and go to |
+|---|---|---|
+| `IHESRTA`, `PLISRTA` | the data set at SORTIN | the data set at SORTOUT |
+| `IHESRTB`, `PLISRTB` | an E15 procedure | SORTOUT |
+| `IHESRTC`, `PLISRTC` | SORTIN | an E35 procedure |
+| `IHESRTD`, `PLISRTD` | E15 | E35 |
+
+The arguments are the SORT statement, the RECORD statement, the
+storage the sort may use, the return code's variable (0, or 16 when
+the sort failed), and then the exits, E15 before E35.  The IHESRT
+names are declared ENTRY; the PLISRT names, with PLIRETC, BUILTIN.
+E15 returns a record at a time, and sets the return code 12 (by
+IHESARC or PLIRETC) to pass it, or 8 at the end; E35 is passed the
+records in order, and sets 4 for the next or 8 to stop:
+
+```{.pli .compile .run}
+SORTS: PROCEDURE OPTIONS(MAIN);
+   DECLARE (PLISRTD, PLIRETC) BUILTIN,
+           RC FIXED BINARY(31), N FIXED BINARY(31) INITIAL(0),
+           FRUIT(4) CHARACTER(6) INITIAL('PEAR', 'APPLE', 'FIG',
+                                         'KIWI');
+   CALL PLISRTD(' SORT FIELDS=(1,6,CH,A) ',
+                ' RECORD TYPE=F,LENGTH=(6) ', 30000, RC, E15, E35);
+   PUT SKIP LIST('RC', RC);
+E15: PROCEDURE RETURNS(CHARACTER(6));
+   N = N + 1;
+   IF N > 4 THEN DO; CALL PLIRETC(8); RETURN(''); END;
+   CALL PLIRETC(12);
+   RETURN(FRUIT(N));
+END E15;
+E35: PROCEDURE(R);
+   DECLARE R CHARACTER(6);
+   PUT SKIP LIST(R);
+   CALL PLIRETC(4);
+END E35;
+END SORTS;
+```
+
+```{.output}
+APPLE
+FIG
+KIWI
+PEAR
+RC                                   0
+```
+
+PLIRT sorts the records itself, in storage, as Sort/Merge orders
+them: CH, BI, FI, PD, ZD and FL fields, ascending or descending, at
+most 64; records with equal keys stay in the order they came
+(EQUALS); FIELDS=COPY, SKIPREC, and SIZE or FILSZ are taken.  So
+SORTLIB and the SORTWK data sets are not needed, only SORTIN and
+SORTOUT where the entry uses them (named with the prefix argument of
+PLISRTA to PLISRTD when one is given: it takes the place of `SO`, so `PA` makes PARTIN and PARTOUT).
+A V record's field positions count its four bytes of length, as
+Sort/Merge counts them.  The sort's messages go to SYSTERM.
+
+The exits' codes are the program's own return code, PLIRETC's: the
+example's step ends with 4, the last code E35 set.  `CALL PLIRETC(0)`
+after the sort ends it with 0.

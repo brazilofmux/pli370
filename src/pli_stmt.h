@@ -5952,6 +5952,155 @@ static void w_stmt2(Ast *s) {
     }
 }
 
+/* --- the sort interface (PL/I (F)'s IHESRTA-D, IBM's later PLISRTA-D;
+ * GC28-6594 Chapter 14) ----------------------------------------------- */
+
+/* PLISRTA-D or IHESRTA-D: 1-4; 0 if neither */
+static int sort_kind(const char *n) {
+    if ((strncmp(n, "PLISRT", 6) == 0 || strncmp(n, "IHESRT", 6) == 0) && n[6] >= 'A' && n[6] <= 'D' && !n[7])
+        return n[6] - 'A' + 1;
+    return 0;
+}
+
+/* a name of IBM's library as the program has it: undeclared, BUILTIN,
+ * or an ENTRY declared and compiled elsewhere (F's programs declare
+ * IHESRTA and IHESARC so) */
+static int ibm_lib(Sym *p) {
+    return !p || p->kind == SK_BUILTIN || (p->kind == SK_PROC && p->ty.k == TK_ENTRY);
+}
+
+/* the exit procedure x called, with arg its argument (NULL: none) */
+static Ast *sort_exit_ref(Ast *x, Ast *arg) {
+    Ast *c;
+    c = new_ast(E_REF, x->line);
+    *c = *x;
+    c->hasargs = 1;
+    c->args = arg;
+    c->next = NULL;
+    return c;
+}
+
+static Ast *sort_hv(int v, int len, int line) {
+    Ast *h;
+    h = new_ast(E_HV, line);
+    h->len = v;
+    if (len >= 0) { h->op = 1; h->eidx = len; }
+    return h;
+}
+
+/* CALL PLISRTx(sort, record, storage, rc [, E15] [, E35] [, prefix
+ * [, message level [, technique]]]) -- IHESRTx the same, with the
+ * prefix alone after the exits: the sort statement and the record
+ * statement read by the run time, its return code (0, 16) assigned to
+ * rc; E15 called for each record it gives, E35 for each record sorted.
+ * The storage, message level and technique have no use here. */
+static void w_sort(Ast *s, int kind, int fnames) {
+    Ast *av[12];
+    Ast *a;
+    Val v[12];
+    int n;
+    int nx;
+    int fixed;
+    int i;
+    int hs;
+    int args[8];
+    int b1;
+    int b2;
+    int b3;
+    char m[160];
+    if (pl_strict) {
+        sprintf(m, "%s is IBM's, not Subset G's", s->x->s);
+        w_error(m);
+        return;
+    }
+    nx = kind == 2 || kind == 3 ? 1 : kind == 4 ? 2 : 0;
+    fixed = 4 + nx;
+    n = 0;
+    for (a = s->x->args; a && n < 12; a = a->next) av[n++] = a;
+    if (!s->x->hasargs || n < fixed || n > fixed + (fnames ? 1 : 4) || a) {
+        sprintf(m, "%s takes %d arguments, and %s", s->x->s, fixed,
+                fnames ? "a data set prefix after them" : "a prefix, a message level and a technique after them");
+        w_error(m);
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        if (i == 3) {
+            if (av[i]->k != E_REF) { sprintf(m, "%s's fourth argument is the variable for its return code", s->x->s); w_error(m); return; }
+            continue;
+        }
+        if (i >= 4 && i < fixed) {
+            if (av[i]->k != E_REF || av[i]->hasargs) { sprintf(m, "%s's exits are procedures, named", s->x->s); w_error(m); return; }
+            continue;
+        }
+        v[i] = ex(av[i]);
+        if (i == 2 ? !ty_arith(v[i].t) : v[i].t.k != TK_CHAR) {
+            sprintf(m, "%s's argument %d is %s", s->x->s, i + 1, i == 2 ? "arithmetic, the storage for the sort" : "a character string");
+            w_error(m);
+            return;
+        }
+    }
+    wl_line = s->line;
+    hs = frame_alloc(4, 4);
+    args[0] = v[0].v; args[1] = v[0].len;
+    args[2] = v[1].v; args[3] = v[1].len;
+    args[4] = n > fixed ? v[fixed].v : iconst(0);
+    args[5] = n > fixed ? v[fixed].len : iconst(0);
+    args[6] = iconst(kind);
+    args[7] = iconst(pl_rtline(s->line));
+    hi_emit(HI_STORE, TY_INT, hs, call_n("pli_sort_open", 8, args), 0, NULL);
+    if (kind == 2 || kind == 4) {
+        /* E15, while the sort takes its records */
+        Val r;
+        b1 = hir_new_block();
+        b2 = hir_new_block();
+        b3 = hir_new_block();
+        goto_blk(b1);
+        begin_blk(b1);
+        hi_emit(HI_BRC, TY_VOID, call1("pli_sort_more", hi_emit(HI_LOAD, TY_INT, hs, -1, 0, NULL)), b2, b3, NULL);
+        begin_blk(b2);
+        r = ex(sort_exit_ref(av[4], NULL));
+        if (r.t.k != TK_CHAR) {
+            sprintf(m, "%s's E15 exit returns a character string, the record", s->x->s);
+            w_error(m);
+            return;
+        }
+        wl_line = s->line;
+        call3("pli_sort_put", hi_emit(HI_LOAD, TY_INT, hs, -1, 0, NULL), r.v, r.len);
+        goto_blk(b1);
+        begin_blk(b3);
+    }
+    call1("pli_sort_run", hi_emit(HI_LOAD, TY_INT, hs, -1, 0, NULL));
+    if (kind == 3 || kind == 4) {
+        /* E35, for each record sorted until it says to stop */
+        Ast *cs;
+        int h;
+        b1 = hir_new_block();
+        b2 = hir_new_block();
+        b3 = hir_new_block();
+        goto_blk(b1);
+        begin_blk(b1);
+        hi_emit(HI_BRC, TY_VOID, call1("pli_sort_next", hi_emit(HI_LOAD, TY_INT, hs, -1, 0, NULL)), b2, b3, NULL);
+        begin_blk(b2);
+        h = hi_emit(HI_LOAD, TY_INT, hs, -1, 0, NULL);
+        cs = new_ast(S_CALL, s->line);
+        cs->x = sort_exit_ref(av[fixed - 1], sort_hv(call1("pli_sort_rec", h), call1("pli_sort_len", h), s->line));
+        w_stmt1(cs);
+        if (!cur_live) return;
+        wl_line = s->line;
+        call1("pli_sort_got", hi_emit(HI_LOAD, TY_INT, hs, -1, 0, NULL));
+        goto_blk(b1);
+        begin_blk(b3);
+    }
+    {
+        Ast *as;
+        as = new_ast(S_ASSIGN, s->line);
+        as->x = sort_exit_ref(av[3], av[3]->args);
+        as->x->hasargs = av[3]->hasargs;
+        as->y = sort_hv(call1("pli_sort_close", hi_emit(HI_LOAD, TY_INT, hs, -1, 0, NULL)), -1, s->line);
+        w_stmt1(as);
+    }
+}
+
 static void w_stmt1(Ast *s) {
     int i;
     wl_line = s->line;
@@ -6118,7 +6267,9 @@ static void w_stmt1(Ast *s) {
         Sym *p;
         if (!s->x) return;
         p = lookup(cur_env, s->x->s);
-        if (strcmp(s->x->s, "PLIRETC") == 0 && (!p || p->kind == SK_BUILTIN)) {
+        if (sort_kind(s->x->s) && ibm_lib(p)) { w_sort(s, sort_kind(s->x->s), s->x->s[0] == 'I'); return; }
+        if ((strcmp(s->x->s, "PLIRETC") == 0 || strcmp(s->x->s, "IHESARC") == 0 || strcmp(s->x->s, "IHETSAC") == 0) &&
+            ibm_lib(p)) {
             /* IBM's, beyond G: the return code, the program's exit
              * status at its END, RETURN or STOP */
             Val a[1];

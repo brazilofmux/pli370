@@ -1,0 +1,89 @@
+ SORTPLS: PROC OPTIONS(MAIN);
+   /* IBM's later PLISRTA-D, built-ins, and PLIRETC: a prefix for the
+      data sets' names (PARTIN, PARTOUT), a message level, FIELDS=COPY,
+      V-format records (their positions count four bytes of length),
+      BI fields by the bit, an ENTRY variable for an exit, and 16 from
+      an exit or a statement the sort cannot read: return code 16 */
+   DCL (PLISRTA, PLISRTB, PLISRTC, PLISRTD, PLIRETC) BUILTIN;
+   DCL (RC, K, I) FIXED BIN(31), EV ENTRY VARIABLE RETURNS(CHAR(1));
+   DCL SI FILE RECORD OUTPUT, SO FILE RECORD INPUT;
+   DCL V CHAR(30) VARYING, B BIT(8), C CHAR(1) BASED(ADDR(B));
+   DCL W(5) CHAR(9) VARYING INIT('PEAR', 'FIG', 'BANANA', 'KIWI',
+         'APPLE');
+   DCL EOF BIT(1);
+   OPEN FILE(SI) TITLE('PARTIN');
+   DO I = 1 TO 5;
+      V = W(I) || '/' || I;
+      WRITE FILE(SI) FROM(V);
+   END;
+   CLOSE FILE(SI);
+   CALL PLISRTA(' SORT FIELDS=(5,2,CH,A) ',
+         ' RECORD TYPE=V,LENGTH=(34) ', 30000, RC, 'PA', 'CP');
+   CALL SHOW('V', 'PARTOUT');
+   CALL PLISRTA(' SORT FIELDS=COPY,SKIPREC=1 ',
+         ' RECORD TYPE=V,LENGTH=(34) ', 30000, RC, 'PA');
+   CALL SHOW('COPY', 'PARTOUT');
+   K = 0; EV = E15;
+   CALL PLISRTB(' SORT FIELDS=(1.4,0.4,BI,D,1,1,BI,A) ',
+         ' RECORD TYPE=F,LENGTH=(1) ', 30000, RC, EV);
+   CALL SHOW('BI', 'SORTOUT');
+   K = 0;
+   CALL PLISRTD(' SORT FIELDS=(1,1,CH,A) ', ' RECORD TYPE=F ',
+         30000, RC, E15, E35, '', 'NO');
+   PUT SKIP LIST('D', RC, K);
+   K = 106;
+   CALL PLISRTD(' SORT FIELDS=(1,1,CH,A) ', ' RECORD TYPE=F ',
+         30000, RC, E15, E35);
+   PUT SKIP LIST('E15 16', RC);
+   K = 0;
+   CALL PLISRTC(' SORT FIELDS=(5,2,CH,A) ',
+         ' RECORD TYPE=V,LENGTH=(34) ', 30000, RC, E35, 'PA');
+   PUT SKIP LIST('E35 16', RC, K);
+   CALL BAD(' SORT FIELDS=(1,1,XY,A) ');
+   CALL BAD(' SORT FIELDS=(1,1,A) ');
+   CALL BAD(' SORT FIELDS=(1,1,CH,A),SIZE=4 ');
+   CALL BAD(' SORT FIELDS=(1,1,CH,A),SIZE=E4 ');
+   CALL BAD(' SORT FIELDS=(1,1,CH,A) EXTRA ');
+   CALL BAD(' SORT FIELDS=(1.3,1,CH,A) ');
+   CALL PLISRTA(' SORT FIELDS=(1,1,CH,A) ', ' RECORD TYPE=X ',
+         30000, RC);
+   PUT SKIP LIST('TYPE X', RC);
+   CALL PLISRTA(' SORT FIELDS=(1,1,CH,A) ', ' RECORD TYPE=F ',
+         30000, RC, 'NONE');
+   PUT SKIP LIST('NO SORTIN', RC);
+ BAD: PROC(S);
+   DCL S CHAR(*);
+   CALL PLISRTA(S, ' RECORD TYPE=V ', 30000, RC, 'PA');
+   PUT SKIP LIST(S, RC);
+ END BAD;
+ SHOW: PROC(T, F);
+   DCL (T, F) CHAR(*);
+   PUT SKIP LIST(T, RC);
+   OPEN FILE(SO) TITLE(F);
+   EOF = '0'B;
+   ON ENDFILE(SO) EOF = '1'B;
+   READ FILE(SO) INTO(V);
+   DO WHILE(^EOF);
+      IF T = 'BI' THEN DO; C = V; PUT SKIP LIST(B); END;
+      ELSE PUT SKIP LIST(V);
+      READ FILE(SO) INTO(V);
+   END;
+   CLOSE FILE(SO);
+ END SHOW;
+ E15: PROC RETURNS(CHAR(1));
+   DCL BS(6) BIT(8) INIT('00010010'B, '11110001'B, '00000001'B,
+         '10010010'B, '01100000'B, '00010001'B);
+   K = K + 1;
+   IF K > 106 THEN CALL PLIRETC(16);
+   IF K > 6 THEN RETURN('');
+   B = BS(K);
+   CALL PLIRETC(12);
+   RETURN(C);
+ E35: ENTRY(X);
+   DCL X CHAR(1);
+   K = K + 1;
+   C = X;
+   PUT SKIP LIST('E35', B);
+   IF K = 3 THEN CALL PLIRETC(16);
+ END E15;
+ END SORTPLS;

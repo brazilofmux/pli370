@@ -253,6 +253,16 @@ static char *s370_rt_map[] = {
     "pli_fpic_value",    "PLIFPVAL",
     "pli_fpic_store",    "PLIFPSTO",
     "pli_cpic_move",     "PLICPMOV",
+    /* pli ade0ff9f: the sort interface, IHESRTA-D and PLISRTA-D */
+    "pli_sort_open",     "PLISOOPN",
+    "pli_sort_more",     "PLISOMOR",
+    "pli_sort_put",      "PLISOPUT",
+    "pli_sort_run",      "PLISORUN",
+    "pli_sort_next",     "PLISONXT",
+    "pli_sort_rec",      "PLISOREC",
+    "pli_sort_len",      "PLISOLEN",
+    "pli_sort_got",      "PLISOGOT",
+    "pli_sort_close",    "PLISOCLS",
     /* pli's P10: STRINGRANGE; PUT DATA and GET DATA */
     "pli_strg",          "PLISTRG",
     "pli_put_data",      "PLIPDATA",

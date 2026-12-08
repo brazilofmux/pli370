@@ -73,13 +73,15 @@ def rep(a, b, n=1):
 ext = dict(re.findall(r'"(pli_[a-z0-9_]+)",\s*"([A-Z0-9@#$]{1,8})"', open(names_h).read()))
 
 # every function the SLOW-32 file defines for others to call
-defs = re.findall(r'^((?:void|int|double|char|struct pli_file)\s+\**)(pli_[a-z0-9_]+)(\([^)]*\))\s*\{', s, re.M)
+defs = re.findall(r'^((?:void|int|double|char|struct pli_[a-z]+)\s+\**)(pli_[a-z0-9_]+)(\([^)]*\))\s*\{', s, re.M)
 missing = [nm for _, nm, _ in defs if nm not in ext]
 if missing:
     sys.exit('port.py: no external name in ' + names_h + ' for ' + ', '.join(missing))
 if 'pli_sysprint' not in ext:
     sys.exit('port.py: no external name for pli_sysprint')
 decls = ''.join(f'{ty}{nm}{" ".join(args.split())} __asm__("{ext[nm]}");\n' for ty, nm, args in defs)
+# the structures those declarations name before their definitions
+decls = ''.join(f'struct {t};\n' for t in sorted(set(re.findall(r'struct (pli_[a-z]+)', decls)))) + decls
 
 rep('''#include <string.h>
 ''', '''#include <string.h>
@@ -1727,6 +1729,89 @@ rep("""    for (i = x->n - 1; i >= 0; i--) b[k++] = (char)('0' + x->d[i]);
 }""", """    (void)b; (void)i; (void)k;
     return pli_dec_hfp(x->d, x->n, x->neg, -x->q);
 }""")
+
+# The sort (pli ade0ff9f): SORTIN and SORTOUT are MVS data sets, read
+# and written a record at a time as a RECORD file's are ("rb,record",
+# "wb,record"): a V record's RDW taken off and put on, an F record
+# padded with blanks to LRECL or cut, a U record its block -- where
+# libpli frames each record with a 4-byte length.  The sort is libpli's
+# own, not Sort/Merge's: the records in storage, as OS/360's
+# Sort/Merge orders them.
+rep("""        fp = fopen(dataset_path(h->in), "rb");
+        if (!fp) { char m[64]; sprintf(m, "%s cannot be opened", h->in); sort_fail(h, m); }
+        else {
+            int len;
+            while (!h->bad && get_n(fp, 4, &len)) {
+                char *b;
+                b = malloc((size_t)len + 1);
+                if (!b) { fprintf(stderr, "pli: no storage for the sort\\n"); exit(1); }
+                if (fread(b, 1, (size_t)len, fp) != (size_t)len) { free(b); sort_fail(h, "a record of SORTIN is cut short"); break; }
+                sort_add(h, b, len);
+                free(b);
+            }
+            fclose(fp);
+        }""", """        fp = fopen(dataset_path(h->in), "rb,record");
+        if (!fp) { char m[64]; sprintf(m, "%s cannot be opened", h->in); sort_fail(h, m); }
+        else {
+            char *b;
+            int cap;
+            size_t r;
+            cap = fp->lrecl > fp->blksize ? fp->lrecl : fp->blksize;
+            if (cap < 8) cap = 8;
+            b = malloc((size_t)cap + 8);
+            if (!b) { fprintf(stderr, "pli: no storage for the sort\\n"); exit(1); }
+            while (!h->bad && (r = fread(b, 1, (size_t)cap, fp)) > 0) {
+                if ((fp->recfm & _FILE_RECFM_TYPE) == _FILE_RECFM_V)
+                    sort_add(h, b + 4, r > 4 ? (int)r - 4 : 0);
+                else sort_add(h, b, (int)r);
+            }
+            if (ferror(fp)) sort_fail(h, "a record of SORTIN cannot be read");
+            free(b);
+            fclose(fp);
+        }""")
+rep("""        fp = fopen(dataset_path(h->out), "wb");
+        if (!fp) { char m[64]; sprintf(m, "%s cannot be opened", h->out); sort_fail(h, m); return; }
+        for (i = 0; i < h->n; i++) {
+            put_n(fp, h->len[h->ord[i]], 4);
+            fwrite(h->rec[h->ord[i]], 1, (size_t)h->len[h->ord[i]], fp);
+        }
+        fclose(fp);""", """        char *b;
+        int cap;
+        fp = fopen(dataset_path(h->out), "wb,record");
+        if (!fp) { char m[64]; sprintf(m, "%s cannot be opened", h->out); sort_fail(h, m); return; }
+        cap = fp->lrecl > fp->blksize ? fp->lrecl : fp->blksize;
+        if (cap < 8) cap = 8;
+        b = malloc((size_t)cap + 8);
+        if (!b) { fprintf(stderr, "pli: no storage for the sort\\n"); exit(1); }
+        for (i = 0; i < h->n && !h->bad; i++) {
+            const char *d;
+            int n;
+            int w;
+            d = h->rec[h->ord[i]];
+            n = h->len[h->ord[i]];
+            if ((fp->recfm & _FILE_RECFM_TYPE) == _FILE_RECFM_V) {
+                if (n > fp->lrecl - 4) n = fp->lrecl - 4;
+                if (n < 0) n = 0;
+                b[0] = (char)((n + 4) >> 8);
+                b[1] = (char)((n + 4) & 255);
+                b[2] = 0;
+                b[3] = 0;
+                memcpy(b + 4, d, (size_t)n);
+                w = n + 4;
+            } else if ((fp->recfm & _FILE_RECFM_TYPE) == _FILE_RECFM_F) {
+                if (n > fp->lrecl) n = fp->lrecl;
+                memcpy(b, d, (size_t)n);
+                memset(b + n, ' ', (size_t)(fp->lrecl - n));
+                w = fp->lrecl;
+            } else {
+                if (n > cap) n = cap;
+                if (n == 0) { b[0] = ' '; n = 1; } else memcpy(b, d, (size_t)n);
+                w = n;
+            }
+            if (fwrite(b, 1, (size_t)w, fp) == 0) sort_fail(h, "a record of SORTOUT cannot be written");
+        }
+        free(b);
+        fclose(fp);""")
 
 # DISPLAY (pli 43eb8b71): the operator's console, WTO and WTOR, where
 # libpli has stderr and stdin.  F's rules (GC28-8201-4, the DISPLAY

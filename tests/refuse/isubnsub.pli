@@ -1,0 +1,5 @@
+/* EXPECT: D DEFINED M: a subscript for each of M's 2 dimensions */
+ ISUBNSUB: PROC OPTIONS(MAIN);
+   DCL M(3,3) FIXED BIN(31) INIT((9)0);
+   DCL D(3) FIXED BIN(31) DEF M(1SUB);
+ END ISUBNSUB;

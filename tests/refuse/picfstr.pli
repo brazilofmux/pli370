@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: a floating-point picture is IBM's */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL P PIC '9V.99ES99';
+ END R;

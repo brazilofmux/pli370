@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `d4e21677` on 2026-12-08: its milestones P2
+the SLOW-32 tree's commit `49b3d073` on 2026-12-08: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -276,7 +276,15 @@ At `d4e21677`, asked for from this side: the prologue's dependency
 matrix never a request for 0 bytes (libc370's calloc(0) is NULL, and
 PLI370 on MVS stopped with "out of memory" on a block without
 variables).
-`ref/slow32/libpli.c`, the run time's reference, is at `da70967d`
+At `571b2ca5`, `ad1cf250` and `49b3d073`, asked for from this side:
+a `*PROCESS` statement continued onto the lines after it (`proccont`,
+`procnosc`); iSUB defining, and a correspondence-defined array of
+strings of another length mapped element by element (`isub`,
+`isubbif`); PL/I (F)'s character-string and floating-point pictures
+(`picchr`, `picflt`, `picval`).
+`ref/slow32/libpli.c`, the run time's reference, is at `49b3d073`
+(F's pictures; PLIRT converts their decimals to FLOAT exactly);
+before it at `da70967d`
 (DISPLAY, LOCATE, READ IGNORE; PLIRT's DISPLAY is WTO and WTOR);
 before it at `91573ae7` (ONCHAR's position); before it at `ccc1710f`
 (COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
@@ -388,7 +396,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `d4e21677`,
+The copied front end is byte-identical to its original at `49b3d073`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -400,13 +408,13 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 da3ec874f18812acafd2a3cadceb063a6f4284d08d6e6f87a5c8d53b0cc763c5  src/pli_lexer.rl
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 b630e0563bb4924da033f38c789c37dedddbb0fd953ae254530223ee2fb8b8a7  src/pli_float.h
-6c2a8aa7c355e9cce73829d844be400092a7eb3fef428dfdcb3dba4b9dd1da2c  src/pli_pic.h
-2383eb2fb53f003b947fd3c512df899333c949e0861a436e74201d2c30ee5f2c  src/pli_lower.h
-3d0180d4d32959cdd62cb45ea2d2f1454ae7b2054637d2f834f8811593b4f23e  src/pli_parse.h
+a42dbe4057f5d4c948e98daf26b2cd3ce722d19d065f65a9863e17868be12ce0  src/pli_pic.h
+06636469454d2d577d44e2428478d75cd7e134b1ec022e4db4d7da62bc37400a  src/pli_lower.h
+0d5d98d488173be6b0c86b6a0aa405d0671aa4f507b188f597414e530b9308df  src/pli_parse.h
 cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
-7d6e570fddad62dc18b1d570df5d748f5adc1b856b24ac29502f82dd76b67bfb  src/pli_stmt.h
-79d0afbf3e75e19354055823cb35de9ece62ff6dfb06a9dab8b8f9e5c096334a  src/pli_walk.h
-0d346a58e1fc9c5d54400fb59933d79ac6c39729e66c0c02b80218d84ceecad9  src/pli.c
+ea135b72c77b581552beac02c4253d14a6d284669dcfe93f364bfef3db9090a1  src/pli_stmt.h
+8c3ad3371676b51059bd73519bed51646800734ab4e4be7ef2c8b34a9a80dff5  src/pli_walk.h
+4047e9c68ea8d8f73485fbd9e23d7b8946cf498e3861d47a1349e8b2115f34e3  src/pli.c
 ```
 
 To see what pli has changed since:

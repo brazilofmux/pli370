@@ -329,3 +329,13 @@ without variables; libc370 answers a request for 0 bytes with NULL
 of the test programs, hello among them, where the host's calloc
 returns a pointer.  Fixed at `d4e21677`.  A request for 0 bytes is
 worth a look in any front-end change: only MVS shows it.
+
+Taken up at `571b2ca5`, `ad1cf250` and `49b3d073`: `*PROCESS`
+continued, iSUB defining (and correspondence defining of strings of
+another length, element by element, as F has it), and F's character
+and floating-point pictures.  The pictures' run time converts a
+decimal to FLOAT through strtod (`dec_to_dbl`), which PLIRT replaces
+with its exact conversion, as for the other decimals; `pli_pic.h`'s
+`pic_fdigits` formats with `sprintf("%.14e")`, which PLIRT uses as
+libc370 has it: `picflt` and `picchr` give F's answers on MVS.  The
+overpunched T, I, R and Y stay refused.

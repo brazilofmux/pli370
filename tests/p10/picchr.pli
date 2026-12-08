@@ -1,0 +1,27 @@
+ PICCHR: PROC OPTIONS(MAIN);
+   /* character-string pictures (GC28-8201-4 Section D): X any
+      character, A a letter or a blank, 9 a digit or a blank; a
+      string assigned left-adjusted, padded or cut, then checked:
+      CONVERSION (618) if a character does not fit, ONSOURCE the
+      string, tried again on a normal return */
+   DCL (ONCODE, ONSOURCE) BUILTIN;
+   DCL C PIC 'AA9X';
+   DCL D PIC '99X99' INIT('12/34');
+   DCL T CHAR(6);
+   ON CONVERSION BEGIN;
+      PUT SKIP LIST('CONV', ONCODE, ONSOURCE);
+      ONSOURCE = 'XX9X';
+   END;
+   C = 'AB3$'; PUT SKIP LIST(C);
+   C = 'AB'; PUT SKIP LIST(C || '*');
+   T = 'A13$'; C = T; PUT SKIP LIST(C);
+   T = 'AB9DEF'; C = T; PUT SKIP LIST(C);
+   T = 'a b7'; C = T; PUT SKIP LIST(C);
+   PUT SKIP LIST(D, LENGTH(D));
+   PUT SKIP EDIT('XY7Z')(P'AAXX');
+   PUT SKIP EDIT(C, D)(P'XXXX', X(1), A);
+   GET EDIT(C)(P'AA9X');
+   PUT SKIP LIST(C);
+   GET SKIP EDIT(C)(P'AA9X');
+   PUT SKIP LIST(C);
+ END PICCHR;

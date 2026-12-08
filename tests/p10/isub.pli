@@ -1,0 +1,36 @@
+ ISUB: PROC OPTIONS(MAIN);
+   /* correspondence defining (GC28-8201-4 Section I): iSUB in the
+      base's subscripts -- a diagonal, an anti-diagonal, a row, a
+      transpose -- and arrays of one shape apart, B(I) the first
+      characters of A(I); element by element, whole, in and out */
+   DCL M(3,3) FIXED BIN(31) INIT(11,12,13,21,22,23,31,32,33);
+   DCL D(3) FIXED BIN(31) DEF M(1SUB,1SUB);
+   DCL X(3) FIXED BIN(31) DEF M(1SUB,4-1SUB);
+   DCL R(3) FIXED BIN(31) DEF M(2,1SUB);
+   DCL T(3,3) FIXED BIN(31) DEF M(2SUB,1SUB);
+   DCL W(3) FIXED BIN(31);
+   DCL A(2:4) CHAR(6) INIT('ABCDEF', 'GHIJKL', 'MNOPQR');
+   DCL B(2:4) CHAR(2) DEF A;
+   DCL S FIXED BIN(31);
+   DCL V CHAR(10) VARYING;
+   PUT SKIP LIST(D, X);
+   PUT SKIP LIST(R, T(1,3));
+   S = D(1) + D(2) + D(3);
+   PUT SKIP LIST(S);
+   D = D + 100;
+   PUT SKIP LIST(M);
+   W = X;
+   PUT SKIP LIST(W);
+   T(1,2) = 0;
+   PUT SKIP LIST(M(2,1));
+   B = 'ZZ';
+   PUT SKIP LIST(A);
+   B(3) = 'YY';
+   PUT SKIP LIST(A(3), B);
+   V = STRING(B);
+   PUT SKIP LIST(V);
+   GET LIST(D);
+   PUT SKIP EDIT(D)(3 F(4));
+   GET SKIP EDIT(B)(3 A(2));
+   PUT SKIP LIST(A);
+ END ISUB;

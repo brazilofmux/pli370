@@ -1,0 +1,5 @@
+/* EXPECT: by correspondence, the elements have the same attributes */
+ CORRTYPE: PROC OPTIONS(MAIN);
+   DCL M(3,3) FIXED BIN(31) INIT((9)0);
+   DCL D(3) FIXED BIN(15) DEF M(1SUB,1SUB);
+ END CORRTYPE;

@@ -1,0 +1,18 @@
+ PICVAL: PROC OPTIONS(MAIN);
+   /* VALID (G 9.5.4.82) of PL/I (F)'s pictures too: a floating-point
+      picture's characters edited from some value, a character-string
+      picture's each fitting its position (F has no VALID) */
+   DCL F PIC '-9V.99ES99';
+   DCL C PIC 'AA9X';
+   DCL FC CHAR(9) DEF F;
+   DCL CC CHAR(4) DEF C;
+   F = 12.5;
+   C = 'AB1*';
+   PUT SKIP LIST(VALID(F), VALID(C));
+   FC = ' 1.2XE+01';
+   CC = 'A11*';
+   PUT SKIP LIST(VALID(F), VALID(C));
+   FC = '-1.25E-01';
+   CC = 'Z 9 ';
+   PUT SKIP LIST(VALID(F), VALID(C), F);
+ END PICVAL;

@@ -1,4 +1,4 @@
- /* EXPECT: picture is not a numeric picture */
+ /* EXPECT: picture is not one this implementation takes */
  R: PROCEDURE OPTIONS(MAIN);
     DCL P PIC '(ZZ9';
  END R;

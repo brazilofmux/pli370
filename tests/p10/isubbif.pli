@@ -1,0 +1,12 @@
+ ISUBBIF: PROC OPTIONS(MAIN);
+   /* the bounds of an array defined by correspondence are its own,
+      and SUM and PROD take it: pli's; PL/I (F) refuses an iSUB
+      array as any argument, a built-in's too (IEM0798I) */
+   DCL M(3,3) FIXED BIN(31) INIT(11,12,13,21,22,23,31,32,33);
+   DCL D(0:2) FIXED BIN(31) DEF M(1SUB+1,1SUB+1);
+   DCL A(2:4) CHAR(6) INIT('ABCDEF', 'GHIJKL', 'MNOPQR');
+   DCL B(2:4) CHAR(2) DEF A;
+   PUT SKIP LIST(LBOUND(D, 1), HBOUND(D, 1), D(0));
+   PUT SKIP LIST(LBOUND(B, 1), DIM(B, 1));
+   PUT SKIP LIST(SUM(D), PROD(D));
+ END ISUBBIF;

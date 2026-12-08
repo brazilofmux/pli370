@@ -115,8 +115,9 @@ column 1 as well:
 A string or an identifier may continue from the last column of one
 card to the first column of the next.
 
-A `*PROCESS` card in column 1 is ignored.  The options of PL/I (F)
-belong in PARM.
+A `*PROCESS` card in column 1 is ignored, with the cards after it
+when its options continue onto them up to the semicolon.  The options
+of PL/I (F) belong in PARM.
 
 `%INCLUDE NAME` reads member NAME of the partitioned data set at
 `//PLI.SYSLIB`, which the job supplies when the program includes

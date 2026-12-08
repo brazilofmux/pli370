@@ -1,0 +1,10 @@
+*PROCESS SOURCE, NOXREF,
+   MARGINS(2,72) OPT(TIME);
+*PROCESS A(F)
+   ATTRIBUTES;
+ PROCCONT: PROC OPTIONS(MAIN);
+   /* a *PROCESS statement continued onto the next line, through
+      its semicolon (IBM's), and one left without its semicolon,
+      which is one line (tests/p10/procnosc) */
+   PUT SKIP LIST('LINE', 9);
+ END PROCCONT;

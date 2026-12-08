@@ -1,4 +1,5 @@
-/* pli_pic.h -- numeric pictures (G 4.6.6, 9.6.2), shared by the
+/* pli_pic.h -- pictures (G 4.6.6, 9.6.2; PL/I (F)'s character-string
+ * and floating-point ones, GC28-8201-4 Section D), shared by the
  * compiler (to check a picture and find its precision and length) and
  * the run time (to edit values into it and to validate strings
  * against it).  Plain C: no allocation, characters only by literal
@@ -318,23 +319,21 @@ step7_9:
             continue;
         }
         if (c == 'V') {
-            /* Case 4.6 */
+            /* Case 4.6: Step 4.1.1 -- suppression ends here, whatever
+             * the digits after (ZZZV.99 holding 0 is '   .00', as
+             * PL/I (F) prints it too; Step 2 has blanked a picture of
+             * no 9 holding 0) */
             if (supon) {
-                int nz;
-                int t;
-                nz = 0;
-                for (t = j; t < pc->p; t++)
-                    if (d[t] != '0') nz = 1;
-                if (nz) {
-                    supon = 0;
-                    if (stype == '$' || stype == 'S' || stype == '+' || stype == '-' || stype == '(') out[k - 1] = pic_sign(stype, sgn);
-                    else if (stype == '<') {
-                        int m;
-                        PicEl *is;
-                        is = &pc->el[stype_ins];
-                        k = k - is->nins;
-                        for (m = 0; m < is->nins; m++) out[k++] = is->ins[m];
-                    }
+                supon = 0;
+                if (stype == '$' || stype == 'S' || stype == '+' || stype == '-' || stype == '(') out[k - 1] = pic_sign(stype, sgn);
+                else if (stype == '<') {
+                    int m;
+                    int t;
+                    PicEl *is;
+                    is = &pc->el[stype_ins];
+                    k = k - is->nins;
+                    for (t = 0; t < is->nins; t++) out[k + t] = ' ';
+                    for (m = 0; m < is->nins; m++) out[k++] = is->ins[m];
                 }
             }
             if (!stype) stype = 1;
@@ -402,4 +401,174 @@ static int pic_valid(Pic *pc, const char *v, int n, char *d, int *sgn) {
         if (same) { *sgn = s; return 1; }
     }
     return 0;
+}
+
+/* --- PL/I (F)'s pictures beyond G's (GC28-8201-4 Section D) ---------
+ * A character-string picture is X A and 9 alone, an A or X among them:
+ * a string of that many characters, X any, A a letter (A to Z) or a
+ * blank, 9 a digit or a blank.  A floating-point picture is two
+ * numeric fields, the mantissa and the exponent, E (a character E in
+ * the value) or K (none) between them; the exponent field has no V.
+ * Neither has insertion strings, and a floating-point one no CR, DB,
+ * ( ) or >. */
+
+static int pic_isletter(int c) {
+    const char *u;
+    for (u = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"; *u; u++)
+        if (*u == c) return 1;
+    return 0;
+}
+
+/* 1 if s[0..n-1] is a character-string picture */
+static int pic_ischar(const char *s, int n) {
+    int i;
+    int ax;
+    ax = 0;
+    if (n < 1) return 0;
+    for (i = 0; i < n; i++) {
+        if (s[i] == 'X' || s[i] == 'x' || s[i] == 'A' || s[i] == 'a') ax = 1;
+        else if (s[i] != '9') return 0;
+    }
+    return ax;
+}
+
+/* does v[0..n-1] fit the character-string picture pic, as long */
+static int pic_cvalid(const char *pic, const char *v, int n) {
+    int i;
+    for (i = 0; i < n && pic[i]; i++) {
+        char c;
+        c = pic[i];
+        if (c == 'X' || c == 'x') continue;
+        if (v[i] == ' ') continue;
+        if ((c == 'A' || c == 'a') && !pic_isletter((unsigned char)v[i])) return 0;
+        if (c == '9' && !pic_isdigit((unsigned char)v[i])) return 0;
+    }
+    return i == n && !pic[i];
+}
+
+/* a floating-point picture's E or K: its index in s, -1 if s has none
+ * (or an insertion string, which no floating-point picture has) */
+static int pic_fdelim(const char *s, int n) {
+    int i;
+    int at;
+    at = -1;
+    for (i = 0; i < n; i++) {
+        int c;
+        c = pic_upper((unsigned char)s[i]);
+        if (c == '<') return -1;
+        if (c == 'E' || c == 'K' || s[i] == 'k') { if (at >= 0) return -1; at = i; }
+    }
+    return at;
+}
+
+/* the two fields of the floating-point picture s, n long: 0 if it is
+ * not one this implementation takes */
+static int pic_fparse(Pic *m, Pic *e, const char *s, int n) {
+    int d;
+    int i;
+    d = pic_fdelim(s, n);
+    if (d < 1 || d == n - 1) return 0;
+    if (!pic_parse(m, s, d) || !pic_parse(e, s + d + 1, n - d - 1)) return 0;
+    for (i = 0; i < m->n; i++) {
+        char k;
+        k = m->el[i].k;
+        if (k == 'C' || k == 'D' || k == '(' || k == ')' || k == '>') return 0;
+    }
+    for (i = 0; i < e->n; i++) {
+        char k;
+        k = e->el[i].k;
+        if (k != '9' && k != 'Z' && k != 'S' && k != '+' && k != '-' && k != 'B') return 0;
+    }
+    if (e->p > 3) return 0;         /* the exponent: three digits at most */
+    return 1;
+}
+
+/* the character-string length of a floating-point picture */
+static int pic_fnc(Pic *m, Pic *e, const char *s, int n) {
+    int d;
+    d = pic_fdelim(s, n);
+    return m->nc + (pic_upper((unsigned char)s[d]) == 'E') + e->nc;
+}
+
+/* the value v (its mantissa digits, its exponent, and their signs:
+ * dig[0..m->p-1], *ex, *sgn) as the floating-point picture holds it:
+ * the first significant digit in the mantissa's first digit position,
+ * the rest truncated, as PL/I (F) has it; the exponent such that
+ * v = sgn * mantissa * 10 ** ex, the mantissa's point at its V (or
+ * after its last digit) */
+static void pic_fdigits(Pic *m, double v, char *dig, int *ex, int *sgn) {
+    char b[64];
+    int i;
+    int j;
+    int x;
+    *sgn = v < 0 ? -1 : 1;
+    if (v < 0) v = -v;
+    if (v == 0) {
+        for (i = 0; i < m->p; i++) dig[i] = '0';
+        *ex = 0;
+        return;
+    }
+    /* fifteen significant digits, a double's decimal ones (0.3 is
+     * 3.00, not 2.99), then cut: d.ddd...e+xx */
+    sprintf(b, "%.14e", v);
+    j = 0;
+    for (i = 0; b[i] && b[i] != 'e' && j < m->p; i++)
+        if (pic_isdigit((unsigned char)b[i])) dig[j++] = b[i];
+    while (j < m->p) dig[j++] = '0';
+    for (i = 0; b[i] && b[i] != 'e'; i++) ;
+    x = b[i] ? atoi(b + i + 1) : 0;
+    *ex = x - (m->p - 1) + m->q;
+}
+
+/* EDIT for a floating-point picture: v into out; 0 where SIZE would be
+ * raised (a negative value, mantissa or exponent, with no sign, or an
+ * exponent too long for its field) */
+static int pic_fedit(Pic *m, Pic *e, char delim, double v, char *out) {
+    char dig[32];
+    char ed[8];
+    int ex;
+    int sgn;
+    int ok;
+    int k;
+    int t;
+    int a;
+    pic_fdigits(m, v, dig, &ex, &sgn);
+    ok = pic_edit(m, dig, sgn, out);
+    k = m->nc;
+    if (pic_upper((unsigned char)delim) == 'E') out[k++] = 'E';
+    a = ex < 0 ? -ex : ex;
+    for (t = e->p - 1; t >= 0; t--) { ed[t] = (char)('0' + a % 10); a = a / 10; }
+    if (a) ok = 0;
+    if (!pic_edit(e, ed, ex < 0 ? -1 : 1, out + k)) ok = 0;
+    return ok;
+}
+
+/* VALID for a floating-point picture: v[0..n-1] edited from some value,
+ * that value's text in txt ("-12300E-7"); 0 if none */
+static int pic_fvalid(Pic *m, Pic *e, char delim, const char *v, int n, char *txt) {
+    char dm[32];
+    char de[8];
+    int sm;
+    int se;
+    int k;
+    int i;
+    int x;
+    int nd;
+    k = m->nc + (pic_upper((unsigned char)delim) == 'E') + e->nc;
+    if (n != k) return 0;
+    if (!pic_valid(m, v, m->nc, dm, &sm)) return 0;
+    k = m->nc;
+    if (pic_upper((unsigned char)delim) == 'E') {
+        if (pic_upper((unsigned char)v[k]) != 'E') return 0;
+        k++;
+    }
+    if (!pic_valid(e, v + k, e->nc, de, &se)) return 0;
+    x = 0;
+    for (i = 0; i < e->p; i++) x = x * 10 + (de[i] - '0');
+    x = se * x - m->q;
+    nd = 0;
+    if (sm < 0) txt[nd++] = '-';
+    for (i = 0; i < m->p; i++) txt[nd++] = dm[i];
+    sprintf(txt + nd, "E%d", x);
+    return 1;
 }

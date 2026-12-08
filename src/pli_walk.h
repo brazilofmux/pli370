@@ -36,7 +36,9 @@
 #define TK_PTR    11   /* POINTER: an address in a word */
 #define TK_AREA   12   /* AREA(n): a size word, a word in use, n bytes; len is n */
 #define TK_OFFSET 13   /* OFFSET(a): a word, from a's bytes */
-#define TK_PIC    14   /* PICTURE (G 9.6.2): its len characters; its value FIXED DECIMAL(p,q) */
+#define TK_PIC    14   /* PICTURE (G 9.6.2): its len characters; its value FIXED DECIMAL(p,q),
+                        * or, a floating-point picture (ty_fpic), FLOAT DECIMAL(p);
+                        * a character-string picture is TK_CHAR, its pic set */
 #define TK_EVENT  15   /* EVENT (IBM's): a word, an MVS ECB; 0 incomplete */
 
 /* AREA's default size (G 1.5.2 item 26): PL/I (F)'s */
@@ -61,6 +63,11 @@ typedef struct {
     int var;       /* string: VARYING */
     char *pic;     /* PICTURE: the expanded picture (p, q its digits, len its characters) */
 } PTy;
+
+/* a floating-point picture (PL/I (F)'s) */
+static int ty_fpic(PTy t) {
+    return t.k == TK_PIC && t.pic && pic_fdelim(t.pic, (int)strlen(t.pic)) >= 0;
+}
 
 static PTy ty_fixbin(int p) { PTy t; memset(&t, 0, sizeof(t)); t.k = TK_FIXBIN; t.p = p; return t; }
 static PTy ty_fixdec(int p, int q) { PTy t; memset(&t, 0, sizeof(t)); t.k = TK_FIXDEC; t.p = p; t.q = q; return t; }
@@ -179,6 +186,8 @@ struct Sym {
     char *bad;           /* SK_PROC: an ENTRY declared with an attribute refused, why (when it is called) */
     int   s370opts;      /* SK_PROC: ENTRY OPTIONS(ASM ...), pli370's; 0 on SLOW-32 */
     int   defbad;        /* DEFINED refused already: said once, at its DECLARE */
+    int   corr;          /* DEFINED by correspondence (iSUB, or arrays of one
+                          * shape apart): 0 not known yet, 1 no, 2 yes */
     int   implicit;      /* declared implicitly (imp_declare, imp_entry): no
                           * DECLARE of the program's */
     /* per function being lowered */
@@ -403,7 +412,21 @@ static void sym_type(Sym *s, Attr *a, int line) {
         s->ty.k = TK_PIC;
         s->ty.pic = a->pic;
         if (pic_parse(&pc, a->pic, (int)strlen(a->pic))) { s->ty.p = pc.p; s->ty.q = pc.q; s->ty.len = pc.nc; }
-        else s->ty.len = 1;
+        else if (pic_ischar(a->pic, (int)strlen(a->pic))) {
+            /* a character-string picture (PL/I (F)'s): CHARACTER(n),
+             * each value it is given checked against the picture */
+            s->ty.k = TK_CHAR;
+            s->ty.len = (int)strlen(a->pic);
+        } else {
+            /* a floating-point one: its value FLOAT DECIMAL(p), p the
+             * mantissa's digits */
+            static Pic fe;
+            if (pic_fparse(&pc, &fe, a->pic, (int)strlen(a->pic))) {
+                s->ty.p = pc.p;
+                s->ty.q = pc.q;
+                s->ty.len = pic_fnc(&pc, &fe, a->pic, (int)strlen(a->pic));
+            } else s->ty.len = 1;
+        }
         return;
     }
     if (a->has & (AT_CHAR | AT_BIT)) {

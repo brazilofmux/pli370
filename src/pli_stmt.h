@@ -65,6 +65,8 @@ static Sym *whole_array(Ast *a) {
     if (!s || s->kind != SK_VAR || s->ndim == 0) return NULL;
     for (p = s->parent; p; p = p->parent)
         if (p->ndim) return NULL;   /* an array of structures' member: a cross-section */
+    if (s->sc == SC_DEFINED && !s->parent && def_corr(s))
+        return NULL;                /* not in storage of its own: element by element */
     cur_loc = a->cv;                /* for the base_addr that follows */
     return s;
 }
@@ -196,7 +198,10 @@ static int aggregate_bif(Ast *e, Val *r) {
         s = NULL;
         nd = 0;
         if (e->hasargs && nargs_of(e) >= 1 && nargs_of(e) <= 2) {
-            if ((s = whole_array(e->args)) != NULL) {
+            if ((s = whole_array(e->args)) != NULL ||
+                (e->args->k == E_REF && !e->args->hasargs && !e->args->z && (s = resolve(e->args)) != NULL &&
+                 s->kind == SK_VAR && s->sc == SC_DEFINED && !s->parent && def_corr(s))) {
+                /* a correspondence-defined array too: its own bounds */
                 for (nd = 0; nd < s->ndim; nd++) { lv[nd] = s; dv[nd] = nd; }
             } else if (e->args->k == E_REF && !pl_strict) {
                 /* an array of structures' member, its dimensions its
@@ -1020,7 +1025,7 @@ static Val builtin(Ast *e, int *done) {
         PTy t;
         Sym *ts;
         if (!e->hasargs || nargs_of(e) != 1 || e->args->k != E_REF || !ref_addr(e->args, &addr, &t, &ts) ||
-            t.k != TK_PIC) {
+            !(t.k == TK_PIC || (t.k == TK_CHAR && t.pic))) {
             w_error("VALID takes a PICTURE variable (G 9.5.4.82)");
             return v_bad();
         }
@@ -1946,6 +1951,20 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
             Sym *s;
             int k;
             s = whole_array(a);
+            if (!s && a->k == E_REF && !a->hasargs && !a->z) {
+                Sym *ds;
+                resolve_quiet = 1;
+                ds = resolve(a);
+                resolve_quiet = 0;
+                if (ds && ds->kind == SK_VAR && ds->sc == SC_DEFINED && !ds->parent && def_corr(ds)) {
+                    sprintf(m, "argument %d of %s: %s, DEFINED by correspondence, is no argument "
+                               "(GC28-8201-4 Section I): pass its base, and define it on the parameter",
+                            i + 1, p->name, ds->name);
+                    w_error(m);
+                    slots[ns++] = iconst(0);
+                    continue;
+                }
+            }
             if (!s || s->ndim != ps->ndim || !same_type(s->ty, ps->ty)) {
                 sprintf(m, "argument %d of %s must be an array like parameter %s (no dummy arrays in Subset G)", i + 1, p->name, ps->name);
                 w_error(m);
@@ -3416,8 +3435,8 @@ static void edit_begin(EditCx *c, Ast *pair, int f, int isget, int line) {
 static void edit_put_value(int f, Val x) {
     edit_next();
     if (ty_float(x.t)) {
-        int args[6];
-        int tags[6];
+        int args[8];
+        int tags[8];
         int hi;
         int na;
         int lo;
@@ -3427,7 +3446,12 @@ static void edit_put_value(int f, Val x) {
         lo = flt_wide(x, &hi);
         push_dbl(args, tags, &na, lo, hi);
         args[na] = iconst(ty_conv_flt(x.t, 0).p); tags[na] = 0; na++;
-        call_t("pli_eout_flt", na, args, tags, NULL);
+        if (x.picn > 0) {
+            /* a floating-point picture's value: for A, its characters */
+            args[na] = x.pica; tags[na] = 0; na++;
+            args[na] = iconst(x.picn); tags[na] = 0; na++;
+            call_t("pli_eout_fltpic", na, args, tags, NULL);
+        } else call_t("pli_eout_flt", na, args, tags, NULL);
     } else if (x.t.k == TK_FIXDEC && x.picn > 0) {
         int a[6];
         a[0] = f; a[1] = ecx->fm; a[2] = dec_addr(&x); a[3] = ddesc(x.t);
@@ -5622,7 +5646,9 @@ static int rec_target(Ast *r, int *addr, int *size, int *var) {
         return 1;
     }
     if (!ref_addr(r, addr, &t, &s)) {
-        if (t.k == TK_STRUCT || (s && s->ty.k == TK_STRUCT))
+        if (s && s->sc == SC_DEFINED && !s->parent && def_corr(s))
+            w_error("a record's variable has storage of its own: one DEFINED by correspondence has not (GC28-8201-4 Section I)");
+        else if (t.k == TK_STRUCT || (s && s->ty.k == TK_STRUCT))
             /* IX(2), an element of an array of structures: PL/I (F)
              * refuses the subscript (IEM0236I) */
             w_error("a record's variable is unsubscripted, an element of an array of structures not (GC28-8201-4)");
@@ -6348,6 +6374,7 @@ static void defined_check(Sym *s) {
     int simple, nb;
     r = s->at ? s->at->defref : NULL;
     if (!r || s->at->pos || s->defbad) return;
+    if (def_corr(s) || s->defbad) return;       /* correspondence: its own rules */
     save = cur_env;
     cur_env = s->blk;
     resolve_quiet = 1;
@@ -6367,6 +6394,158 @@ static void defined_check(Sym *s) {
     nb = r->hasargs ? (bs->ty.k == TK_STRUCT ? bs->size : ty_bytes(bs->ty)) : sym_bytes(bs);
     if (!simple && !(str_class(s) && str_class(s) == str_class(bs) && sym_bytes(s) <= nb))
         defined_refused(s, bs, nb);
+}
+
+/* the largest i of an iSUB in e, 0 if it has none */
+static int has_isub(Ast *e) {
+    int m;
+    int k;
+    m = 0;
+    for (; e; e = e->next) {
+        if (e->k == E_ISUB && e->op > m) m = e->op;
+        if ((k = has_isub(e->x)) > m) m = k;
+        if ((k = has_isub(e->y)) > m) m = k;
+        if ((k = has_isub(e->args)) > m) m = k;
+        if (e->k == E_REF && (k = has_isub(e->z)) > m) m = k;
+    }
+    return m;
+}
+
+/* Correspondence defining (GC28-8201-4 Section I): s an array, element
+ * by element the base's -- with iSUB in the base's subscripts, the
+ * element they give with iSUB the defined element's i-th subscript;
+ * or an array of as many dimensions, unsubscripted, no POSITION: the
+ * element of the same subscripts.  Where that is the same storage as
+ * laid one over the other -- the same attributes and bounds -- it is
+ * the simple defining defined_addr has.  The elements alike but for
+ * a string's length, the defined's no longer. */
+static int def_corr(Sym *s) {
+    Ast *r;
+    Sym *bs;
+    Blk *save;
+    char m[300];
+    int d;
+    PTy a, b;
+    if (s->corr) return s->corr == 2;
+    s->corr = 1;
+    r = s->at ? s->at->defref : NULL;
+    if (!r || s->at->pos || !s->ndim || s->ty.k == TK_STRUCT) return 0;
+    save = cur_env;
+    cur_env = s->blk;
+    resolve_quiet = 1;
+    bs = resolve(r);
+    resolve_quiet = 0;
+    cur_env = save;
+    if (!bs || bs->ty.k == TK_STRUCT || major_of(bs)->sc == SC_DEFINED || major_of(bs)->sc == SC_BASED) return 0;
+    if ((d = has_isub(r->args)) > 0) {
+        Ast *c;
+        int ns;
+        if (d > s->ndim) {
+            snprintf(m, sizeof m, "%s DEFINED %s: %dSUB, and %s has %d dimension%s (GC28-8201-4 Section I)",
+                     s->name, bs->name, d, s->name, s->ndim, s->ndim == 1 ? "" : "s");
+            pl_error_at(s->line, m);
+            s->defbad = 1;
+            return 0;
+        }
+        ns = 0;
+        for (c = r; c; c = c->z) ns += nargs_of(c);
+        if (ns != path_dims(bs)) {
+            snprintf(m, sizeof m, "%s DEFINED %s: a subscript for each of %s's %d dimension%s (GC28-8201-4 Section I)",
+                     s->name, bs->name, bs->name, path_dims(bs), path_dims(bs) == 1 ? "" : "s");
+            pl_error_at(s->line, m);
+            s->defbad = 1;
+            return 0;
+        }
+    } else {
+        if (r->hasargs || path_dims(bs) != s->ndim || bs->parent) return 0;
+        if (same_type(s->ty, bs->ty) && !s->dyn && !bs->dyn) {
+            for (d = 0; d < s->ndim; d++)
+                if (s->lo[d] != bs->lo[d] || s->ext[d] != bs->ext[d]) break;
+            if (d == s->ndim) return 0;     /* simple defining */
+        }
+    }
+    a = s->ty;
+    b = bs->ty;
+    if ((a.k == TK_CHAR || a.k == TK_BIT) && a.k == b.k && !a.var && !b.var && a.len >= 0 && b.len >= 0) {
+        if (a.len > b.len) {
+            snprintf(m, sizeof m, "%s DEFINED %s: an element is no longer than the base's (GC28-8201-4 Section I)", s->name, bs->name);
+            pl_error_at(s->line, m);
+            s->defbad = 1;
+            return 0;
+        }
+    } else if (!same_type(a, b)) {
+        snprintf(m, sizeof m, "%s DEFINED %s: by correspondence, the elements have the same attributes (GC28-8201-4 Section I)",
+                 s->name, bs->name);
+        pl_error_at(s->line, m);
+        s->defbad = 1;
+        return 0;
+    }
+    s->corr = 2;
+    s->defbad = 1;          /* defined_check's overlay rules are not these */
+    return 1;
+}
+
+/* the address of s(subs), s correspondence-defined: its base's element */
+static int corr_addr(Sym *s, Ast **subs, int nsub) {
+    int v[MAX_DIM];
+    int sv[MAX_DIM];
+    int svn;
+    int d;
+    int addr;
+    PTy t;
+    Sym *ts;
+    Ast *r;
+    Ast rr;
+    Ast hv[MAX_DIM];
+    Blk *save;
+    char msg[200];
+    if (nsub != s->ndim) {
+        sprintf(msg, "%s has %d dimension%s; %d subscript%s given", s->name, s->ndim, s->ndim == 1 ? "" : "s",
+                nsub, nsub == 1 ? "" : "s");
+        w_error(msg);
+        return iconst(0);
+    }
+    for (d = 0; d < nsub; d++) {
+        Val x;
+        if (subs[d]->k == E_REF && strcmp(subs[d]->s, "*") == 0) {
+            w_error("cross-sections are not Subset G here (G App. D.7.2 item 11)");
+            return iconst(0);
+        }
+        x = ex(subs[d]);
+        if (!need_arith(&x, "a subscript")) return iconst(0);
+        v[d] = to_int(x);
+        if (cond_enabled(C_SUBSCRIPTRANGE))
+            raise_if(bin(HI_XOR, bin(HI_SLTU, bin(HI_SUB, v[d], dim_lo(s, d)), dim_ext(s, d)), iconst(1)),
+                     C_SUBSCRIPTRANGE, 520);
+    }
+    r = s->at->defref;
+    if (!r->hasargs) {
+        /* the same subscripts */
+        rr = *r;
+        rr.z = NULL;
+        rr.args = NULL;
+        rr.hasargs = 1;
+        for (d = 0; d < nsub; d++) {
+            memset(&hv[d], 0, sizeof(Ast));
+            hv[d].k = E_HV;
+            hv[d].line = r->line;
+            hv[d].len = v[d];
+            hv[d].next = d + 1 < nsub ? &hv[d + 1] : NULL;
+        }
+        rr.args = &hv[0];
+        r = &rr;
+    }
+    svn = isub_n;
+    for (d = 0; d < svn; d++) sv[d] = isub_v[d];
+    for (d = 0; d < nsub; d++) isub_v[d] = v[d];
+    isub_n = nsub;
+    save = cur_env;
+    cur_env = s->blk;
+    if (!ref_addr(r, &addr, &t, &ts)) addr = iconst(0);
+    cur_env = save;
+    isub_n = svn;
+    for (d = 0; d < svn; d++) isub_v[d] = sv[d];
+    return addr;
 }
 
 /* DEFINED (G 4.x; App. D.5.2): the base reference's address, read in

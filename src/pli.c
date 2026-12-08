@@ -253,6 +253,55 @@ static char *read_file(char *path, int *np) {
 }
 #endif
 
+/* the text of the line at i within the margins: [*a, *b) */
+static void proc_cols(char *src, int n, int i, int *a, int *b) {
+    int e;
+    for (e = i; e < n && src[e] != '\n'; e++) ;
+    *a = i;
+    *b = e;
+    if (pl_margin_l > 1 || pl_margin_r > 0) {
+        if (pl_margin_r > 0 && i + pl_margin_r < e) *b = i + pl_margin_r;
+        if (pl_margin_l > 1) *a = i + pl_margin_l - 1 < *b ? i + pl_margin_l - 1 : *b;
+    }
+}
+
+/* how many lines after the *PROCESS line at i continue it: none if it
+ * has its ;, else those through the next ; -- each of options only
+ * (names, numbers, parentheses, commas, blanks, quoted strings),
+ * nothing after the ;, at most eight; none if they are not, so a
+ * *PROCESS with its ; left off is still one line */
+static int proc_more(char *src, int n, int i) {
+    int a;
+    int b;
+    int k;
+    int q;
+    int lines;
+    proc_cols(src, n, i, &a, &b);
+    q = 0;
+    for (k = a; k < b; k++) {
+        if (src[k] == '\'') q = !q;
+        else if (src[k] == ';' && !q) return 0;
+    }
+    for (lines = 1; lines <= 8; lines++) {
+        while (i < n && src[i] != '\n') i++;
+        if (i >= n) return 0;
+        i++;
+        proc_cols(src, n, i, &a, &b);
+        for (k = a; k < b; k++) {
+            unsigned char c;
+            c = (unsigned char)src[k];
+            if (c == '\'') { for (k++; k < b && src[k] != '\''; k++) ; continue; }
+            if (c == ';') {
+                for (k++; k < b; k++) if (src[k] != ' ' && src[k] != '\t' && src[k] != '\r') return 0;
+                return lines;
+            }
+            if (!(isalnum(c) || c == '_' || c == '(' || c == ')' || c == ',' || c == ' ' || c == '\t' ||
+                  c == '\r' || c == '-' || c == '+' || c == '.' || c == '=')) return 0;
+        }
+    }
+    return 0;
+}
+
 /* *PROCESS and %PROCESS lines (IBM's, beyond G): compiler options,
  * not PL/I; blanked to their line end, so the lines keep their numbers.
  * *PROCESS is in column 1; %PROCESS may follow blanks. */
@@ -284,8 +333,19 @@ static void process_lines(char *src, int n) {
         if (ok && j + 8 < n && (isalnum((unsigned char)src[j + 8]) || src[j + 8] == '_')) ok = 0;
         if (ok) j = i;
         if (ok) {
+            int e;
+            int more;
             if (pl_strict) pl_error_at(line, "*PROCESS is not PL/I: a compiler's options");
+            more = proc_more(src, n, i);
             while (j < n && src[j] != '\n') src[j++] = ' ';
+            /* continued (IBM's: "you can continue the %PROCESS
+             * statement onto the next line"): through its ; */
+            for (; more > 0; more--) {
+                i = j + 1;
+                line++;
+                for (e = i; e < n && src[e] != '\n'; e++) src[e] = ' ';
+                j = e;
+            }
         }
         while (i < n && src[i] != '\n') i++;
         i++;

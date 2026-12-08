@@ -1,0 +1,6 @@
+*PROCESS SOURCE
+ PROCNOSC: PROC OPTIONS(MAIN);
+   /* a *PROCESS without its semicolon is one line: the procedure
+      after it is not taken for its options */
+   PUT SKIP LIST('LINE', 2);
+ END PROCNOSC;

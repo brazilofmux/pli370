@@ -1,0 +1,9 @@
+/* EXPECT: D, DEFINED by correspondence, is no argument */
+ ISUBARG: PROC OPTIONS(MAIN);
+   DCL M(3,3) FIXED BIN(31) INIT((9)0);
+   DCL D(3) FIXED BIN(31) DEF M(1SUB,1SUB);
+   CALL P(D);
+ P: PROC(Z);
+   DCL Z(*) FIXED BIN(31);
+ END P;
+ END ISUBARG;

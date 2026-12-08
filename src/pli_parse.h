@@ -267,6 +267,8 @@ struct Decl {
                         * s an expanded picture, len a B item's radix; rep an
                         * iteration factor, args its list (op FK_ITER); z R's name */
 #define E_PAIR    29   /* an EDIT pair: args the data list, y the format list */
+#define E_ISUB    31   /* iSUB, a defined array's i-th subscript in its DEFINED
+                        * base's subscripts (IBM's): op i */
 #define E_HV      30   /* a value already computed: len its HIR value, FIXED BIN(31);
                         * op 1, CHARACTER: len its address, eidx its length */
 #define S_FORMAT  46   /* label: FORMAT(list); args the format list */
@@ -670,10 +672,40 @@ static Ast *p_ref1(void) {
     return r;
 }
 
+#define PIC_BAD "this picture is not one this implementation takes: numeric (G 4.6.6.1), " \
+                "floating-point or character-string (GC28-8201-4 Section D)"
+
+/* a picture's kind: 1 numeric (G's), 2 floating-point, 3 character-
+ * string (PL/I (F)'s, beyond G); 0 if it is none of them */
+static int pic_kind(Pic *pc, const char *s, int n) {
+    static Pic fe;
+    if (pic_parse(pc, s, n)) return 1;
+    if (pic_ischar(s, n)) {
+        p_beyond("a character-string picture is IBM's, not Subset G (G 4.6.6.1)");
+        return 3;
+    }
+    if (pic_fparse(pc, &fe, s, n)) {
+        p_beyond("a floating-point picture is IBM's, not Subset G (G 4.6.6.1)");
+        return 2;
+    }
+    return 0;
+}
+
 static Ast *p_primary(void) {
     Ast *e;
     int line;
     line = tline();
+    if (tk() == T_NUM && tk_at(tp + 1) == T_ID && strcmp(tk_s[tp + 1], "SUB") == 0 &&
+        strspn(tk_s[tp], "0123456789") == strlen(tk_s[tp]) && atoi(tk_s[tp]) >= 1) {
+        /* iSUB (IBM's): the defined array's i-th subscript, in the
+         * subscripts of its DEFINED base (GC28-8201-4 Section I) */
+        p_beyond("iSUB defining is IBM's, not Subset G (G App. D)");
+        e = new_ast(E_ISUB, line);
+        e->op = atoi(tk_s[tp]);
+        adv();
+        adv();
+        return e;
+    }
     if (tk() == T_NUM) {
         e = new_ast(E_NUM, line);
         e->s = tk_s[tp];
@@ -1186,7 +1218,7 @@ static void p_attrs(Attr *a) {
             if (tk() != T_STR) p_error("PICTURE is followed by a picture string");
             else {
                 k = pic_expand(tk_s[tp], tk_len[tp], buf, (int)sizeof(buf));
-                if (k < 0 || !pic_parse(&pc, buf, k)) p_error("this picture is not a numeric picture G takes (G 4.6.6.1)");
+                if (k < 0 || !pic_kind(&pc, buf, k)) p_error(PIC_BAD);
                 else a->pic = pl_save(buf, k);
                 adv();
             }
@@ -1711,7 +1743,7 @@ static Ast *p_fmt_item(void) {
         f->op = FK_P;
         if (tk() != T_STR) { p_error("P is followed by a picture string"); return NULL; }
         k = pic_expand(tk_s[tp], tk_len[tp], buf, (int)sizeof(buf));
-        if (k < 0 || !pic_parse(&pc, buf, k)) p_error("this picture is not a numeric picture G takes (G 4.6.6.1)");
+        if (k < 0 || !pic_kind(&pc, buf, k)) p_error(PIC_BAD);
         f->s = pl_save(buf, k < 0 ? 0 : k);
         f->len = k < 0 ? 0 : k;
         adv();

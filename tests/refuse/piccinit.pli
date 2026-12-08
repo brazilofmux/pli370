@@ -1,0 +1,5 @@
+ /* EXPECT: does not fit the character-string picture */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL P PIC 'AA9X' STATIC INIT('A11X');
+    PUT LIST(P);
+ END R;

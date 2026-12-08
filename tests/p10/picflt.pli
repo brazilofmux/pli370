@@ -1,0 +1,39 @@
+ PICFLT: PROC OPTIONS(MAIN);
+   /* floating-point pictures (GC28-8201-4 Section D): a mantissa
+      field, E or K, an exponent field; the first significant digit
+      in the first digit position, the rest truncated; the value
+      FLOAT DECIMAL(p), p the mantissa's digits */
+   DCL (ONCODE, ONSOURCE) BUILTIN;
+   DCL F PIC '-9V.99ES99';
+   DCL G PIC 'ZZZV.99KS99';
+   DCL H PIC 'SZ99V.99ES99';
+   DCL J PIC 'S9.999K-99';
+   DCL S STATIC PIC '-9V.999ES99' INIT(-0.0625);
+   DCL Y FLOAT DEC(16);
+   DCL T CHAR(9);
+   F = 1235.5; PUT SKIP LIST(F);
+   F = 0.99999; PUT SKIP LIST(F);
+   F = -9.996E-12; PUT SKIP LIST(F);
+   F = 0; PUT SKIP LIST(F);
+   F = 0.3; PUT SKIP LIST(F);
+   G = 123; PUT SKIP LIST(G);
+   G = 0; PUT SKIP LIST(G);
+   H = 123; PUT SKIP LIST(H);
+   H = -0.5; PUT SKIP LIST(H);
+   J = -0.000123; PUT SKIP LIST(J);
+   F = 1.5E9; PUT SKIP LIST(F, S);
+   Y = H;
+   PUT SKIP LIST(Y, F + 1, H * 2);
+   T = F;
+   PUT SKIP LIST(T);
+   PUT SKIP EDIT(1235.5, -0.04)(P'S9V.999ES99', X(1), P'9.9KS9');
+   PUT SKIP EDIT(F, H)(P'S9V.9E99', X(1), A);
+   GET EDIT(F, G)(P'-9V.99ES99', X(1), P'ZZZV.99KS99');
+   PUT SKIP LIST(F, G, F * 10, G + 1);
+   ON CONVERSION BEGIN;
+      PUT SKIP LIST('CONV', ONCODE, ONSOURCE);
+      ONSOURCE = ' 1.00E+00';
+   END;
+   GET SKIP EDIT(F)(P'-9V.99ES99');
+   PUT SKIP LIST(F);
+ END PICFLT;

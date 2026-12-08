@@ -129,16 +129,39 @@ END PICS;
  $1,234.50                42                    -042
 ```
 
-PL/I (F)'s character pictures (`X`, `A`), its floating-point pictures
-(`E`, `K`), and the overpunched signs (`T`, `I`, `R`) and `Y` are not
-taken yet:
+A **floating-point picture**, PL/I (F)'s, has a mantissa and an
+exponent field, divided by `E` (which is printed) or `K` (which is
+not); the exponent field is `S` or `+` or `-` and digits.  A
+**character picture** has `X` (any character), `A` (a letter or a
+blank) and `9` (a digit or a blank), and is a string, not a number:
+assigning a value that does not fit the picture raises CONVERSION.
 
-```{.pli .stmts .refuse expect="not a numeric picture"}
-   DECLARE CODE PICTURE 'XXX9A';
+```{.pli .compile .run}
+PICS2: PROCEDURE OPTIONS(MAIN);
+   DECLARE F PICTURE 'S9V.999ES99',
+           CODE PICTURE 'AAX99';
+   F = 1234.5;
+   CODE = 'AB-12';
+   PUT SKIP LIST(F, CODE);
+   ON CONVERSION BEGIN;
+      PUT SKIP LIST('CONVERSION', ONCODE());
+      GO TO DONE;
+   END;
+   CODE = '1B-12';
+DONE:
+END PICS2;
 ```
 
-For a character picture, declare `CHARACTER(n)` and check the
-characters with VERIFY.
+```{.output}
++1.234E+03              AB-12
+CONVERSION                         618
+```
+
+The overpunched signs (`T`, `I`, `R`) and `Y` are not taken:
+
+```{.pli .stmts .refuse expect="not one this implementation takes"}
+   DECLARE CODE PICTURE '99T';
+```
 
 ## Strings
 

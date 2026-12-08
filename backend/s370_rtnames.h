@@ -248,6 +248,11 @@ static char *s370_rt_map[] = {
     "pli_display_reply", "PLIDISPR",
     "pli_locate",        "PLILOCAT",
     "pli_read_ignore",   "PLIRIGN",
+    /* pli 49b3d073: F's character and floating-point pictures */
+    "pli_eout_fltpic",   "PLIEOFPC",
+    "pli_fpic_value",    "PLIFPVAL",
+    "pli_fpic_store",    "PLIFPSTO",
+    "pli_cpic_move",     "PLICPMOV",
     /* pli's P10: STRINGRANGE; PUT DATA and GET DATA */
     "pli_strg",          "PLISTRG",
     "pli_put_data",      "PLIPDATA",

@@ -1,0 +1,5 @@
+/* EXPECT: iSUB is in the subscripts of a DEFINED attribute's base */
+ ISUBOUT: PROC OPTIONS(MAIN);
+   DCL I FIXED BIN(31);
+   I = 1SUB;
+ END ISUBOUT;

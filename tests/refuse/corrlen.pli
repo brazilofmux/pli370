@@ -1,0 +1,5 @@
+/* EXPECT: B DEFINED A: an element is no longer than the base's */
+ CORRLEN: PROC OPTIONS(MAIN);
+   DCL A(3) CHAR(2) INIT('AB', 'CD', 'EF');
+   DCL B(3) CHAR(4) DEF A;
+ END CORRLEN;

@@ -216,8 +216,37 @@ write it instead:
    DIRRRN = 1;
 ```
 
-PL/I (F)'s iSUB defining, `DEFINED A(1SUB, 1SUB)` for an array's
-diagonal, is not taken yet.
+**iSUB defining**, PL/I (F)'s, maps an array onto elements of
+another by subscripts: in the base's subscripts, `1SUB` stands for the
+defined array's first subscript, `2SUB` for its second, and so on.
+`DEFINED A(1SUB, 1SUB)` is A's diagonal:
+
+```{.pli .compile .run}
+DIAG: PROCEDURE OPTIONS(MAIN);
+   DECLARE A(3, 3) FIXED BINARY(31),
+           D(3) FIXED BINARY(31) DEFINED A(1SUB, 1SUB),
+           (I, J) FIXED BINARY(31);
+   DO I = 1 TO 3;
+      DO J = 1 TO 3;
+         A(I, J) = I * 10 + J;
+      END;
+   END;
+   D(2) = 0;
+   PUT SKIP LIST(D);
+   PUT SKIP LIST(A(2, *));
+END DIAG;
+```
+
+```{.output}
+            11                       0                      33
+            21                       0                      23
+```
+
+As in PL/I (F), an iSUB-defined array may not be an argument or a
+record's variable.  A defined array without iSUB whose elements are
+strings of another length than the base's is mapped element by
+element too: `B(2:4) CHARACTER(2) DEFINED A(2:4) CHARACTER(6)` is the
+first two characters of each element of A, as F has it.
 
 ## Parameters and arguments
 

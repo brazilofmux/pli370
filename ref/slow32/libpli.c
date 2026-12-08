@@ -19,6 +19,10 @@
 #include <sys/time.h>
 #include "../src/pli_pic.h"
 
+/* a floating-point picture's two fields, parsed for the call at hand
+ * (each Pic is large: not on the stack) */
+static Pic fpm, fpe;
+
 /* conditions (G 6.5): see "the conditions" below */
 #define C_CONVERSION 1
 #define C_FIXEDOVERFLOW 2
@@ -2817,6 +2821,27 @@ static void dbl_sig(double v, char *dig, int *ex) {
     *ex = b[i] ? atoi(b + i + 1) : 0;
 }
 
+/* a decimal's value as a double, by its text (exact as strtod is) */
+static double dec_to_dbl(const Dec *x) {
+    char b[DEC_MAX + 16];
+    int i;
+    int k;
+    k = 0;
+    if (x->neg) b[k++] = '-';
+    if (x->n == 0) b[k++] = '0';
+    for (i = x->n - 1; i >= 0; i--) b[k++] = (char)('0' + x->d[i]);
+    sprintf(b + k, "E%d", -x->q);
+    return strtod(b, NULL);
+}
+
+/* a P format item whose picture is a character-string one */
+static int fmt_cpic(const int *fm) {
+    const char *p;
+    if (fm[0] != FK_P) return 0;
+    p = (const char *)(size_t)fm[3];
+    return p && pic_ischar(p, (int)strlen(p));
+}
+
 static void dec_from_dbl(Dec *x, double v) {
     char dig[32];
     int ex;
@@ -3094,6 +3119,36 @@ static void eout(struct pli_file *f, int *fmv, Dec *num, const char *chr, int nc
     case FK_P: {
         char out[PIC_MAX * 2];
         int nc;
+        int pn;
+        pn = (int)strlen(fm.pic);
+        if (pic_ischar(fm.pic, pn)) {
+            /* a character-string picture: the item's characters, as
+             * many as it has positions, checked (GC28-8201-4 Section D) */
+            const char *src;
+            int sn;
+            int i;
+            src = chr;
+            sn = nchr;
+            for (;;) {
+                for (i = 0; i < pn && i < (int)sizeof(out); i++) out[i] = i < sn ? src[i] : ' ';
+                if (pic_cvalid(fm.pic, out, pn)) break;
+                if (!conv_retry(&src, &sn, 618, io_line)) return;
+            }
+            out_str(f, out, pn);
+            return;
+        }
+        if (pic_fdelim(fm.pic, pn) >= 0) {
+            double v;
+            if (!pic_fparse(&fpm, &fpe, fm.pic, pn)) { out_str(f, "?", 1); return; }
+            v = isflt ? fv : dec_to_dbl(num);
+            if (!pic_fedit(&fpm, &fpe, fm.pic[pic_fdelim(fm.pic, pn)], v, out) && fm.sizeok) {
+                pli_raise(C_SIZE, 341, io_line, NULL, NULL);
+                pic_fparse(&fpm, &fpe, fm.pic, pn);
+                pic_fedit(&fpm, &fpe, fm.pic[pic_fdelim(fm.pic, pn)], v, out);
+            }
+            out_str(f, out, pic_fnc(&fpm, &fpe, fm.pic, pn));
+            return;
+        }
         if (!edit_pic(fm.pic, num, fm.sizeok, out, &nc, io_line)) { out_str(f, "?", 1); return; }
         out_str(f, out, nc);
         return;
@@ -3178,6 +3233,16 @@ void pli_eout_flt(struct pli_file *f, int *fm, double v, int pd) {
     eout(f, fm, &x, c, n, b, num_bits(&x, (pd * 332 + 99) / 100, b), 1, v, pd);
 }
 
+/* a floating-point picture's value v: for A and L its characters pc
+ * (GC28-8201-4 Section D: its character-string value) */
+void pli_eout_fltpic(struct pli_file *f, int *fm, double v, int pd, const char *pc, int pn) {
+    f->count++;
+    Dec x;
+    char b[64];
+    dec_from_dbl(&x, v);
+    eout(f, fm, &x, pc, pn, b, num_bits(&x, (pd * 332 + 99) / 100, b), 1, v, pd);
+}
+
 void pli_eout_char(struct pli_file *f, int *fm, const char *s, int n, int line) {
     f->count++;
     Dec x;
@@ -3190,7 +3255,7 @@ void pli_eout_char(struct pli_file *f, int *fm, const char *s, int n, int line) 
     memset(&x, 0, sizeof(x));
     fv = 0;
     isf = 0;
-    if (fm[0] == FK_F || fm[0] == FK_E || fm[0] == FK_P) {
+    if (fm[0] == FK_F || fm[0] == FK_E || (fm[0] == FK_P && !fmt_cpic(fm))) {
         /* CONVERT-TO-ARITHMETIC (8.8.2.5.3 Step 1.2) */
         char_num(s, n, &x, &fv, &isf, line);
         if (isf) dec_from_dbl(&x, fv);
@@ -3427,8 +3492,16 @@ static int ein(struct pli_file *f, int *fmv, char **s, int *n) {
         int w;
         Pic pc;
         if (fm.kind == FK_P) {
-            if (!pic_parse(&pc, fm.pic, (int)strlen(fm.pic))) return -1;
-            w = pc.nc;
+            int pn;
+            pn = (int)strlen(fm.pic);
+            if (pic_ischar(fm.pic, pn)) w = pn;
+            else if (pic_fdelim(fm.pic, pn) >= 0) {
+                if (!pic_fparse(&fpm, &fpe, fm.pic, pn)) return -1;
+                w = pic_fnc(&fpm, &fpe, fm.pic, pn);
+            } else {
+                if (!pic_parse(&pc, fm.pic, pn)) return -1;
+                w = pc.nc;
+            }
         } else w = fm.w;
         if (w < 0) { pli_raise(C_ERROR, 3, io_line, NULL, "an input format item needs its width"); return -1; }
         if (w == 0) { *s = ""; *n = 0; return fm.kind == FK_B ? 2 : fm.kind == FK_A ? 1 : 3; }
@@ -3487,6 +3560,30 @@ static int ein(struct pli_file *f, int *fmv, char **s, int *n) {
                 case FK_P: {
                     char dig[32];
                     int sgn;
+                    int pn;
+                    pn = (int)strlen(fm.pic);
+                    if (pic_ischar(fm.pic, pn)) {
+                        /* a character-string picture: the characters */
+                        if (srcn == pn && pic_cvalid(fm.pic, src, srcn)) {
+                            memcpy(vb, src, (size_t)srcn);
+                            *s = vb;
+                            *n = srcn;
+                            free(keep);
+                            return 1;
+                        }
+                        break;
+                    }
+                    if (pic_fdelim(fm.pic, pn) >= 0) {
+                        /* a floating-point one: its value's text */
+                        pic_fparse(&fpm, &fpe, fm.pic, pn);
+                        if (pic_fvalid(&fpm, &fpe, fm.pic[pic_fdelim(fm.pic, pn)], src, srcn, vb)) {
+                            *s = vb;
+                            *n = (int)strlen(vb);
+                            free(keep);
+                            return 3;
+                        }
+                        break;
+                    }
                     if (srcn == pc.nc && pic_valid(&pc, src, srcn, dig, &sgn)) {
                         int t;
                         int kk;
@@ -3512,7 +3609,7 @@ static int ein(struct pli_file *f, int *fmv, char **s, int *n) {
                     int nn;
                     ns = src;
                     nn = srcn;
-                    if (!conv_retry(&ns, &nn, fm.kind == FK_E ? 607 : fm.kind == FK_B ? 610 : fm.kind == FK_P ? 619 : 604, io_line)) {
+                    if (!conv_retry(&ns, &nn, fm.kind == FK_E ? 607 : fm.kind == FK_B ? 610 : fm.kind == FK_P ? (pic_ischar(fm.pic, (int)strlen(fm.pic)) ? 625 : 622) : 604, io_line)) {
                         free(keep);
                         return -1;
                     }
@@ -3564,8 +3661,69 @@ int pli_pic_valid(const char *s, const char *pic) {
     Pic pc;
     char dig[32];
     int sgn;
-    if (!pic_parse(&pc, pic, (int)strlen(pic))) return 0;
+    int n;
+    n = (int)strlen(pic);
+    if (pic_ischar(pic, n)) return pic_cvalid(pic, s, n);
+    if (pic_fdelim(pic, n) >= 0) {
+        char txt[64];
+        if (!pic_fparse(&fpm, &fpe, pic, n)) return 0;
+        return pic_fvalid(&fpm, &fpe, pic[pic_fdelim(pic, n)], s, pic_fnc(&fpm, &fpe, pic, n), txt);
+    }
+    if (!pic_parse(&pc, pic, n)) return 0;
     return pic_valid(&pc, s, pc.nc, dig, &sgn);
+}
+
+/* a floating-point picture's value, its characters validated as
+ * pli_pic_value validates them, into *r (GC28-8201-4 Section D) */
+void pli_fpic_value(double *r, const char *s, const char *pic, int line) {
+    char txt[64];
+    const char *src;
+    int n;
+    int nc;
+    int pn;
+    pn = (int)strlen(pic);
+    *r = 0;
+    if (!pic_fparse(&fpm, &fpe, pic, pn)) { pli_raise(C_ERROR, 3, line, NULL, "a picture the run time cannot take"); return; }
+    nc = pic_fnc(&fpm, &fpe, pic, pn);
+    src = s;
+    n = nc;
+    while (!pic_fvalid(&fpm, &fpe, pic[pic_fdelim(pic, pn)], src, n, txt)) {
+        if (!conv_retry(&src, &n, 618, line)) return;
+        pic_fparse(&fpm, &fpe, pic, pn);    /* an ON-unit's own pictures used the two */
+    }
+    *r = strtod(txt, NULL);
+}
+
+/* a value into a floating-point picture: edited (SIZE where enabled) */
+void pli_fpic_store(char *dst, const char *pic, const double *v, int sizeok, int line) {
+    char out[PIC_MAX * 2];
+    int pn;
+    pn = (int)strlen(pic);
+    if (!pic_fparse(&fpm, &fpe, pic, pn)) { pli_raise(C_ERROR, 3, line, NULL, "a picture the run time cannot take"); return; }
+    if (!pic_fedit(&fpm, &fpe, pic[pic_fdelim(pic, pn)], *v, out) && sizeok) {
+        pli_raise(C_SIZE, 341, line, NULL, NULL);
+        pic_fparse(&fpm, &fpe, pic, pn);
+        pic_fedit(&fpm, &fpe, pic[pic_fdelim(pic, pn)], *v, out);
+    }
+    memcpy(dst, out, (size_t)pic_fnc(&fpm, &fpe, pic, pn));
+}
+
+/* a string into a character-string picture's n characters: padded or
+ * cut as CHARACTER(n), then checked; CONVERSION (618) when a character
+ * does not fit its position, ONSOURCE the string, tried again on a
+ * normal return (GC28-8201-4 Section D) */
+void pli_cpic_move(char *dst, int n, const char *src, int sn, const char *pic, int line) {
+    char *b;
+    int i;
+    b = malloc((size_t)n + 1);
+    if (!b) { fprintf(stderr, "pli: no storage\n"); exit(1); }
+    for (;;) {
+        for (i = 0; i < n; i++) b[i] = i < sn ? src[i] : ' ';
+        if (pic_cvalid(pic, b, n)) break;
+        if (!conv_retry(&src, &sn, 618, line)) { free(b); return; }
+    }
+    memcpy(dst, b, (size_t)n);
+    free(b);
 }
 
 /* EDIT's picture, given at run time: expanded into eb, its length */

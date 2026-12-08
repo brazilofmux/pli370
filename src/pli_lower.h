@@ -730,6 +730,24 @@ static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
             strcpy(t + 1, e->s);
             image_float(ps_ginit_pool + base, d, t, sz);
         } else image_float(ps_ginit_pool + base, d, e->s, sz);
+    } else if (ty_fpic(s->ty)) {
+        /* a floating-point picture: edited now, as pli_fpic_store would */
+        static Pic fm, fe;
+        char out[PIC_MAX * 2];
+        Ast *e;
+        int neg;
+        int t;
+        double d;
+        e = item;
+        neg = 0;
+        while (e && e->k == E_UN && (e->op == T_MINUS || e->op == T_PLUS)) { if (e->op == T_MINUS) neg = !neg; e = e->x; }
+        if (!e || e->k != E_NUM) { pl_error_at(item->line, "STATIC INITIAL takes constants"); return; }
+        d = strtod(e->s, NULL);
+        if (neg) d = -d;
+        if (!pic_fparse(&fm, &fe, s->ty.pic, (int)strlen(s->ty.pic))) return;
+        if (!pic_fedit(&fm, &fe, s->ty.pic[pic_fdelim(s->ty.pic, (int)strlen(s->ty.pic))], d, out))
+            pl_error_at(item->line, "this picture has no place for the INITIAL's sign or exponent");
+        for (t = 0; t < s->ty.len; t++) ps_ginit_pool[base + t] = image_char(out[t]);
     } else if (s->ty.k == TK_PIC) {
         /* edited now, as pli_pic_store would (G 9.6.2.1) */
         long long v;
@@ -776,6 +794,12 @@ static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
         }
         for (k = 0; k < s->ty.len; k++)
             ps_ginit_pool[base + o + k] = image_char(k < item->len ? item->s[k] : ' ');
+        if (s->ty.pic) {
+            char v[PIC_MAX * 2];
+            for (k = 0; k < s->ty.len && k < (int)sizeof(v); k++) v[k] = k < item->len ? item->s[k] : ' ';
+            if (!pic_cvalid(s->ty.pic, v, s->ty.len))
+                pl_error_at(item->line, "this INITIAL does not fit the character-string picture (GC28-8201-4 Section D)");
+        }
     }
 }
 
@@ -1145,6 +1169,21 @@ static Val load_at(int addr, PTy t, Sym *s) {
          * validated (G 9.6.2.3; CONVERSION if they are not valid) */
         int a[5];
         PTy d;
+        if (ty_fpic(t)) {
+            /* a floating-point one: FLOAT DECIMAL(p), by way of a
+             * double the run time fills */
+            PTy dt;
+            int tmp;
+            dt = ty_flt(TK_FLTDEC, N_FLTDEC);
+            tmp = char_temp(8);
+            a[0] = tmp;
+            a[1] = addr;
+            a[2] = hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(t.pic, (int)strlen(t.pic) + 1), NULL);
+            a[3] = iconst(pl_rtline(wl_line));
+            call_n("pli_fpic_value", 4, a);
+            r = load_at(tmp, dt, NULL);
+            return to_flt(r, ty_flt(TK_FLTDEC, t.p));
+        }
         d = ty_fixdec(t.p, t.q);
         r.t = d;
         r.v = char_temp(ty_bytes(d));
@@ -1320,6 +1359,25 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         /* the value as FIXED DECIMAL(p,q), edited (G 9.6.1 Case 4) */
         int a[6];
         PTy d;
+        if (ty_fpic(t)) {
+            /* a floating-point picture: the value as a double, edited
+             * by the run time */
+            PTy dt;
+            int tmp;
+            dt = ty_flt(TK_FLTDEC, N_FLTDEC);
+            if (x.t.k == TK_CHAR) x = char_to_arith(x, dt);
+            if (x.t.k == TK_BIT) x = bit_to_fix(x);
+            if (!ty_arith(x.t)) { w_error("a PICTURE variable is assigned an arithmetic value"); return; }
+            tmp = char_temp(8);
+            store_at(tmp, dt, to_flt(x, dt), NULL);
+            a[0] = addr;
+            a[1] = hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(t.pic, (int)strlen(t.pic) + 1), NULL);
+            a[2] = tmp;
+            a[3] = iconst(cond_enabled(C_SIZE));
+            a[4] = iconst(pl_rtline(wl_line));
+            call_n("pli_fpic_store", 5, a);
+            return;
+        }
         if (x.t.k == TK_CHAR) x = char_to_arith(x, ty_fixdec(t.p, t.q));
         if (x.t.k == TK_BIT) x = bit_to_fix(x);
         if (!ty_arith(x.t)) { w_error("a PICTURE variable is assigned an arithmetic value"); return; }
@@ -1372,6 +1430,15 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         }
         strz_check(x.len, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len));
         if (t.var) call4("pli_vmove", addr, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len), x.v, x.len);
+        else if (t.pic) {
+            /* a character-string picture (PL/I (F)'s): the characters
+             * checked, CONVERSION (618) if one does not fit */
+            int a6[6];
+            a6[0] = addr; a6[1] = iconst(t.len); a6[2] = x.v; a6[3] = x.len;
+            a6[4] = hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(t.pic, (int)strlen(t.pic) + 1), NULL);
+            a6[5] = iconst(pl_rtline(wl_line));
+            call_n("pli_cpic_move", 6, a6);
+        }
         else call4("pli_cmove", addr, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len), x.v, x.len);
         return;
     default:
@@ -2035,6 +2102,14 @@ static int lay_size(Sym *s, int root) {
     return c.dyn ? c.v : iconst(c.c);
 }
 
+/* iSUB's values while an element of a correspondence-defined array
+ * is found in its base: the element's subscripts */
+static int isub_v[MAX_DIM];
+static int isub_n;
+
+static int def_corr(Sym *s);
+static int corr_addr(Sym *s, Ast **subs, int nsub);
+
 static int member_addr(Sym *m, Ast **subs, int nsub) {
     Sym *path[64];
     int np;
@@ -2044,6 +2119,7 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
     int off;
     char msg[200];
     int dynoff;
+    if (!m->parent && m->sc == SC_DEFINED && def_corr(m)) return corr_addr(m, subs, nsub);
     np = 0;
     for (; m && np < 64; m = m->parent) path[np++] = m;
     addr = sym_addr(path[np - 1]);
@@ -2724,6 +2800,13 @@ static Val ex(Ast *e) {
     wl_line = e->line;
     switch (e->k) {
     case E_NUM: return ex_num(e);
+    case E_ISUB:
+        if (e->op > isub_n) {
+            w_error(isub_n ? "iSUB: i is at most the defined array's dimensions (GC28-8201-4 Section I)"
+                           : "iSUB is in the subscripts of a DEFINED attribute's base (GC28-8201-4 Section I)");
+            return v_bad();
+        }
+        return v_arith(isub_v[e->op - 1], ty_fixbin(31));
     case E_HV:
         if (e->op == 1) {
             Val r;

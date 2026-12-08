@@ -1718,6 +1718,15 @@ rep('''int pli_index(const char *s, int sl, const char *t, int tl) {
 ''', '''/* pli_index: runtime/plistr.asm */
 ''')
 
+# a decimal to FLOAT for F's floating-point pictures (pli 49b3d073):
+# exactly, as pli_dec_hfp converts, not through libc370's strtod
+rep("""    for (i = x->n - 1; i >= 0; i--) b[k++] = (char)('0' + x->d[i]);
+    sprintf(b + k, "E%d", -x->q);
+    return strtod(b, NULL);
+}""", """    (void)b; (void)i; (void)k;
+    return pli_dec_hfp(x->d, x->n, x->neg, -x->q);
+}""")
+
 # DISPLAY (pli 43eb8b71): the operator's console, WTO and WTOR, where
 # libpli has stderr and stdin.  F's rules (GC28-8201-4, the DISPLAY
 # statement): the message is at most 72 characters, ERROR 1005 when

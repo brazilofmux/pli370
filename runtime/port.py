@@ -1282,12 +1282,14 @@ rep("""    d = f->rds;
         int found;
         int at;
         if (!(f->oattrs & F_KEYED)) { pli_raise(C_ERROR, 1009, line, NULL, "READ KEY on a file not KEYED"); return -1; }""")
-rep("""        pli_raise(C_ERROR, 1009, line, NULL, haskey ? "KEYFROM on a file not KEYED" : "WRITE to a KEYED file needs KEYFROM");
-        return;
-    }
-""", """        pli_raise(C_ERROR, 1009, line, NULL, haskey ? "KEYFROM on a file not KEYED" : "WRITE to a KEYED file needs KEYFROM");
-        return;
-    }
+# a record goes out through rec_put, from WRITE and from LOCATE's
+# flush alike (pli da70967d)
+rep("""static void rec_put(struct pli_file *f, const void *src, int n, const char *k, int kn, int haskey, int line) {
+    struct pli_recds *d;
+    d = f->rds;
+""", """static void rec_put(struct pli_file *f, const void *src, int n, const char *k, int kn, int haskey, int line) {
+    struct pli_recds *d;
+    d = f->rds;
     if (f->isam) { isam_write(f, (const char *)src, n, k, kn, line); return; }
     if (f->bdam) { bdam_write(f, (const char *)src, n, k, kn, haskey, line, 0); return; }
 """)
@@ -1715,5 +1717,78 @@ rep('''int pli_index(const char *s, int sl, const char *t, int tl) {
 }
 ''', '''/* pli_index: runtime/plistr.asm */
 ''')
+
+# DISPLAY (pli 43eb8b71): the operator's console, WTO and WTOR, where
+# libpli has stderr and stdin.  F's rules (GC28-8201-4, the DISPLAY
+# statement): the message is at most 72 characters, ERROR 1005 when
+# empty; F's reply is at most 126 characters, MVS's WTOR 119.  A 0
+# byte in the message is a blank (wto() stops at a 0).
+rep("""int pli_display_reply(const char *s, int n, char *reply, int rmax, int line) {
+    int c;
+    int k;
+    int i;
+    pli_display(s, n, line);
+    k = 0;
+    while ((c = getc(stdin)) != EOF && c != '\\n')
+        if (k < rmax && k < 126) reply[k++] = (char)c;
+    if (k > 0 && reply[k - 1] == '\\r') k = k - 1;
+    for (i = k; i < rmax; i++) reply[i] = ' ';
+    return k;
+}""", """int pli_display_reply(const char *s, int n, char *reply, int rmax, int line) {
+    char b[73];
+    char r[120];
+    int k;
+    int i;
+    if (rmax < 0) rmax = 0;
+    if (n <= 0) {
+        pli_raise(C_ERROR, 1005, line, NULL, "DISPLAY's message is empty");
+        memset(reply, ' ', (size_t)rmax);
+        return 0;
+    }
+    if (n > 72) n = 72;
+    for (i = 0; i < n; i++) b[i] = s[i] ? s[i] : ' ';
+    b[n] = 0;
+    fflush(stdout);
+    wtor(r, sizeof(r), b);      /* r ends in a 0: at most 119 typed */
+    k = (int)strlen(r);
+    if (k > rmax) k = rmax;
+    memcpy(reply, r, (size_t)k);
+    for (i = k; i < rmax; i++) reply[i] = ' ';
+    return k;
+}""")
+rep("""    if (n > 72) n = 72;
+    fflush(stdout);
+    fwrite(s, 1, (size_t)n, stderr);
+    fputc('\\n', stderr);
+    fflush(stderr);
+}""", """    if (n > 72) n = 72;
+    {
+        char b[73];
+        int i;
+        for (i = 0; i < n; i++) b[i] = s[i] ? s[i] : ' ';
+        b[n] = 0;
+        fflush(stdout);
+        wto(b);
+    }
+}""")
+rep("""#include <string.h>
+""", """#include <string.h>
+#include <mvs/wto.h>
+""")
+
+# READ IGNORE(n) (pli da70967d): n sequential READs, the record
+# discarded, so that a data set streamed through QSAM, or an INDEXED,
+# REGIONAL or VSAM one, is passed over as READ passes it; ENDFILE (or
+# any condition) ends it
+rep("""    if (f->rbuf) { free(f->rbuf); f->rbuf = NULL; }
+    d = f->rds;
+    for (; n > 0; n--) {
+        if (f->rpos + 1 >= d->n) { f->rpos = d->n; raise_io(f, IO_ENDFILE, 70, line, NULL); return; }
+        f->rpos = f->rpos + 1;
+    }
+}""", """    (void)d;
+    for (; n > 0; n--)
+        if (pli_read(f, NULL, 0, 0, line) < 0) return;
+}""")
 
 open(dst, 'w', newline='\n').write(s)   # LF on every host (make test compares)

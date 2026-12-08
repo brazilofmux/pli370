@@ -1,0 +1,14 @@
+ PSTRSUB: PROC OPTIONS(MAIN);
+   /* PUT STRING into SUBSTR as a pseudo-variable (PL/I (F) takes it,
+      as programs of the CBT tape write it) */
+   DCL S CHAR(12) INIT('ABCDEFGHIJKL');
+   DCL T(2) CHAR(8) INIT('ABCDEFGH', 'STUVWXYZ');
+   DCL N FIXED DEC(5) INIT(42);
+   DCL K FIXED BIN(15) INIT(2);
+   PUT STRING(SUBSTR(S, 3, 6)) EDIT(N)(P'(6)9');
+   PUT SKIP LIST(S);
+   PUT STRING(SUBSTR(T(K), 5)) EDIT('AB')(A(2));
+   PUT SKIP LIST(T(1), T(2));
+   PUT STRING(SUBSTR(S, K + 8, 2)) EDIT('QRST')(A(2));
+   PUT SKIP LIST(S);
+ END PSTRSUB;

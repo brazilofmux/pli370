@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `356cbbe3` on 2026-12-08: its milestones P2
+the SLOW-32 tree's commit `d4e21677` on 2026-12-08: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -266,8 +266,19 @@ them (`adjstr`, `adjup`, `adjio`; refused with INITIAL, STATIC,
 DEFINED and under `--strict`); LIKE without a level number; LBOUND,
 HBOUND and DIM of a member of an array of structures; PUT DATA of a
 member array named whole (`pdmemb`).
-`ref/slow32/libpli.c`, the run time's reference, is at `91573ae7`
-(ONCHAR's position); before it at `ccc1710f`
+At `43eb8b71` and `da70967d`, asked for from this side: DISPLAY and
+REPLY (`display`, `dispreply`), LOCATE and READ IGNORE (`locate`);
+with them, the block prologue in dependency order, INITIAL and a
+VARYING array's lengths set in every element (`initdyn`, `varyarr`),
+PUT STRING into SUBSTR (`pstrsub`) and partial qualification matched
+along the whole path (`qualpath`).
+At `d4e21677`, asked for from this side: the prologue's dependency
+matrix never a request for 0 bytes (libc370's calloc(0) is NULL, and
+PLI370 on MVS stopped with "out of memory" on a block without
+variables).
+`ref/slow32/libpli.c`, the run time's reference, is at `da70967d`
+(DISPLAY, LOCATE, READ IGNORE; PLIRT's DISPLAY is WTO and WTOR);
+before it at `91573ae7` (ONCHAR's position); before it at `ccc1710f`
 (COUNT, REPEAT of bits, GET LIST's linemark); before it at `616a0940`
 (CONTROLLED, FIXED BINARY(p,q)); before it at `99d6a8b4`
 (P10's first entries); before it at `9d9839b7` (`pli_eout_pic`); before it at `5b145386` (`pli_file_std`,
@@ -377,7 +388,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `356cbbe3`,
+The copied front end is byte-identical to its original at `d4e21677`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -390,11 +401,11 @@ da3ec874f18812acafd2a3cadceb063a6f4284d08d6e6f87a5c8d53b0cc763c5  src/pli_lexer.
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 b630e0563bb4924da033f38c789c37dedddbb0fd953ae254530223ee2fb8b8a7  src/pli_float.h
 6c2a8aa7c355e9cce73829d844be400092a7eb3fef428dfdcb3dba4b9dd1da2c  src/pli_pic.h
-5553740db0a2f6004f0058dbcd62dac9d9f45a935bbac6a7be3696da11e19e19  src/pli_lower.h
-5b48ae2c68371d174a7e114bb3e8607b52ba3bfda2c1947b336562a7d995a2c1  src/pli_parse.h
+2383eb2fb53f003b947fd3c512df899333c949e0861a436e74201d2c30ee5f2c  src/pli_lower.h
+3d0180d4d32959cdd62cb45ea2d2f1454ae7b2054637d2f834f8811593b4f23e  src/pli_parse.h
 cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
-1c6b8bac54f0cd83593f9305d50ffaa1682767326a288abbe45f2305b78687e3  src/pli_stmt.h
-6bdb5ed21e4b54bddfc60697c8984f5ad63e211c9145c929719696b49ff9e58d  src/pli_walk.h
+7d6e570fddad62dc18b1d570df5d748f5adc1b856b24ac29502f82dd76b67bfb  src/pli_stmt.h
+79d0afbf3e75e19354055823cb35de9ece62ff6dfb06a9dab8b8f9e5c096334a  src/pli_walk.h
 0d346a58e1fc9c5d54400fb59933d79ac6c39729e66c0c02b80218d84ceecad9  src/pli.c
 ```
 

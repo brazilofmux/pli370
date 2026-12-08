@@ -308,3 +308,24 @@ out member after member at each one's alignment, not by IBM's
 structure mapping: its offsets can differ from F's, which matters for
 a record shared with F.  Still refused on such a member: INITIAL,
 AREA, a UNION, DEFINED, and STRING or UNSPEC of the whole.
+
+Asked for at the same time and taken up at `43eb8b71` and `da70967d`:
+DISPLAY and REPLY, through two seams, `pli_display(s, n, line)` and
+`pli_display_reply(s, n, reply, rmax, line)`, its value the reply's
+length; PLIRT's are WTO and WTOR.  PL/I (F) on TK5 departs from its
+manual here: it showed a 76-character message whole and passed over an
+empty one; pli and PLIRT follow the manual (72, ERROR 1005).  LOCATE
+and READ IGNORE, through `pli_locate` and `pli_read_ignore`; PLIRT
+builds the LOCATEd record in storage of its own and writes it through
+the same path as WRITE, and IGNORE is PLIRT's own sequential READ
+repeated, so a QSAM, ISAM, BDAM or VSAM data set is passed over as
+READ passes it.  Still asked for, after the current list: PLISRTA to
+PLISRTD (the Optimizer's, BUILTIN as PLIRETC is; F's IHESRTA to
+IHESRTD), which need entry arguments lowered for the E15 and E35 exits.
+
+`43eb8b71`'s prologue asked calloc for nd * nd bytes, 0 for a block
+without variables; libc370 answers a request for 0 bytes with NULL
+(as C allows), and PLI370 on MVS stopped with "out of memory" on 62
+of the test programs, hello among them, where the host's calloc
+returns a pointer.  Fixed at `d4e21677`.  A request for 0 bytes is
+worth a look in any front-end change: only MVS shows it.

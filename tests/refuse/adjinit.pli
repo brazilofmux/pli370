@@ -1,6 +1,6 @@
-/* EXPECT: INITIAL in a structure with extents by expressions */
+/* EXPECT: INITIAL in a structure with extents by expressions is */
  ADJINIT: PROC OPTIONS(MAIN);
    DCL N FIXED BIN(31) INIT(3);
-   DCL 1 Q, 2 B(N) FIXED BIN(31) INIT((3)0), 2 E CHAR(2);
+   DCL 1 Q, 2 T(2), 3 B(N) FIXED BIN(31) INIT((3)0), 2 E CHAR(2);
    Q.E = 'X';
  END ADJINIT;

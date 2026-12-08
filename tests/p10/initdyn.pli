@@ -1,0 +1,32 @@
+ INITDYN: PROC OPTIONS(MAIN);
+   /* INITIAL of arrays and members whose bounds are known as the
+      block is entered, and that block's prologue in the order its
+      variables depend on each other (GC28-8201-4, Prologues); (*)
+      is G's, tests/p10/varyarr */
+   DCL N0 FIXED BIN(31);
+   N0 = 4;
+   CALL P(N0);
+   N0 = 2;
+   CALL P(N0);
+ P: PROC(N);
+   DCL N FIXED BIN(31);
+   DCL A(N) FIXED BIN(31) INIT((4)7);
+   DCL B(N) FIXED BIN(31) INIT(1, 2, 3);
+   DCL C(N) CHAR(2) INIT((4)('X'));
+   DCL D(N) FIXED BIN(15) INIT((20)5);
+   DCL 1 S,
+         2 KEY FIXED BIN(15) INIT(5),
+         2 CNT FIXED BIN(15) INIT(9),
+         2 PARM(M) CHAR(4) VARYING INIT('A', 'BB'),
+         2 E CHAR(2) INIT('EE');
+   DCL G(M) FIXED BIN(31) INIT(1, 2);
+   DCL M FIXED BIN(15) INIT(3);
+   PUT SKIP LIST(N, M, G(1), G(2), HBOUND(G, 1));
+   PUT SKIP LIST(A);
+   PUT SKIP LIST(B(1), B(2));
+   PUT SKIP LIST(C);
+   PUT SKIP LIST(D);
+   PUT SKIP LIST(S.KEY, S.CNT, S.E, HBOUND(S.PARM, 1));
+   PUT SKIP LIST(S.PARM(1), S.PARM(2));
+ END P;
+ END INITDYN;

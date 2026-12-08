@@ -274,8 +274,6 @@ program that uses them needs changes before PLI370 compiles it.
 | COMPLEX data | refused |
 | Multitasking: `CALL ... TASK`, PRIORITY, DELAY | refused (EVENT and WAIT are taken) |
 | Record I/O with EVENT; EXCLUSIVE files, UNLOCK, NOLOCK | refused |
-| LOCATE and the IGNORE option | refused |
-| DISPLAY, with or without REPLY | refused |
 | The CHECK condition and prefix | refused |
 | The C format item | refused |
 | Character pictures (`X`, `A`), floating-point pictures, `T`, `I`, `R`, `Y` | refused |
@@ -289,13 +287,11 @@ For example:
    DECLARE Z COMPLEX FLOAT DECIMAL(6);
 ```
 
-```{.pli .stmts .refuse expect="DISPLAY"}
-   DISPLAY('STARTING');
-```
-
-The usual replacement for DISPLAY is `PUT SKIP LIST` to SYSPRINT.  For
-messages to the operator, call an assembler routine through `ENTRY
-OPTIONS(ASSEMBLER)`.
+DISPLAY is taken, without EVENT (section 9.7).  PLI370 follows F's
+manual for it where F itself departs from it: a message is cut to 72
+characters, and an empty one raises ERROR, ONCODE 1005.  PL/I (F) on
+MVS 3.8j showed a 76-character message whole, and passed over an empty
+one.
 
 ## What PLI370 takes that PL/I (F) does not
 

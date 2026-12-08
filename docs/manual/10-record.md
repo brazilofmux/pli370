@@ -38,9 +38,11 @@ The statements:
 | `REWRITE FILE(f) FROM(v);` | v over the record last read |
 | `REWRITE FILE(f) FROM(v) KEY(k);` | v over the record with key k |
 | `DELETE FILE(f) KEY(k);` | the record with key k, or the one last read |
+| `LOCATE b FILE(f);` | a new record for the BASED variable b to be built in |
+| `READ FILE(f) IGNORE(n);` | the next n records passed over |
 
-PL/I (F)'s LOCATE statement and its EVENT and IGNORE options are not
-taken (section 1.6).
+`READ FILE(f);` alone is `IGNORE(1)`, as in PL/I (F).  The EVENT
+option of the record statements is not taken (section 1.6).
 
 A record is its variable's storage, byte for byte.  A structure's
 layout therefore matters when the data set is shared with other
@@ -117,6 +119,48 @@ The DD in PLICLG's GO step for a data set the program creates:
 //GO.CARDS DD DSN=HERC01.AMOUNTS,DISP=(NEW,CATLG),UNIT=SYSDA,
 //            SPACE=(TRK,(5,5)),DCB=(RECFM=FB,LRECL=80,BLKSIZE=800)
 ```
+
+LOCATE, for a SEQUENTIAL OUTPUT file, gives the BASED variable new
+storage of its size, sets its pointer (or SET's), and writes the
+record at the file's next LOCATE, WRITE or CLOSE, so the program
+fills in the fields between.  IGNORE passes over records without
+reading them into anything; at the end of the data set it raises
+ENDFILE:
+
+```{.pli .compile .run dd="RECS RECFM=FB,LRECL=12,BLKSIZE=120"}
+LOC: PROCEDURE OPTIONS(MAIN);
+   DECLARE RECS FILE RECORD,
+           1 R BASED(P), 2 NAME CHARACTER(8), 2 QTY FIXED BINARY(31),
+           P POINTER,
+           1 IN, 2 NAME CHARACTER(8), 2 QTY FIXED BINARY(31),
+           I FIXED BINARY(31),
+           MORE BIT(1) INITIAL('1'B);
+   OPEN FILE(RECS) OUTPUT;
+   DO I = 1 TO 4;
+      LOCATE R FILE(RECS);
+      R.NAME = SUBSTR('ABCD', I, 1);
+      R.QTY = I * 10;
+   END;
+   CLOSE FILE(RECS);
+   ON ENDFILE(RECS) MORE = '0'B;
+   OPEN FILE(RECS) INPUT;
+   READ FILE(RECS) IGNORE(2);
+   READ FILE(RECS) INTO(IN);
+   DO WHILE(MORE);
+      PUT SKIP LIST(IN.NAME, IN.QTY);
+      READ FILE(RECS) INTO(IN);
+   END;
+END LOC;
+```
+
+```{.output}
+C                                   30
+D                                   40
+```
+
+PLIRT builds a LOCATEd record in storage of its own and copies it out
+when it is written, where PL/I (F) builds it in the output buffer; a
+program sees no difference.
 
 A SEQUENTIAL UPDATE file is read whole at OPEN and written back at
 CLOSE, so give its DD `DISP=OLD`, not MOD.  SYSIN declared `FILE

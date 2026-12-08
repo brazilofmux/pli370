@@ -243,6 +243,11 @@ static char *s370_rt_map[] = {
     "pli_rewrite",       "PLIREWRT",
     "pli_delete",        "PLIDELET",
     "pli_onkey",         "PLIONKEY",
+    /* pli 43eb8b71 and da70967d: DISPLAY, LOCATE, READ IGNORE */
+    "pli_display",       "PLIDISP",
+    "pli_display_reply", "PLIDISPR",
+    "pli_locate",        "PLILOCAT",
+    "pli_read_ignore",   "PLIRIGN",
     /* pli's P10: STRINGRANGE; PUT DATA and GET DATA */
     "pli_strg",          "PLISTRG",
     "pli_put_data",      "PLIPDATA",

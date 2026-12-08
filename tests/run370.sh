@@ -12,8 +12,8 @@
 # The reasons for each are in tests/EXP370-NOTES.  The run time's
 # comments (pli: lines in .expected) are SYSTERM's on MVS, held to the
 # .expected's; the step ends then with 0 or 1.  A program with none of
-# them is skipped.  Every program, or the NAMEs
-# given.
+# them is skipped, as is one with a NAME.no370 (its reason in it).
+# Every program, or the NAMEs given.
 set -uo pipefail
 T="$(cd "$(dirname "$0")" && pwd)"
 P="$(dirname "$T")"
@@ -42,6 +42,9 @@ for src in "$T"/p[0-9]*/*.pli "$T"/s370/*.pli; do
         [ $hit = 1 ] || continue
     fi
     d="$(dirname "$src")"
+    # NAME.no370: not run on MVS, for the reason the file gives (a
+    # program that waits on the operator)
+    if [ -f "$d/$n.no370" ]; then skip=$((skip + 1)); continue; fi
     if [ ! -f "$d/$n.exp370" ] && [ ! -f "$d/$n.plif" ] && [ ! -f "$d/$n.expected" ]; then
         skip=$((skip + 1)); continue
     fi

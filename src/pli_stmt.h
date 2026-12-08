@@ -7,6 +7,7 @@ static int file_val(Ast *f, int in);
 static int ret_star(PTy t);
 static void dyn_var(Sym *s);
 static void adyn_var(Sym *s);
+static int init_dyn_walk(Sym *s, int base, int n, Ast *items, int idx);
 static void assign_params(int n);
 static int same_type(PTy a, PTy b);
 
@@ -2354,6 +2355,45 @@ static void w_on(Ast *s) {
     }
 }
 
+/* DISPLAY(e) [REPLY(c)] (PL/I (F)'s, GC28-8201-4 Section J): e
+ * converted to characters for the operator (the run time cuts it to
+ * F's 72 and raises ERROR, ONCODE 1005, for none); REPLY's target, a
+ * CHARACTER element, gets the operator's answer -- blank-padded, or a
+ * VARYING one's length what was typed.  On SLOW-32 the operator is
+ * stderr and the answer stdin's next line; on S/370, WTO and WTOR. */
+static void w_display(Ast *s) {
+    Val x;
+    int a[5];
+    int addr;
+    PTy t;
+    Sym *ts;
+    x = ex(s->x);
+    wl_line = s->line;
+    if (x.t.k == 0) return;
+    if (x.t.k != TK_CHAR) {
+        if (ty_arith(x.t) || x.t.k == TK_BIT || x.t.k == TK_PIC) x = to_char_val(x);
+        else { w_error("DISPLAY's message is a value convertible to characters (GC28-8201-4)"); return; }
+    }
+    a[0] = x.v;
+    a[1] = x.len;
+    if (!s->y) {
+        call3("pli_display", a[0], a[1], iconst(pl_rtline(s->line)));
+        return;
+    }
+    if (!ref_addr(s->y, &addr, &t, &ts) || t.k != TK_CHAR) {
+        w_error("REPLY's target is a CHARACTER variable, an element (GC28-8201-4)");
+        return;
+    }
+    a[2] = t.var ? addi(addr, 2) : addr;
+    a[3] = t.len >= 0 ? iconst(t.len) : ts->lenv;
+    a[4] = iconst(pl_rtline(s->line));
+    {
+        int n;
+        n = call_n("pli_display_reply", 5, a);
+        if (t.var) hi_emit(HI_STORE, TY_SHORT, addr, n, 0, NULL);
+    }
+}
+
 static void w_revert(Ast *s) {
     Ast *c;
     int ser;
@@ -2418,14 +2458,14 @@ static void init_auto_members(Sym *st) {
             }
             if (!(m->at && (m->at->has & AT_INIT))) continue;
             for (t = m->parent; t && !t->ndim; t = t->parent) ;
-            if (t || m->dyn || m->dynlen) {
+            if (t) {
                 sprintf(msg, "%s: INITIAL in a structure with extents by expressions is for a member "
-                             "of constant extents, in no array of structures, here", m->name);
+                             "in no array of structures, here", m->name);
                 w_error(msg);
                 continue;
             }
             wl_line = m->line;
-            init_walk(m, m->at->init, 0, path_nelem(m), init_auto_one, NULL);
+            init_dyn_walk(m, base_addr(m), nelem_v(m), m->at->init, 0);
             continue;
         }
         if (m->ty.k == TK_CHAR && m->ty.var && !(m->at && (m->at->has & AT_INIT))) {
@@ -2479,56 +2519,261 @@ static int init_auto_run(Sym *s, int idx, int k, Ast *item) {
     return 1;
 }
 
+static int vadd(int a, int b) {
+    if (h_kind[b] == HI_ICONST) return addi(a, h_val[b]);
+    if (h_kind[a] == HI_ICONST) return addi(b, h_val[a]);
+    return bin(HI_ADD, a, b);
+}
+
+static int valign(int v, int a) {
+    if (a <= 1) return v;
+    if (h_kind[v] == HI_ICONST) return iconst(align_up(h_val[v], a));
+    return bin(HI_AND, addi(v, a - 1), iconst(-a));
+}
+
+/* a value not below 0 */
+static int vnonneg(int v) {
+    return bin(HI_AND, v, bin(HI_XOR, bin(HI_SRA, v, iconst(31)), iconst(-1)));
+}
+
+/* At block entry, elements of s -- contiguous, from base: a
+ * variable, or a member in no array of structures -- from element
+ * `from` (a constant), cnt of them (a value): each a VARYING string's
+ * length 0, an EVENT incomplete, an AREA empty, or an INITIAL item's
+ * value, evaluated for each. */
+#define EACH_VAR  0
+#define EACH_EVT  1
+#define EACH_AREA 2
+#define EACH_INIT 3
+typedef struct { Sym *s; int base; int what; Ast *item; } EachCx;
+
+static void each_body(int i, void *p) {
+    EachCx *c;
+    int a;
+    c = p;
+    a = vadd(c->base, vmul(i, elem_bytes_v(c->s)));
+    if (c->what == EACH_VAR) hi_emit(HI_STORE, TY_SHORT, a, iconst(0), 0, NULL);
+    else if (c->what == EACH_EVT) hi_emit(HI_STORE, TY_INT, a, iconst(0), 0, NULL);
+    else if (c->what == EACH_AREA) call2("pli_area_init", a, iconst(c->s->ty.len));
+    else store_at(a, c->s->ty, ex(c->item), c->s);
+}
+
+static void each_elem(Sym *s, int base, int from, int cnt, int what, Ast *item) {
+    EachCx c;
+    c.s = s;
+    c.base = from ? vadd(base, vmul(iconst(from), elem_bytes_v(s))) : base;
+    c.what = what;
+    c.item = item;
+    elem_loop(cnt, each_body, &c);
+}
+
+/* INITIAL where the number of elements, n, is known at run time (G
+ * 7.4.1): each item to its element if there is one, (k) items k times,
+ * (*) to every element left -- a run of one item as a loop */
+static void init_dyn_one(Sym *s, int base, int n, int idx, Ast *item) {
+    int a;
+    int b1;
+    int b2;
+    if (h_kind[n] == HI_ICONST && idx >= h_val[n]) return;
+    b1 = b2 = -1;
+    if (h_kind[n] != HI_ICONST) {
+        b1 = hir_new_block();
+        b2 = hir_new_block();
+        hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, iconst(idx), n), b1, b2, NULL);
+        begin_blk(b1);
+    }
+    a = vadd(base, vmul(iconst(idx), elem_bytes_v(s)));
+    store_at(a, s->ty, ex(item), s);
+    if (b2 >= 0) { goto_blk(b2); begin_blk(b2); }
+}
+
+static int init_dyn_walk(Sym *s, int base, int n, Ast *items, int idx) {
+    Ast *it;
+    for (it = items; it && idx >= 0; it = it->next) {
+        if (it->k == E_ITER) {
+            int k;
+            int r;
+            int one;
+            one = it->args && it->args->next == NULL && it->args->k != E_ITER;
+            if (!it->x) {
+                if (!one) {
+                    w_error("(*) before a list of items, where the bounds are known at run time, is not yet taken");
+                    return -1;
+                }
+                each_elem(s, base, idx, vnonneg(bin(HI_SUB, n, iconst(idx))), EACH_INIT, it->args);
+                return -1;
+            }
+            if (!const_int(it->x, &k) || k < 0) {
+                w_error("an iteration factor not a constant is not yet taken (P3)");
+                k = 1;
+            }
+            if (one && k >= 16) {
+                /* min(k, n - idx) elements, in a loop */
+                int m;
+                int d;
+                m = bin(HI_SUB, n, iconst(idx));
+                d = bin(HI_SUB, m, iconst(k));
+                each_elem(s, base, idx, vnonneg(vadd(iconst(k), bin(HI_AND, d, bin(HI_SRA, d, iconst(31))))),
+                          EACH_INIT, it->args);
+                idx = idx + k;
+                continue;
+            }
+            for (r = 0; r < k && idx >= 0; r++) {
+                if (one) { init_dyn_one(s, base, n, idx, it->args); idx = idx + 1; }
+                else idx = init_dyn_walk(s, base, n, it->args, idx);
+            }
+        } else if (it->k == E_REF && strcmp(it->s, "*") == 0) {
+            idx = idx + 1;
+        } else {
+            init_dyn_one(s, base, n, idx, it);
+            idx = idx + 1;
+        }
+    }
+    return idx;
+}
+
+/* one AUTOMATIC variable's work as its block is entered: its extents
+ * and storage, if known only now, then its INITIAL */
+static void block_init1(Sym *s) {
+    if (s->kind != SK_VAR || s->sc != SC_AUTO) return;
+    if (s->ty.k == TK_STRUCT && s->adyn) {
+        adyn_var(s);
+        init_auto_members(s);
+        return;
+    }
+    if (s->ty.k == TK_STRUCT) {
+        /* padding zeroed, so a record or UNSPEC of the structure
+         * is the same bytes each run */
+        if (!s->dyn && member_bytes(s) < s->size)
+            call3("pli_fill", base_addr(s), iconst(sym_bytes(s)), iconst(0));
+        init_auto_members(s);
+        return;
+    }
+    if (s->dyn || s->dynlen) dyn_var(s);
+    if (s->ty.k == TK_EVENT) {
+        /* an event begins incomplete: its ECB 0 */
+        if (s->ndim) each_elem(s, sym_addr(s), 0, nelem_v(s), EACH_EVT, NULL);
+        else hi_emit(HI_STORE, TY_INT, sym_addr(s), iconst(0), 0, NULL);
+    }
+    if (s->ty.k == TK_AREA) {
+        /* an area begins empty (G 7.3) */
+        if (s->ndim) each_elem(s, sym_addr(s), 0, nelem_v(s), EACH_AREA, NULL);
+        else call2("pli_area_init", sym_addr(s), iconst(s->ty.len));
+    }
+    if (s->ty.k == TK_CHAR && !s->ty.var) {
+        /* nothing: an uninitialized CHARACTER is undefined */
+    }
+    if (s->ty.k == TK_CHAR && s->ty.var && !(s->at->has & AT_INIT)) {
+        /* a VARYING string's length: 0, so it reads as '' -- every
+         * element's */
+        if (s->ndim) each_elem(s, sym_addr(s), 0, nelem_v(s), EACH_VAR, NULL);
+        else hi_emit(HI_STORE, TY_SHORT, sym_addr(s), iconst(0), 0, NULL);
+    }
+    if (s->at && (s->at->has & AT_INIT) && (s->dyn || s->dynlen)) {
+        wl_line = s->line;
+        init_dyn_walk(s, sym_addr(s), nelem_v(s), s->at->init, 0);
+    } else if (s->at && (s->at->has & AT_INIT)) {
+        wl_line = s->line;
+        init_run = init_auto_run;
+        init_walk(s, s->at->init, 0, sym_nelem(s), init_auto_one, NULL);
+        init_run = NULL;
+    }
+}
+
+/* The prologue (GC28-8201-4, "Prologues and Epilogues"): each
+ * variable's extents, storage and INITIAL, a variable another's
+ * depends on first -- DCL A(N), N INIT(3) evaluates N's INITIAL before
+ * A's bound, and a pointer INIT(ADDR(KEY)) of a structure laid out now
+ * waits for it.  Otherwise, and where they depend on each other (F's
+ * manual calls that invalid), in the order declared. */
+static int pro_work(Sym *s) {
+    if (s->kind != SK_VAR || s->sc != SC_AUTO) return 0;
+    if (s->dyn || s->dynlen || s->adyn) return 1;
+    if (s->at && (s->at->has & AT_INIT)) return 1;
+    return s->ty.k == TK_STRUCT && struct_has_init(s);
+}
+
+static int pro_names(Sym *s, char *nm) {
+    Sym *m;
+    if (s->name && strcmp(s->name, nm) == 0) return 1;
+    for (m = s->members; m; m = m->sib) if (pro_names(m, nm)) return 1;
+    return 0;
+}
+
+/* the variables of d (nd of them) e refers to by name, marked in dep */
+static void pro_refs(Ast *e, Sym **d, int nd, char *dep) {
+    for (; e; e = e->next) {
+        if (e->k == E_REF) {
+            Ast *c;
+            int k;
+            for (c = e; c; c = c->z) {
+                if (c->s)
+                    for (k = 0; k < nd; k++)
+                        if (!dep[k] && pro_work(d[k]) && pro_names(d[k], c->s)) dep[k] = 1;
+                pro_refs(c->args, d, nd, dep);
+            }
+            pro_refs(e->cv, d, nd, dep);
+            continue;
+        }
+        pro_refs(e->x, d, nd, dep);
+        pro_refs(e->y, d, nd, dep);
+        pro_refs(e->z, d, nd, dep);
+        pro_refs(e->args, d, nd, dep);
+        pro_refs(e->rep, d, nd, dep);
+    }
+}
+
+/* the expressions of s's prologue: its extents and INITIAL, its
+ * members' too */
+static void pro_exprs(Sym *s, Sym **d, int nd, char *dep) {
+    Sym *m;
+    int i;
+    for (i = 0; i < s->ndim && (s->dyn || s->bdyn); i++) {
+        pro_refs(s->lox[i], d, nd, dep);
+        pro_refs(s->hix[i], d, nd, dep);
+    }
+    if (s->dynlen) pro_refs(s->lenx, d, nd, dep);
+    if (s->at && (s->at->has & AT_INIT)) pro_refs(s->at->init, d, nd, dep);
+    for (m = s->members; m; m = m->sib) pro_exprs(m, d, nd, dep);
+}
+
 static void block_init(Blk *b) {
     Sym *v[1024];
+    Sym *d[1024];
+    char *dep;
+    char done[1024];
     int n;
+    int nd;
+    int i;
+    int k;
+    int more;
     Sym *s;
     n = 0;
     for (s = b->syms; s && n < 1024; s = s->next) v[n++] = s;
-    while (n > 0) {
-        n = n - 1;
-        s = v[n];
-        if (s->kind != SK_VAR || s->sc != SC_AUTO) continue;
-        if (s->ty.k == TK_STRUCT && s->adyn) {
-            adyn_var(s);
-            init_auto_members(s);
-            continue;
-        }
-        if (s->ty.k == TK_STRUCT) {
-            /* padding zeroed, so a record or UNSPEC of the structure
-             * is the same bytes each run */
-            if (!s->dyn && member_bytes(s) < s->size)
-                call3("pli_fill", base_addr(s), iconst(sym_bytes(s)), iconst(0));
-            init_auto_members(s);
-            continue;
-        }
-        if (s->dyn || s->dynlen) dyn_var(s);
-        if (s->ty.k == TK_EVENT) {
-            /* an event begins incomplete: its ECB 0 */
-            int k;
-            for (k = 0; k < sym_nelem(s); k++)
-                hi_emit(HI_STORE, TY_INT, addi(sym_addr(s), k * 4), iconst(0), 0, NULL);
-        }
-        if (s->ty.k == TK_AREA) {
-            /* an area begins empty (G 7.3) */
-            int k;
-            for (k = 0; k < sym_nelem(s); k++)
-                call2("pli_area_init", addi(sym_addr(s), k * ty_bytes(s->ty)), iconst(s->ty.len));
-        }
-        if (s->ty.k == TK_CHAR && !s->ty.var) {
-            /* nothing: an uninitialized CHARACTER is undefined */
-        }
-        if (s->ty.k == TK_CHAR && s->ty.var && !(s->at->has & AT_INIT)) {
-            /* a VARYING string's length: 0, so it reads as '' */
-            hi_emit(HI_STORE, TY_SHORT, sym_addr(s), iconst(0), 0, NULL);
-        }
-        if (s->at && (s->at->has & AT_INIT)) {
-            wl_line = s->line;
-            init_run = init_auto_run;
-            init_walk(s, s->at->init, 0, sym_nelem(s), init_auto_one, NULL);
-            init_run = NULL;
+    nd = 0;
+    while (n > 0) d[nd++] = v[--n];          /* the order declared */
+    dep = calloc((size_t)nd * (size_t)nd + 1, 1);     /* never 0: a libc may give NULL */
+    if (!dep) { fdputs("pli: out of memory\n", 2); exit(1); }
+    for (i = 0; i < nd; i++) {
+        done[i] = 0;
+        if (pro_work(d[i])) {
+            pro_exprs(d[i], d, nd, dep + (size_t)i * nd);
+            dep[(size_t)i * nd + i] = 0;
         }
     }
+    do {
+        more = 0;
+        for (i = 0; i < nd; i++) {
+            if (done[i]) continue;
+            for (k = 0; k < nd; k++) if (dep[(size_t)i * nd + k] && !done[k]) break;
+            if (k < nd) continue;
+            block_init1(d[i]);
+            done[i] = 1;
+            more = 1;
+        }
+    } while (more);
+    for (i = 0; i < nd; i++) if (!done[i]) block_init1(d[i]);
+    free(dep);
 }
 
 /* a TO or BY value, evaluated once (G 6.4.4.2): a decimal one copied,
@@ -4326,7 +4571,22 @@ static void w_put(Ast *s) {
         /* PUT STRING (G 8.8.2.3): into the target's maximum length,
          * then assigned */
         int lim;
-        if (!ref_addr(s->cv, &addr, &t, &ts) || t.k != TK_CHAR) { w_error("PUT STRING's target is a CHARACTER variable"); return; }
+        if (pseudo_target(s->cv) && strcmp(s->cv->s, "SUBSTR") == 0 && s->cv->args) {
+            /* SUBSTR(c, i, j) (PL/I (F) takes it): at most c's maximum
+             * length, the characters then assigned to the
+             * pseudo-variable, its arguments evaluated then */
+            Sym *b;
+            b = s->cv->args->k == E_REF ? resolve(s->cv->args) : NULL;
+            if (!b || b->kind != SK_VAR || b->ty.k != TK_CHAR || b->ty.len < 0) {
+                w_error("PUT STRING(SUBSTR(c, ...)): c is a CHARACTER variable of a constant length, here");
+                return;
+            }
+            ts = NULL;
+            t = b->ty;
+        } else if (!ref_addr(s->cv, &addr, &t, &ts) || t.k != TK_CHAR) {
+            w_error("PUT STRING's target is a CHARACTER variable, or SUBSTR of one");
+            return;
+        }
         lim = t.len >= 0 ? iconst(t.len) : ts->lenv;
         buf = t.len >= 0 ? char_temp(t.len) : dyn_alloc(lim);
         f = call3("pli_sfile_out", buf, lim, iconst(pl_rtline(s->line)));
@@ -4377,7 +4637,22 @@ static void w_put(Ast *s) {
         v.v = buf;
         v.len = call1("pli_sfile_len", f);
         v.t = ty_char(-1, 0);
-        store_at(addr, t, v, ts);
+        if (addr < 0) {
+            Ast as;
+            Ast hv;
+            memset(&as, 0, sizeof(as));
+            memset(&hv, 0, sizeof(hv));
+            hv.k = E_HV;
+            hv.op = 1;
+            hv.line = s->line;
+            hv.len = v.v;
+            hv.eidx = v.len;
+            as.k = S_ASSIGN;
+            as.line = s->line;
+            as.x = s->cv;
+            as.y = &hv;
+            assign_substr(&as);
+        } else store_at(addr, t, v, ts);
     }
     call0("pli_io_end");
 }
@@ -4882,6 +5157,62 @@ static void w_alloc_ctl(Ast *it, Sym *s) {
     }
 }
 
+/* LOCATE's file and key while w_alloc lowers it, and the block its
+ * statement ends in, there when LOCATE ended in an error */
+static int loc_f = -1;
+static Val loc_k;
+static int loc_haskey;
+static int loc_end;
+
+/* a based generation's storage: szv bytes, pad before them; in an
+ * area, the heap, or LOCATE's record */
+static int gen_storage(int ar, int szv, int pad) {
+    int p;
+    if (loc_f >= 0) {
+        int a[7];
+        int bok;
+        a[0] = loc_f; a[1] = szv; a[2] = iconst(pad); a[3] = loc_k.v; a[4] = loc_k.len;
+        a[5] = iconst(loc_haskey); a[6] = iconst(pl_rtline(wl_line));
+        p = call_n("pli_locate", 7, a);
+        bok = hir_new_block();
+        hi_emit(HI_BRC, TY_VOID, bin(HI_SEQ, p, iconst(0)), loc_end, bok, NULL);
+        begin_blk(bok);
+        return p;
+    }
+    if (ar >= 0) p = call3("pli_area_alloc", ar, addi(szv, pad), iconst(pl_rtline(wl_line)));
+    else p = call2("pli_alloc", addi(szv, pad), iconst(pl_rtline(wl_line)));
+    return addi(p, pad);
+}
+
+static void w_alloc(Ast *st);
+static Val rec_key(Ast *e);
+
+/* LOCATE v FILE(f) [SET(p)] [KEYFROM(e)] (GC28-8201-4): ALLOCATE's
+ * work, its storage the file's next record */
+static void w_locate(Ast *st) {
+    Sym *s;
+    char m[200];
+    wl_line = st->line;
+    s = resolve(st->args);
+    if (s && (s->sc != SC_BASED || s->parent || is_ctl(s))) {
+        sprintf(m, "LOCATE's variable, %s, is a level-1 BASED variable (GC28-8201-4)", s->name);
+        w_error(m);
+        return;
+    }
+    loc_f = file_val(st->x, 0);
+    call3("pli_rec_begin", loc_f, iconst(1), iconst(pl_rtline(st->line)));
+    memset(&loc_k, 0, sizeof(loc_k));
+    loc_k.v = iconst(0);
+    loc_k.len = iconst(0);
+    loc_haskey = st->rep != NULL;
+    if (loc_haskey) loc_k = rec_key(st->rep);
+    loc_end = hir_new_block();
+    w_alloc(st);
+    loc_f = -1;
+    goto_blk(loc_end);
+    begin_blk(loc_end);
+}
+
 static void w_alloc(Ast *st) {
     Ast *it;
     for (it = st->args; it; it = it->next) {
@@ -4895,7 +5226,7 @@ static void w_alloc(Ast *st) {
             continue;
         }
         if (is_ctl(s)) {
-            if (st->k == S_ALLOC) w_alloc_ctl(it, s);
+            if (st->k != S_FREE) w_alloc_ctl(it, s);
             else if (it->cv || it->rep) w_error("a locator and IN are for BASED variables, not CONTROLLED ones");
             else call2("pli_ctl_free", ctl_anchor(s), iconst(pl_rtline(wl_line)));
             continue;
@@ -4910,7 +5241,7 @@ static void w_alloc(Ast *st) {
             w_error(m);
             continue;
         }
-        if (st->k == S_ALLOC) {
+        if (st->k != S_FREE) {
             int p;
             Ast *tgt;
             int addr;
@@ -4973,8 +5304,7 @@ static void w_alloc(Ast *st) {
                     cur_env = sv2;
                     if (bad) { for (r = s->refm; r; r = r->nextref) r->allocset = 0; continue; }
                     szv = lay_size(s, -1);
-                    if (ar >= 0) p = call3("pli_area_alloc", ar, szv, iconst(pl_rtline(wl_line)));
-                    else p = call2("pli_alloc", szv, iconst(pl_rtline(wl_line)));
+                    p = gen_storage(ar, szv, 0);
                     for (r = s->refm; r; r = r->nextref)
                         store_at(bin(HI_ADD, p, lay_off(r->referto, p)), r->referto->ty,
                                  v_arith(r->allocv, ty_fixbin(N_FIXBIN)), r->referto);
@@ -4997,9 +5327,7 @@ static void w_alloc(Ast *st) {
                     refn = to_int(nx);
                     szv = bin(HI_ADD, iconst(root_off(s->refm)), refer_bytes(s->refm, refn));
                 }
-                if (ar >= 0) p = call3("pli_area_alloc", ar, addi(szv, str_pad(s)), iconst(pl_rtline(wl_line)));
-                else p = call2("pli_alloc", addi(szv, str_pad(s)), iconst(pl_rtline(wl_line)));
-                p = addi(p, str_pad(s));
+                p = gen_storage(ar, szv, str_pad(s));
                 if (refn >= 0)
                     store_at(addi(p, root_off(s->refm->referto)), s->refm->referto->ty,
                              v_arith(refn, ty_fixbin(N_FIXBIN)), s->refm->referto);
@@ -5293,7 +5621,14 @@ static int rec_target(Ast *r, int *addr, int *size, int *var) {
         agg_end(s);
         return 1;
     }
-    if (!ref_addr(r, addr, &t, &s)) { w_error("a record's variable is a variable"); return 0; }
+    if (!ref_addr(r, addr, &t, &s)) {
+        if (t.k == TK_STRUCT || (s && s->ty.k == TK_STRUCT))
+            /* IX(2), an element of an array of structures: PL/I (F)
+             * refuses the subscript (IEM0236I) */
+            w_error("a record's variable is unsubscripted, an element of an array of structures not (GC28-8201-4)");
+        else w_error("a record's variable is a variable");
+        return 0;
+    }
     if (t.k == TK_CHAR && t.var) {
         *var = 1;
         *size = t.len < 0 ? s->lenv : iconst(t.len);
@@ -5328,6 +5663,14 @@ static void w_record(Ast *s) {
         int n;
         int bend;
         int bok;
+        if (s->un) {
+            /* IGNORE(n): n records passed over */
+            Val nv;
+            nv = ex(s->un);
+            if (need_arith(&nv, "IGNORE's count"))
+                call3("pli_read_ignore", f, to_int(nv), iconst(pl_rtline(s->line)));
+            return;
+        }
         a[0] = f; a[1] = k.v; a[2] = k.len; a[3] = iconst(haskey); a[4] = iconst(pl_rtline(s->line));
         n = call_n("pli_read", 5, a);
         bend = hir_new_block();
@@ -5503,6 +5846,15 @@ static void ref_stmt(Ast *s) {
         ref_expr(s->cv, s->stno);
         ref_list(s->args, s->stno);
         if (s->k == S_DO) ref_list(s->els, s->stno);
+        if (s->k == S_ALLOC || s->k == S_LOCATE || s->k == S_FREE)
+            /* each item's SET and IN, a CONTROLLED one's length and
+             * INITIAL */
+            for (a = s->args; a; a = a->next) {
+                ref_expr(a->y, s->stno);
+                ref_expr(a->rep, s->stno);
+                ref_expr(a->els, s->stno);
+                ref_list(a->wh, s->stno);
+            }
         return;
     }
 }
@@ -5561,7 +5913,7 @@ static void w_stmt2(Ast *s) {
     w_labels(s);
     switch (s->k) {
     case S_ASSIGN: case S_CALL: case S_PUT: case S_RETURN: case S_GET: case S_OPEN: case S_CLOSE:
-    case S_READ: case S_WRITE: case S_REWRITE: case S_DELETE:
+    case S_READ: case S_WRITE: case S_REWRITE: case S_DELETE: case S_LOCATE:
         save = dyn_begin();
         w_stmt1(s);
         dyn_end(save);
@@ -5816,6 +6168,9 @@ static void w_stmt1(Ast *s) {
     case S_SIGNAL:
         w_signal(s);
         return;
+    case S_DISPLAY:
+        w_display(s);
+        return;
     case S_OPEN:
     case S_CLOSE:
         w_open(s);
@@ -5840,6 +6195,9 @@ static void w_stmt1(Ast *s) {
     case S_ALLOC:
     case S_FREE:
         w_alloc(s);
+        return;
+    case S_LOCATE:
+        w_locate(s);
         return;
     case S_ENTRY:
         /* reached in turn: on, as if it were not there */
@@ -6155,23 +6513,6 @@ static void dyn_var(Sym *s) {
     hi_emit(HI_SETSP, TY_INT, sp, -1, 0, NULL);
     s->addr = addi(sp, str_pad(s));
     if (s->upoff) up_store(s);
-}
-
-static int vadd(int a, int b) {
-    if (h_kind[b] == HI_ICONST) return addi(a, h_val[b]);
-    if (h_kind[a] == HI_ICONST) return addi(b, h_val[a]);
-    return bin(HI_ADD, a, b);
-}
-
-static int valign(int v, int a) {
-    if (a <= 1) return v;
-    if (h_kind[v] == HI_ICONST) return iconst(align_up(h_val[v], a));
-    return bin(HI_AND, addi(v, a - 1), iconst(-a));
-}
-
-/* a value not below 0 */
-static int vnonneg(int v) {
-    return bin(HI_AND, v, bin(HI_XOR, bin(HI_SRA, v, iconst(31)), iconst(-1)));
 }
 
 /* an adyn structure's extents, s's and its members', in order */

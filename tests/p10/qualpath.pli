@@ -1,0 +1,19 @@
+ QUALPATH: PROC OPTIONS(MAIN);
+   /* a partial qualification names the one item it can: HEAD.SKBF
+      where two structures have a member HEAD and one a SKBF
+      (GC28-8201-4 Chapter 7) */
+   DCL 1 CONTROL,
+         2 HEAD(0:2),
+           3 NUM FIXED BIN(15),
+           3 SKBF(4) FIXED BIN(15),
+         2 TM FIXED BIN(15);
+   DCL 1 OTHER,
+         2 X FIXED BIN(15),
+         2 Y,
+           3 HEAD POINTER;
+   DCL L FIXED BIN(15) INIT(1);
+   CONTROL.TM = 0;
+   HEAD(L).NUM = 7;
+   HEAD.SKBF = 3;
+   PUT SKIP LIST(HBOUND(HEAD.SKBF, 1), HEAD(1).NUM, HEAD(2).SKBF(4));
+ END QUALPATH;

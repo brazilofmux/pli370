@@ -2269,6 +2269,11 @@ static void imp_one(Ast *n, Blk *b, int ctx) {
             imp_list(c->wh, b);                         /* ... and INITIAL */
         }
         return;
+    case S_LOCATE:
+        if (n->x) imp_one(n->x, b, IMP_FILE);
+        imp_one(n->args, b, IMP_VAR);
+        if (n->args->y) imp_one(n->args->y, b, IMP_PTR);
+        return;
     case S_PUT: case S_GET: case S_READ: case S_WRITE: case S_REWRITE: case S_DELETE:
         if (n->x) imp_one(n->x, b, IMP_FILE);
         if (n->y) imp_one(n->y, b, IMP_VAR);

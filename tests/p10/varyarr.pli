@@ -1,0 +1,31 @@
+ VARYARR: PROC OPTIONS(MAIN);
+   /* every element of a VARYING array without INITIAL reads as '',
+      its bounds constants or not, and a pointer's INITIAL waits for
+      the structure it points into (pli's; PL/I (F) leaves the
+      lengths undefined and takes INITIAL CALL alone for locators);
+      INITIAL by expressions after the variables they read, and (*) */
+   DCL N0 FIXED BIN(31);
+   N0 = 3;
+   CALL SCRIB;
+   CALL P(N0);
+ P: PROC(N);
+   DCL N FIXED BIN(31);
+   DCL Q POINTER INIT(ADDR(KEY));
+   DCL 1 S, 2 KEY FIXED BIN(15) INIT(5), 2 PARM(N) CHAR(4) VARYING;
+   DCL V(3) CHAR(5) VARYING;
+   DCL W(N) CHAR(5) VARYING;
+   DCL A(N) FIXED BIN(31) INIT((*)7);
+   DCL BB FIXED BIN(31) INIT(M * 10);
+   DCL M FIXED BIN(15) INIT(N + 1);
+   DCL K FIXED BIN(15) BASED(Q);
+   PUT SKIP LIST(LENGTH(V(1)), LENGTH(V(2)), LENGTH(V(3)));
+   PUT SKIP LIST(LENGTH(W(1)), LENGTH(W(2)), LENGTH(W(3)));
+   PUT SKIP LIST(LENGTH(S.PARM(3)), K);
+   PUT SKIP LIST(A, M, BB);
+ END P;
+ SCRIB: PROC;
+   /* the stack below what P will have, written over first */
+   DCL JUNK(80) FIXED BIN(31);
+   JUNK = 77777;
+ END SCRIB;
+ END VARYARR;

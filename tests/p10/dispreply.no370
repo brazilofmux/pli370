@@ -1,0 +1,4 @@
+DISPLAY ... REPLY on MVS is a WTOR: the step waits for the operator's
+R nn,text at the console, which a batch of tests cannot give.  Run by
+hand on TK5 with the replies AB, THIS IS A LONG REPLY and nothing
+(R nn alone), SYSIN 17: MVS's SYSPRINT was G's answer's last two lines.

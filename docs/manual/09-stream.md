@@ -258,3 +258,28 @@ ON-unit, a new page is started.  LINENO(f) gives the current line on
 the page and PAGENO(f) the page number; PAGENO is also a
 pseudo-variable.  A stream file on MVS is a sequential data set: each
 line a record.
+
+## Messages to the operator: DISPLAY
+
+DISPLAY writes a message to the operator's console, a WTO; with REPLY
+it waits for the operator's answer, a WTOR:
+
+```{.pli .compile}
+OPER: PROCEDURE OPTIONS(MAIN);
+   DECLARE ANSWER CHARACTER(8) VARYING;
+   DISPLAY('OPER: STARTING');
+   DISPLAY('OPER: CONTINUE? (YES OR NO)') REPLY(ANSWER);
+   IF ANSWER = 'YES' THEN PUT SKIP LIST('CONTINUING');
+END OPER;
+```
+
+The message is any expression, converted to a character string and
+cut to 72 characters, PL/I (F)'s limit.  An empty message raises
+ERROR, ONCODE 1005.  The reply is what the operator typed, up to 119
+characters (MVS's limit for a WTOR; F's was 126), cut to fit the REPLY
+variable: a CHARACTER variable is padded with blanks, and a VARYING
+one gets the reply's length.  The operator answers with `R nn,text`
+at the console.
+
+DISPLAY's EVENT option, which lets the program go on while the reply
+is awaited, is refused, as PL/I (F)'s other multitasking is.

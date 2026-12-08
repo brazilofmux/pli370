@@ -1,0 +1,13 @@
+ DISPREPLY: PROC OPTIONS(MAIN);
+   /* DISPLAY ... REPLY: the operator's answer is stdin's next line,
+      a CHARACTER target blank-padded, a VARYING one's length what was
+      typed, cut to the target's; GET from SYSIN reads on after it */
+   DCL C CHAR(4), V CHAR(10) VARYING, W CHAR(8) VARYING;
+   DCL N FIXED BIN(31);
+   DISPLAY('ANSWER?') REPLY(C);
+   DISPLAY('AGAIN?') REPLY(V);
+   GET LIST(N);
+   DISPLAY('LAST?') REPLY(W);
+   PUT SKIP LIST('<' || C || '>', '<' || V || '>', LENGTH(V));
+   PUT SKIP LIST(N, '<' || W || '>', LENGTH(W));
+ END DISPREPLY;

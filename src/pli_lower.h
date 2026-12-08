@@ -1786,12 +1786,73 @@ static Sym *star_check(Ast *r, Sym *s) {
     return s;
 }
 
+/* r = n1.n2...nk partially qualified: t a member named nk, and n1 ...
+ * n(k-1) the names, in order, of some of its containing structures */
+#define QUAL_MAX 16
+static int qual_is(Sym *t, char **nm, int k) {
+    int j;
+    if (!t->name || strcmp(t->name, nm[k - 1]) != 0) return 0;
+    j = k - 2;
+    for (t = t->parent; t && j >= 0; t = t->parent)
+        if (t->name && strcmp(t->name, nm[j]) == 0) j--;
+    return j < 0;
+}
+
+static void qual_walk(Sym *t, char **nm, int k, int *cnt, Sym **f) {
+    Sym *m;
+    for (m = t->members; m; m = m->sib) {
+        if (qual_is(m, nm, k)) { if (!*f) *f = m; *cnt = *cnt + 1; }
+        if (m->members) qual_walk(m, nm, k, cnt, f);
+    }
+}
+
+/* the one item a qualified reference names, the innermost block that
+ * has any (GC28-8201-4 Chapter 7: unambiguous if it names one) --
+ * HEAD.SKBF where several structures have a member HEAD and one of
+ * them a SKBF; NULL, cnt 0, if there is none */
+static Sym *qual_find(Ast *r, int *cnt) {
+    char *nm[QUAL_MAX];
+    int k;
+    Ast *c;
+    Blk *b;
+    Sym *f;
+    k = 0;
+    for (c = r; c; c = c->z) {
+        if (k == QUAL_MAX) { *cnt = 0; return NULL; }
+        nm[k++] = c->s;
+    }
+    *cnt = 0;
+    f = NULL;
+    for (b = cur_env; b; b = b->up) {
+        Sym *t;
+        for (t = b->syms; t; t = t->next)
+            if (t->ty.k == TK_STRUCT && !t->parent && t->name && strcmp(t->name, nm[0]) == 0) {
+                /* a major structure named first: what it holds */
+                qual_walk(t, nm + 1, k - 1, cnt, &f);
+            } else if (t->ty.k == TK_STRUCT && !t->parent) qual_walk(t, nm, k, cnt, &f);
+        if (*cnt) return f;
+    }
+    return NULL;
+}
+
 static Sym *resolve(Ast *r) {
     Sym *s;
     Blk *b;
     Ast *c;
     s = full_qual(r);
     if (s) return star_check(r, s);
+    if (r->z) {
+        int cnt;
+        s = qual_find(r, &cnt);
+        if (cnt > 1 && !resolve_quiet) {
+            char nm[120];
+            int n;
+            n = 0;
+            for (c = r; c && n < 100; c = c->z) n += snprintf(nm + n, sizeof(nm) - (size_t)n, "%s%s", c == r ? "" : ".", c->s);
+            ambiguous(nm);
+        }
+        if (s) return star_check(r, s);
+    }
     for (b = cur_env; b && !s; b = b->up) {
         Sym *t;
         int cnt;
@@ -2663,7 +2724,16 @@ static Val ex(Ast *e) {
     wl_line = e->line;
     switch (e->k) {
     case E_NUM: return ex_num(e);
-    case E_HV: return v_arith(e->len, ty_fixbin(31));
+    case E_HV:
+        if (e->op == 1) {
+            Val r;
+            memset(&r, 0, sizeof(r));
+            r.v = e->len;
+            r.len = e->eidx;
+            r.t = ty_char(-1, 0);
+            return r;
+        }
+        return v_arith(e->len, ty_fixbin(31));
     case E_STR: {
         Val r;
         memset(&r, 0, sizeof(r));

@@ -363,3 +363,18 @@ characters.  The overpunch characters are written as the literals
 X'D0'-X'D9', the zoned bytes themselves: picover gives F's answer on
 MVS with no table.  unspstar's answer on MVS is EBCDIC's and
 big-endian (unspstar.exp370).
+
+At `6187dc42`, `b733409f` and `1cfcd8d5`: the picture scaling factor
+F(n), and F's dump and checkpoint calls.  As first pulled, `pli_dump`
+was passed the dump's kind as a character constant of the front end's,
+`iconst('T')`, the host's ASCII code, which PLIRT (built by cc370)
+compared with EBCDIC letters: on MVS IHEDUMT went on and PLIDUMP took
+the PL1DUMP data set.  And libpli kept a dump's FILE open to the end,
+where MVS writes a block only when it is full or at CLOSE, so a
+program reading its dump back found nothing (nor would an ABEND leave
+it).  pli fixed both at `1cfcd8d5`: the kind is a number, and each
+dump opens its data set ("w" the first time, "a" after) and closes
+it.  `dumps` gives on MVS what it gives here.  The checkpoint stays as
+libpli has it, F's code with no checkpoint DD, rather than MVS's
+CHKPT: with a SYSCHK DD, TK5 stops for the operator (IEC254D,
+IEC255D).

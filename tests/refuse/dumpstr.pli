@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: PLIDUMP is IBM's, not Subset G's */
+ R: PROCEDURE OPTIONS(MAIN);
+    CALL PLIDUMP('TFC', 'X');
+ END R;

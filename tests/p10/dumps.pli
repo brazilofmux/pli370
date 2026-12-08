@@ -1,0 +1,42 @@
+ DUMPS: PROC OPTIONS(MAIN);
+   /* PL/I (F)'s IHEDUMC/J/T and IBM's later PLIDUMP, and the
+      checkpoint calls IHECKPS/T, IHERESN, PLICANC (GC28-6594 Chapter
+      14).  SLOW-32 has no storage dump and no checkpoint: a dump is
+      what the run time knows -- where, the ON-units established, the
+      files open -- on PL1DUMP (PLIDUMP's on PLIDUMP); a checkpoint
+      is not taken, its code F's without the DD, 12 for SYSCHK and 8
+      for a ddname named.  IHEDUMT ends the program, as an ABEND. */
+   DCL (IHEDUMC, IHEDUMJ, IHEDUMT) ENTRY;
+   DCL IHECKPS ENTRY(CHAR(8) VAR, CHAR(16) VAR, CHAR(2),
+     FIXED BIN(31));
+   DCL RC FIXED BIN(31), OUT FILE STREAM OUTPUT;
+   ON CONVERSION BEGIN; END;
+   OPEN FILE(OUT) TITLE('OUTF');
+   PUT FILE(OUT) LIST('X');
+   CALL IHEDUMC(5);
+   CALL SUB;
+   CALL PLIDUMP('NTFS C', 'SECOND');
+   CALL PLIDUMP('NF');
+   CALL IHECKPS('', 'C1', 'PS', RC); PUT SKIP LIST(RC);
+   CALL IHECKPS('CHK', '', '', RC); PUT SKIP LIST(RC);
+   CALL IHECKPT; CALL IHERESN; CALL PLICANC;
+   CALL SHOW('PL1DUMP'); CALL SHOW('PLIDUMP');
+   CALL IHEDUMT(500);
+   PUT SKIP LIST('NOT REACHED');
+ SUB: PROC;
+   ON ZERODIVIDE SNAP SYSTEM;
+   CALL IHEDUMJ;
+ END SUB;
+ SHOW: PROC(T);
+   DCL T CHAR(*), D FILE STREAM INPUT, C CHAR(1);
+   ON ENDFILE(D) GOTO E;
+   OPEN FILE(D) TITLE(T);
+   PUT SKIP LIST(T);
+   PUT SKIP;
+   DO WHILE('1'B);
+     GET FILE(D) EDIT(C)(A(1));
+     PUT EDIT(C)(A);
+   END;
+ E: CLOSE FILE(D);
+ END SHOW;
+ END DUMPS;

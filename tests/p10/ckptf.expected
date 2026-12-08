@@ -1,0 +1,6 @@
+
+START 
+CKPS                                12 
+CKPS NODD                            8 
+CKPT 
+RESN 

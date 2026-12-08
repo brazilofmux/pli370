@@ -31,6 +31,9 @@ typedef struct {
     int hasnine;
     int hasstar;
     int signed_;     /* an S + - ( CR or DB: it holds negative values */
+    int sf;          /* PL/I (F)'s F(n), the scaling factor: the value is the
+                      * character string's times 10**n (q is less by n) */
+    int hassf;       /* it has one, F(0) too */
 } Pic;
 
 static int pic_upper(int c) {
@@ -46,6 +49,7 @@ static int pic_upper(int c) {
     case 't': return 'T';
     case 'i': return 'I';
     case 'y': return 'Y';
+    case 'f': return 'F';
     default: return c;
     }
 }
@@ -77,6 +81,19 @@ static int pic_expand(const char *s, int n, char *out, int cap) {
                 i = j + 1;
                 if (i >= n || s[i] == '<') return -1;  /* nor an insertion string */
             }
+        }
+        if (pic_upper((unsigned char)s[i]) == 'F' && i + 1 < n && s[i + 1] == '(') {
+            /* the scaling factor F(n), as it is, but F in capitals */
+            if (k + 1 >= cap) return -1;
+            out[k++] = 'F';
+            i++;
+            while (i < n && s[i] != ')') {
+                if (k + 1 >= cap) return -1;
+                out[k++] = s[i++];
+            }
+            if (i >= n || k + 1 >= cap) return -1;
+            out[k++] = s[i++];
+            continue;
         }
         if (s[i] == '<') {
             /* an insertion string, as it is */
@@ -144,11 +161,37 @@ static int pic_parse(Pic *pc, const char *s, int n) {
     pc->hasnine = 0;
     pc->hasstar = 0;
     pc->signed_ = 0;
+    pc->sf = 0;
+    pc->hassf = 0;
     for (i = 0; i < 256; i++) seen[i] = 0;
     afterv = 0;
     i = 0;
     while (i < n) {
         PicEl *e;
+        if (pic_upper((unsigned char)s[i]) == 'F') {
+            /* F(n), signed, last of all (GC28-8201-4 Section D) */
+            int neg;
+            int v;
+            int nd;
+            i++;
+            if (i >= n || s[i] != '(') return 0;
+            i++;
+            neg = 0;
+            if (i < n && (s[i] == '+' || s[i] == '-')) { neg = s[i] == '-'; i++; }
+            v = 0;
+            nd = 0;
+            while (i < n && pic_isdigit((unsigned char)s[i])) {
+                v = v * 10 + (s[i] - '0');
+                if (v > 999) return 0;
+                i++;
+                nd++;
+            }
+            if (!nd || i >= n || s[i] != ')' || i + 1 != n) return 0;
+            i++;
+            pc->sf = neg ? -v : v;
+            pc->hassf = 1;
+            continue;
+        }
         if (pc->n >= PIC_MAX) return 0;
         e = &pc->el[pc->n++];
         e->nins = 0;
@@ -200,6 +243,8 @@ static int pic_parse(Pic *pc, const char *s, int n) {
         if (c == '$' || c == 'S' || c == '+' || c == '-' || c == '(') seen[c] = 1;
     }
     if (pc->p < 1 || pc->p > 15) return 0;       /* G 1.5.2 item 18: FIXED DECIMAL's 15 */
+    pc->q = pc->q - pc->sf;
+    if (pc->q < -128 || pc->q > 127) return 0;    /* the scales this implementation holds */
     /* <lparen> and <rparen> come as a pair, the ) last (the fields of
      * CREATE-NUMERIC-PICTURE): a ) is no sign of its own, so '999)'
      * would hold a negative value with no place for its sign */
@@ -520,6 +565,7 @@ static int pic_fparse(Pic *m, Pic *e, const char *s, int n) {
     d = pic_fdelim(s, n);
     if (d < 1 || d == n - 1) return 0;
     if (!pic_parse(m, s, d) || !pic_parse(e, s + d + 1, n - d - 1)) return 0;
+    if (m->hassf || e->hassf) return 0;   /* F(n) is a fixed-point picture's */
     for (i = 0; i < m->n; i++) {
         char k;
         k = m->el[i].k;

@@ -1,0 +1,13 @@
+
+            12 
+             8 
+PL1DUMP 
+PL/I DUMP 5, IHEDUMC at line 16  calling trace: none kept  ON-units established, the latest first:    CONVERSION  files 
+open:    OUT STREAM OUTPUT, TITLE('OUTF')PL/I DUMP, IHEDUMJ at line 28  calling trace: none kept  ON-units established, 
+the latest first:    ZERODIVIDE SYSTEM SNAP    CONVERSION  files open:    OUT STREAM OUTPUT, TITLE('OUTF')
+PLIDUMP 
+PL/I DUMP, PLIDUMP at line 18SECOND  ON-units established, the latest first:    CONVERSION  files open:    OUT STREAM OU
+TPUT, TITLE('OUTF')PL/I DUMP, PLIDUMP at line 19  calling trace: none kept  ON-units established, the latest first:    C
+ONVERSION
+pli: IHEDUMT ends the program at line 24
+

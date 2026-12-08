@@ -120,6 +120,7 @@ The picture characters taken are PL/I (F)'s numeric ones:
 | `CR`, `DB` | at the right: `CR` or `DB` if the value is negative, blanks if not |
 | `.`, `,`, `/`, `B` | inserted: a point, comma or slash, or a blank |
 | `(n)` | a repetition factor: `(5)9` is `99999` |
+| `F(n)` | at the end, a scaling factor: the value is the digits times 10 to the n |
 
 A picture with a digit position for each digit of a value holds it
 exactly:
@@ -140,6 +141,24 @@ END PICS;
 
 ```{.output}
  $1,234.50                42                    -042
+```
+
+A **scaling factor** `F(n)` ends a numeric picture: the value is what
+its digits show times 10 to the power n, which may be negative.
+`PICTURE 'ZZ9F(6)'` holds 45000000 as the three characters ` 45`; it
+is FIXED DECIMAL(3,-6), a scale the picture's digits after V less n.
+
+```{.pli .compile .run}
+MILLION: PROCEDURE OPTIONS(MAIN);
+   DECLARE POP PICTURE 'ZZ9F(6)', C CHARACTER(3);
+   POP = 45000000;
+   C = POP;
+   PUT SKIP LIST(C, POP + 0);
+END MILLION;
+```
+
+```{.output}
+ 45                          45000000
 ```
 
 A **floating-point picture**, PL/I (F)'s, has a mantissa and an

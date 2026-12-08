@@ -215,3 +215,42 @@ END LAST;
 
 `ON ERROR SYSTEM;` inside the unit keeps an error in the unit itself
 from calling it again.
+
+## Dumps and checkpoints
+
+PL/I (F)'s dump calls, IHEDUMC, IHEDUMJ, IHEDUMP and IHEDUMT, and the
+later compilers' PLIDUMP, are taken.  An IHEDUM name is declared
+ENTRY; PLIDUMP is declared BUILTIN or ENTRY, or is not declared.
+PLIRT has no storage dump to give: a dump is what the run time knows
+-- the dump's number or title, the line it was called from, the
+ON-units established, latest first, and the files open -- written to
+the PL1DUMP data set (PLIDUMP's to PLIDUMP):
+
+| Call | After the dump |
+|---|---|
+| `IHEDUMC(n)`, `IHEDUMJ(n)` | the program goes on |
+| `IHEDUMP(n)`, `IHEDUMT(n)` | the program ends, as an ABEND ends it: no FINISH, return code 1 |
+| `PLIDUMP(options, title)` | goes on, or ends with `S` or `E` |
+
+The number n is optional.  PLIDUMP's options are IBM's letters: `T`
+the calling trace (none is kept), `F` the files, `S` or `E` end the
+program, `C` go on; `NT` and `NF` leave the trace or files out.
+Without the data set's DD the program ends with a comment on SYSTERM
+and return code 1, as F's ends with U3000.
+
+```{.pli .compile}
+TRACE: PROCEDURE OPTIONS(MAIN);
+   DECLARE (IHEDUMC, IHEDUMT) ENTRY;
+   ON CONVERSION SYSTEM;
+   CALL IHEDUMC(1);
+   CALL PLIDUMP('NTF C', 'AFTER THE FIRST');
+   CALL IHEDUMT(2);
+END TRACE;
+```
+
+No checkpoint is taken.  IHECKPS and PLICKPT set their code argument
+(the fourth) to what PL/I (F) returns when the checkpoint data set's
+DD is missing: 12 when the ddname is left empty, so SYSCHK, and 8 when
+one is named.  IHECKPT, IHERESN and PLICANC do nothing.  IHEREST and
+PLIREST end the program with a comment on SYSTERM and return code 1,
+as F's end it (U4092) when no restart can be made.

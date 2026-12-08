@@ -1,0 +1,19 @@
+ CKPTF: PROC OPTIONS(MAIN);
+   /* the checkpoint calls of PL/I (F) (GC28-6594 Chapter 14) with no
+      checkpoint data set: IHECKPS's code is 12 when its ddname is the
+      default SYSCHK, 8 when it is one named; IHECKPT and IHERESN go
+      on.  SLOW-32 has no checkpoint, and gives what F gives here. */
+   DCL IHECKPS ENTRY(CHAR(8) VAR, CHAR(16) VAR, CHAR(2),
+     FIXED BIN(31));
+   DCL (IHECKPT, IHERESN) ENTRY;
+   DCL RC FIXED BIN(31) INIT(99);
+   PUT SKIP LIST('START');
+   CALL IHECKPS('', 'CK1', 'PS', RC);
+   PUT SKIP LIST('CKPS', RC);
+   CALL IHECKPS('NODD', '', '', RC);
+   PUT SKIP LIST('CKPS NODD', RC);
+   CALL IHECKPT;
+   PUT SKIP LIST('CKPT');
+   CALL IHERESN;
+   PUT SKIP LIST('RESN');
+ END CKPTF;

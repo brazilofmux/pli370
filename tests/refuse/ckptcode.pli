@@ -1,0 +1,4 @@
+ /* EXPECT: IHECKPS's fourth argument is the variable for its code */
+ R: PROCEDURE OPTIONS(MAIN);
+    CALL IHECKPS('', '', '', 4);
+ END R;

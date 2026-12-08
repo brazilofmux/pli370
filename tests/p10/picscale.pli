@@ -1,0 +1,18 @@
+ PICSCAL: PROC OPTIONS(MAIN);
+   /* PL/I (F)'s scaling factor F(n) at a numeric picture's end: the
+      value is the character string times 10**n -- 99F(2) holding
+      1200 is '12', FIXED DECIMAL(2,-2); 99F(-5) holding .00012 is
+      '12', (2,5) -- out and in (GC28-8201-4 Section D, Figure D-8) */
+   DCL A PIC '99F(2)', B PIC 'S999V99F(4)', C PIC '99F(-5)';
+   DCL D PIC '999V99F(-4)', E PIC 'ZZ9F(+3)', X FIXED DEC(9,2);
+   DCL Y FIXED DEC(5,6), S CHAR(10) VAR;
+   A = 1200; B = -1234500; C = .00012; D = .012345; E = 45678;
+   PUT SKIP EDIT(A, '*', B, '*', C, '*', D, '*', E, '*')(A);
+   PUT SKIP LIST(A, B, C, D, E);
+   X = A + B; Y = C + D; PUT SKIP LIST(X, Y);
+   S = A; PUT SKIP LIST(S);
+   A = 1299; PUT SKIP LIST(A + 0);
+   PUT SKIP EDIT(1234567, 0.00042)(P'ZZZ9F(3)', X(1), P'99F(-5)');
+   GET EDIT(X, Y)(P'99F(2)', P'S99F(-6)');
+   PUT SKIP LIST(X, Y);
+ END PICSCAL;

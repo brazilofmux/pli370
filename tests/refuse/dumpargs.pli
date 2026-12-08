@@ -1,0 +1,4 @@
+ /* EXPECT: IHEDUMC takes one argument, the dump's number, at most */
+ R: PROCEDURE OPTIONS(MAIN);
+    CALL IHEDUMC(1, 2);
+ END R;

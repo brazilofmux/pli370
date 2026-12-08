@@ -263,6 +263,10 @@ static char *s370_rt_map[] = {
     "pli_sort_len",      "PLISOLEN",
     "pli_sort_got",      "PLISOGOT",
     "pli_sort_close",    "PLISOCLS",
+    /* pli b733409f: dumps and checkpoints */
+    "pli_dump",          "PLIRDUMP",
+    "pli_ckpt",          "PLIRCKPT",
+    "pli_restart",       "PLIRREST",
     /* pli's P10: STRINGRANGE; PUT DATA and GET DATA */
     "pli_strg",          "PLISTRG",
     "pli_put_data",      "PLIPDATA",

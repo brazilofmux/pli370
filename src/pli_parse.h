@@ -681,6 +681,7 @@ static int pic_kind(Pic *pc, const char *s, int n) {
     static Pic fe;
     if (pic_parse(pc, s, n)) {
         int i;
+        if (pc->hassf) p_beyond("the scaling factor F(n) in a picture is IBM's, not Subset G (G 4.6.6.1)");
         for (i = 0; i < pc->n; i++)
             if (pic_isover(pc->el[i].k) || pc->el[i].k == 'Y') {
                 p_beyond("the picture characters T, I, R and Y are IBM's, not Subset G (G 4.6.6.1)");

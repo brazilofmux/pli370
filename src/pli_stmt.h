@@ -5974,6 +5974,91 @@ static void w_stmt2(Ast *s) {
     }
 }
 
+/* --- dumps and checkpoints (PL/I (F)'s IHEDUMC/J/P/T, IHECKPS/T and
+ * IHEREST/N, GC28-6594 Chapter 14; IBM's later PLIDUMP, PLICKPT,
+ * PLIREST and PLICANC): what each is on SLOW-32 is the run time's
+ * (pli_dump) ------------------------------------------------------- */
+
+/* which: 'C' 'J' 'P' 'T' IHEDUMx, 'D' PLIDUMP, 'K' IHECKPS or PLICKPT,
+ * 'k' IHECKPT, 'R' IHEREST or PLIREST, 'N' IHERESN or PLICANC; 0 none */
+static int dump_kind(const char *n) {
+    if (strncmp(n, "IHEDUM", 6) == 0 && n[6] && strchr("CJPT", n[6]) && !n[7]) return n[6];
+    if (strcmp(n, "PLIDUMP") == 0) return 'D';
+    if (strcmp(n, "IHECKPS") == 0 || strcmp(n, "PLICKPT") == 0) return 'K';
+    if (strcmp(n, "IHECKPT") == 0) return 'k';
+    if (strcmp(n, "IHEREST") == 0 || strcmp(n, "PLIREST") == 0) return 'R';
+    if (strcmp(n, "IHERESN") == 0 || strcmp(n, "PLICANC") == 0) return 'N';
+    return 0;
+}
+
+static Ast *sort_hv(int v, int len, int line);
+
+static void w_dump(Ast *s, int kind) {
+    Ast *av[8];
+    Ast *a;
+    Val v[3];
+    int n;
+    int i;
+    int args[7];
+    char m[160];
+    if (pl_strict) {
+        sprintf(m, "%s is IBM's, not Subset G's", s->x->s);
+        w_error(m);
+        return;
+    }
+    n = 0;
+    for (a = s->x->hasargs ? s->x->args : NULL; a && n < 8; a = a->next) av[n++] = a;
+    if (a || n > (kind == 'K' ? 4 : kind == 'D' ? 2 : strchr("CJPT", kind) ? 1 : 0)) {
+        sprintf(m, "%s takes %s", s->x->s,
+                kind == 'K' ? "a ddname, a checkid, an organization and the variable for its code, at most" :
+                kind == 'D' ? "the dump's options and its title, at most" :
+                strchr("CJPT", kind) ? "one argument, the dump's number, at most" : "no arguments");
+        w_error(m);
+        return;
+    }
+    if (kind == 'K' && n == 4 && av[3]->k != E_REF) {
+        sprintf(m, "%s's fourth argument is the variable for its code", s->x->s);
+        w_error(m);
+        return;
+    }
+    for (i = 0; i < n && i < 3; i++) {
+        v[i] = ex(av[i]);
+        if (strchr("CJPT", kind)) {
+            if (!need_arith(&v[i], s->x->s)) return;
+        } else if (v[i].t.k != TK_CHAR) v[i] = to_char_val(v[i]);
+    }
+    wl_line = s->line;
+    switch (kind) {
+    case 'D': case 'C': case 'J': case 'P': case 'T':
+        args[0] = iconst(kind == 'D' ? 5 : (int)(strchr("CJPT", kind) - "CJPT") + 1);   /* a number: the run time's character set is not the host's */
+        args[1] = strchr("CJPT", kind) && n ? to_int(v[0]) : iconst(-1);
+        args[2] = kind == 'D' && n > 0 ? v[0].v : iconst(0);
+        args[3] = kind == 'D' && n > 0 ? v[0].len : iconst(0);
+        args[4] = kind == 'D' && n > 1 ? v[1].v : iconst(0);
+        args[5] = kind == 'D' && n > 1 ? v[1].len : iconst(0);
+        args[6] = iconst(pl_rtline(s->line));
+        call_n("pli_dump", 7, args);
+        return;
+    case 'K': {
+        int code;
+        code = call2("pli_ckpt", n > 0 ? v[0].v : iconst(0), n > 0 ? v[0].len : iconst(0));
+        if (n == 4) {
+            Ast *as;
+            as = new_ast(S_ASSIGN, s->line);
+            as->x = av[3];
+            as->y = sort_hv(code, -1, s->line);
+            w_stmt1(as);
+        }
+        return;
+    }
+    case 'R':
+        call1("pli_restart", iconst(pl_rtline(s->line)));
+        return;
+    default:
+        return;      /* IHECKPT, IHERESN, PLICANC: nothing to do */
+    }
+}
+
 /* --- the sort interface (PL/I (F)'s IHESRTA-D, IBM's later PLISRTA-D;
  * GC28-6594 Chapter 14) ----------------------------------------------- */
 
@@ -6290,6 +6375,7 @@ static void w_stmt1(Ast *s) {
         if (!s->x) return;
         p = lookup(cur_env, s->x->s);
         if (sort_kind(s->x->s) && ibm_lib(p)) { w_sort(s, sort_kind(s->x->s), s->x->s[0] == 'I'); return; }
+        if (dump_kind(s->x->s) && ibm_lib(p)) { w_dump(s, dump_kind(s->x->s)); return; }
         if ((strcmp(s->x->s, "PLIRETC") == 0 || strcmp(s->x->s, "IHESARC") == 0 || strcmp(s->x->s, "IHETSAC") == 0) &&
             ibm_lib(p)) {
             /* IBM's, beyond G: the return code, the program's exit

@@ -1,0 +1,5 @@
+ /* STRICT EXPECT: the scaling factor F(n) in a picture is IBM's */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A PIC '99F(0)';
+    A = 1;
+ END R;

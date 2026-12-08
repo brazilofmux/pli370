@@ -1,0 +1,9 @@
+ RESTART: PROC OPTIONS(MAIN);
+   /* IHEREST (PL/I (F)'s; IBM's later PLIREST) asks for a restart.
+      SLOW-32 has none, and ends the program as F does when none can
+      be made (U4092): abnormally, with no FINISH. */
+   ON FINISH PUT SKIP LIST('FINISH');
+   PUT SKIP LIST('BEFORE');
+   CALL IHEREST;
+   PUT SKIP LIST('NOT REACHED');
+ END RESTART;

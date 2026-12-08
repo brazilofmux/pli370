@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `79990d2f` on 2026-12-08: its milestones P2
+the SLOW-32 tree's commit `1cfcd8d5` on 2026-12-08: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -295,8 +295,13 @@ and a VARYING string's its prefix and current characters
 (`unspstar`); a scale factor past the precision, FIXED DECIMAL(3,5)
 (`scalebig`); the overpunched T, I and R and the Y picture characters
 (`picover`).
-`ref/slow32/libpli.c`, the run time's reference, is at `79990d2f`
-(a scale past the precision); before it at `ade0ff9f` (the sort; PLIRT's SORTIN and SORTOUT are MVS records); before it at
+At `6187dc42`, `b733409f` and `1cfcd8d5`: the picture scaling factor F(n)
+(`picscale`); F's dump and checkpoint calls, IHEDUMC/J/P/T, IHECKPS/T
+and IHEREST/N, and the later PLIDUMP, PLICKPT, PLIREST and PLICANC
+(`dumps`, `ckptf`, `restart`).
+`ref/slow32/libpli.c`, the run time's reference, is at `1cfcd8d5`
+(dumps and checkpoints, each dump closed when written); before
+it at `79990d2f` (a scale past the precision); before it at `ade0ff9f` (the sort; PLIRT's SORTIN and SORTOUT are MVS records); before it at
 `c9e4e9cf` (negative scales); before it at `49b3d073` (F's pictures; PLIRT converts their decimals to FLOAT exactly);
 before it at `da70967d`
 (DISPLAY, LOCATE, READ IGNORE; PLIRT's DISPLAY is WTO and WTOR);
@@ -410,7 +415,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `79990d2f`,
+The copied front end is byte-identical to its original at `1cfcd8d5`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -422,11 +427,11 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 da3ec874f18812acafd2a3cadceb063a6f4284d08d6e6f87a5c8d53b0cc763c5  src/pli_lexer.rl
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 8c40c29958e1e62af7971e1bf67cbc41030a7261463d9470c34e4518c82acfa9  src/pli_float.h
-c9fc99380a423e1c4b92ea240611755fa8a09b3fd4bcdf7b09e093f1616723f9  src/pli_pic.h
+a47ac17d8df881a1df2a55d634418e132ec65d49cc8b8625e6b74c6dd3aedadd  src/pli_pic.h
 c9dff5c7a0db9276fa8e4a3656d39340cc72417d958fba17b606c646d5021e28  src/pli_lower.h
-586851b08ecbba0a6d2e75133caf848a7ab6cc6bd735da4eff8e417dacfead7b  src/pli_parse.h
+c298ebba0f70705390cfa6ae056832b7d113dd6de9fb30c015910a1eb9be4a33  src/pli_parse.h
 cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
-df555c9afdb834e84feb9bd1dd1b76a8030f8f9d0433322ecd169bdc18b83ce0  src/pli_stmt.h
+03794d0382d5fbdf28334ad9dfd0b1f1f3e5e04cffae46e9f50fe0c8b9f885fa  src/pli_stmt.h
 69cc2c8214ffc42504a352ee91efcebbbd9dea0ab011b55f89c2fe8462270304  src/pli_walk.h
 4047e9c68ea8d8f73485fbd9e23d7b8946cf498e3861d47a1349e8b2115f34e3  src/pli.c
 ```

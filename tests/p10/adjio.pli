@@ -1,0 +1,23 @@
+ ADJIO: PROC OPTIONS(MAIN);
+   /* GET, PUT DATA and record I/O of a structure with extents by
+      expressions */
+   DCL (N0, K0) FIXED BIN(31);
+   N0 = 3;
+   K0 = 2;
+   CALL SHOW(N0, K0);
+ SHOW: PROC(N, K);
+   DCL (N, K) FIXED BIN(31);
+   DCL 1 Q,
+         2 B(N) FIXED BIN(31),
+         2 T(2),
+           3 U FIXED BIN(15),
+           3 V(K) FIXED DEC(3),
+         2 E CHAR(2);
+   DCL SRC CHAR(30);
+   SRC = '1 2 3 4 5 6 7 8 9 ''XY''';
+   GET STRING(SRC) LIST(Q);
+   PUT SKIP LIST(Q);
+   PUT SKIP DATA(Q.B, Q.E);
+   PUT SKIP DATA(Q.T);
+ END SHOW;
+ END ADJIO;

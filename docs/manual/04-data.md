@@ -385,6 +385,43 @@ value, `S = 0`, is assigned to every member (section 6.4).
    NEW = OLD;
 ```
 
+As in PL/I (F), the level number may be left off: `DECLARE NEW LIKE
+OLD`.
+
+In an AUTOMATIC structure, a member's bounds and string lengths may be
+expressions, evaluated in order when the block is entered, as an
+AUTOMATIC array's are:
+
+```{.pli .compile .run}
+ADJ: PROCEDURE OPTIONS(MAIN);
+   DECLARE N FIXED BINARY(31) INITIAL(3);
+   CALL SHOW(N);
+SHOW: PROCEDURE(K);
+   DECLARE K FIXED BINARY(31);
+   DECLARE 1 S,
+             2 NAME CHARACTER(K + 1),
+             2 V(K) FIXED BINARY(31);
+   DECLARE I FIXED BINARY(31);
+   DO I = 1 TO K; V(I) = I * I; END;
+   NAME = 'ABCDEFG';
+   PUT SKIP LIST(NAME, HBOUND(V, 1));
+   PUT SKIP LIST(V);
+END SHOW;
+END ADJ;
+```
+
+```{.output}
+ABCD                                 3
+             1                       4                       9
+```
+
+Such a structure is laid out member after member, each on its own
+boundary, rather than by IBM's structure-mapping algorithm: the
+offsets can differ from PL/I (F)'s, which matters only for a record
+shared with a program F compiled.  Its members may not have INITIAL,
+and the structure may not be a UNION, DEFINED, or the argument of
+STRING or UNSPEC.
+
 ### Unions
 
 A UNION is a structure whose members all begin at the same place, so

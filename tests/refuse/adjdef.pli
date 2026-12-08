@@ -1,0 +1,7 @@
+/* EXPECT: a base in a structure with extents by expressions */
+ ADJDEF: PROC OPTIONS(MAIN);
+   DCL N FIXED BIN(31) INIT(3);
+   DCL 1 Q, 2 B(N) FIXED BIN(31), 2 E CHAR(2);
+   DCL Z CHAR(2) DEFINED Q.E;
+   Z = 'A';
+ END ADJDEF;

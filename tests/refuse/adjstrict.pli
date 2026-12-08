@@ -1,0 +1,7 @@
+/* STRICT EXPECT: bounds not constants are taken for AUTOMATIC */
+ ADJSTRICT: PROC OPTIONS(MAIN);
+   DCL N FIXED BIN(31) INIT(3);
+   DCL 1 Q, 2 B(N) FIXED BIN(31), 2 E CHAR(2);
+   Q.E = 'X';
+   PUT SKIP LIST(Q.E);
+ END ADJSTRICT;

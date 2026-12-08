@@ -1,0 +1,6 @@
+/* EXPECT: bounds not constants are taken for AUTOMATIC */
+ ADJSTAT: PROC OPTIONS(MAIN);
+   DCL N FIXED BIN(31) INIT(3);
+   DCL 1 Q STATIC, 2 B(N) FIXED BIN(31), 2 E CHAR(2);
+   Q.E = 'X';
+ END ADJSTAT;

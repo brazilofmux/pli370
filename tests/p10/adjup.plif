@@ -1,0 +1,15 @@
+
+
+        3               XYZX                    EE                       1.2000E+01
+           100                     200                     300          ABCD                    IN
+           100                     200                     300          XYZX                    IN
+        2                       4                       6
+CONV                    IN                                 300          ABCD
+             0
+        2               XYZXYZ                  EE                       6.0000E+00
+           100                     200          ABCDEF                  IN
+           100                     200          XYZXYZ                  IN
+        2                       4
+CONV                    IN                                 200          ABCDEF
+             0
+

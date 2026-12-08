@@ -144,12 +144,13 @@ integer differ in the same way.
 | `ROUND(12345.67, 1)` | keeps the argument's scale: 12345.70 | the scale is the second argument: 12345.7 (G 9.5.4.61) |
 | `SUM` of a FIXED array | FLOAT | FIXED, at the greatest precision (G 9.5.4.72) |
 | `FLOAT(5)` | FLOAT DECIMAL(6) | the converted precision of 5 (G 9.5.4.32) |
-| `LENGTH`, `INDEX` | FIXED BINARY(15) | FIXED BINARY(31) |
+| `LENGTH`, `INDEX`, `LBOUND`, `HBOUND`, `DIM` | FIXED BINARY(15) | FIXED BINARY(31) |
 | `ALLOCATION(x)` | BIT(1), whether there is a generation | FIXED BINARY(31), how many there are |
 
-The standard leaves the precision of LENGTH and INDEX to the
-implementation (G 1.5.2, item 19), and the only visible effect of
-PLI370's wider one is that `PUT LIST(LENGTH(S))` prints a wider
+The standard leaves the precision of LENGTH, INDEX and the bound
+built-ins to the implementation (G 1.5.2, item 19; 9.5.4.34), and the
+only visible effect of PLI370's wider one is that
+`PUT LIST(LENGTH(S))` or `PUT LIST(HBOUND(A, 1))` prints a wider
 field.  ALLOCATION is IBM's, not the standard's; PLI370 counts the
 generations, as PL/I for MVS & VM does.
 

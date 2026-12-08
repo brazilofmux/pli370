@@ -6,6 +6,7 @@ static int ret_other(PTy t);
 static int file_val(Ast *f, int in);
 static int ret_star(PTy t);
 static void dyn_var(Sym *s);
+static void adyn_var(Sym *s);
 static void assign_params(int n);
 static int same_type(PTy a, PTy b);
 
@@ -89,6 +90,7 @@ static int struct_same(Sym *a, Sym *b) {
     Sym *y;
     int k;
     if (a->ty.k != b->ty.k || a->ndim != b->ndim || a->size != b->size || a->isunion != b->isunion) return 0;
+    if (a->adyn || b->adyn) return 0;     /* the layout is the block entry's: by members */
     for (k = 0; k < a->ndim; k++) if (a->lo[k] != b->lo[k] || a->ext[k] != b->ext[k]) return 0;
     if (a->ty.k != TK_STRUCT) return same_type(a->ty, b->ty) && same_type(b->ty, a->ty);
     for (x = a->members, y = b->members; x && y; x = x->sib, y = y->sib)
@@ -176,6 +178,8 @@ static void bitacc_body(int i, void *p) {
 
 static int ax_has(Ast *e);
 static Val ax_sum(Ast *x, int op);
+#define AX_MAX (MAX_DIM * 4)
+static int ax_dims(Sym *s, Sym **lv, int *dv);
 /* HBOUND LBOUND DIMENSION SUM PROD (G 9.5.4), EVERY SOME: 1 if e is one */
 static int aggregate_bif(Ast *e, Val *r) {
     char *n;
@@ -184,20 +188,40 @@ static int aggregate_bif(Ast *e, Val *r) {
     if (strcmp(n, "HBOUND") == 0 || strcmp(n, "LBOUND") == 0 || strcmp(n, "DIMENSION") == 0 ||
         strcmp(n, "DIM") == 0) {
         int d;
-        if (!e->hasargs || nargs_of(e) < 1 || nargs_of(e) > 2 || !(s = whole_array(e->args))) {
+        int nd;
+        Sym *lv[AX_MAX];
+        int dv[AX_MAX];
+        Ast *c;
+        s = NULL;
+        nd = 0;
+        if (e->hasargs && nargs_of(e) >= 1 && nargs_of(e) <= 2) {
+            if ((s = whole_array(e->args)) != NULL) {
+                for (nd = 0; nd < s->ndim; nd++) { lv[nd] = s; dv[nd] = nd; }
+            } else if (e->args->k == E_REF && !pl_strict) {
+                /* an array of structures' member, its dimensions its
+                 * structures' first (IBM's) */
+                for (c = e->args; c && !c->hasargs; c = c->z) ;
+                if (!c && (s = resolve(e->args)) != NULL && s->kind == SK_VAR && s->parent && path_dims(s) > 0)
+                    nd = ax_dims(s, lv, dv);
+                else s = NULL;
+            }
+        }
+        if (!s) {
             w_error("this takes an array and, optionally, a dimension (G 9.5.4.34)");
             *r = v_bad();
             return 1;
         }
         d = 1;   /* App. B.8 item 13: the first by default */
-        if (nargs_of(e) == 2 && (!const_int(e->args->next, &d) || d < 1 || d > s->ndim)) {
+        if (nargs_of(e) == 2 && (!const_int(e->args->next, &d) || d < 1 || d > nd)) {
             w_error("the dimension is a constant from 1 to the array's");
             *r = v_bad();
             return 1;
         }
         d = d - 1;
-        if (s->dyn) base_addr(s);     /* its bounds: an up-level one's loaded, a BASED one's evaluated */
+        if (s->dyn || (s->parent && major_of(s)->dyn)) base_addr(s);     /* its bounds: an up-level one's loaded, a BASED one's evaluated */
         cur_loc = NULL;
+        s = lv[d];
+        d = dv[d];
         if (n[0] == 'L') *r = v_arith(dim_lo(s, d), ty_fixbin(INT_P));
         else if (n[0] == 'H') *r = v_arith(addi(bin(HI_ADD, dim_lo(s, d), dim_ext(s, d)), -1), ty_fixbin(INT_P));
         else *r = v_arith(dim_ext(s, d), ty_fixbin(INT_P));
@@ -349,8 +373,8 @@ static void scal_elem(int i, void *p) {
     ScalCx *c;
     int sz;
     c = p;
-    sz = c->m->ty.k == TK_STRUCT ? c->m->size : ty_bytes(c->m->ty);
-    scal_one(c->m, bin(HI_ADD, c->base, bin(HI_MUL, i, iconst(sz))), c->fn, c->cx);
+    sz = m_esz(c->m);
+    scal_one(c->m, bin(HI_ADD, c->base, vmul(i, sz)), c->fn, c->cx);
 }
 
 /* the elements of one of s (an element of it, if s is an array) */
@@ -359,11 +383,11 @@ static void scal_one(Sym *s, int addr, ScalFn fn, void *cx) {
     if (s->ty.k != TK_STRUCT) { fn(addr, s, cx); return; }
     for (m = s->members; m; m = m->sib) {
         int a;
-        a = addi(addr, m->off);
+        a = m_at(m, addr);
         if (m->ndim > 0) {
             ScalCx c;
             c.m = m; c.base = a; c.fn = fn; c.cx = cx;
-            elem_loop(iconst(own_nelem(m)), scal_elem, &c);
+            elem_loop(m->adyn ? nelem_v(m) : iconst(own_nelem(m)), scal_elem, &c);
         } else scal_one(m, a, fn, cx);
     }
 }
@@ -415,7 +439,7 @@ static Sym *string_operand(Ast *x, int *addr, int *cls, int *var, int *maxl) {
     PTy t;
     *var = 0;
     if ((s = whole_struct(x)) != NULL || (s = whole_array(x)) != NULL) {
-        if (s->refm || s->dyn || s->dynlen || len_dyn(s)) { w_error("STRING of an aggregate with extents known at run time is not yet taken"); return NULL; }
+        if (s->refm || s->dyn || s->dynlen || len_dyn(s) || s->adyn) { w_error("STRING of an aggregate with extents known at run time is not yet taken"); return NULL; }
         *addr = base_addr(s);
     } else if (!ref_addr(x, addr, &t, &s) || !s) {
         w_error("STRING's argument is a variable (G 9.5.4.69)");
@@ -1337,7 +1361,8 @@ static Val builtin(Ast *e, int *done) {
         if ((s = whole_struct(e->args)) != NULL) {
             if (s->dynlay && !s->parent) return v_arith(lay_size(s, base_addr(s)), ty_fixbin(INT_P));
             if (s->refm) { w_error("CURRENTSIZE of a structure with REFER is of its major structure here"); return v_bad(); }
-            return v_arith(vmul(nelem_v(s), iconst(s->size)), ty_fixbin(INT_P));
+            if (s->adyn) base_addr(s);     /* an up-level one's layout found here */
+            return v_arith(vmul(nelem_v(s), elem_bytes_v(s)), ty_fixbin(INT_P));
         }
         if ((s = whole_array(e->args)) != NULL) return v_arith(vmul(nelem_v(s), elem_bytes_v(s)), ty_fixbin(INT_P));
         if (!ref_addr(e->args, &addr, &ty, &s) || !s) { w_error("CURRENTSIZE's argument is a variable (G 9.5.4.19)"); return v_bad(); }
@@ -1654,7 +1679,7 @@ static void assign_unspec(Ast *s) {
     pv = s->x;
     if (nargs_of(pv) != 1) { w_error("UNSPEC takes one argument"); return; }
     if ((agg = whole_struct(pv->args)) != NULL || (agg = whole_array(pv->args)) != NULL) {
-        if (agg->refm || agg->dyn || len_dyn(agg)) { w_error("UNSPEC of this aggregate as a target is not yet taken"); return; }
+        if (agg->refm || agg->dyn || len_dyn(agg) || agg->adyn) { w_error("UNSPEC of this aggregate as a target is not yet taken"); return; }
         addr = base_addr(agg);
         nb = sym_bytes(agg) * 8;
     } else {
@@ -2382,6 +2407,27 @@ static void init_auto_members(Sym *st) {
     Sym *m;
     for (m = st->members; m; m = m->sib) {
         if (m->ty.k == TK_STRUCT) { init_auto_members(m); continue; }
+        if (m->adyn) {
+            /* zeroed already: a VARYING string '', an EVENT incomplete */
+            Sym *t;
+            char msg[200];
+            if (m->ty.k == TK_AREA) {
+                sprintf(msg, "%s: an AREA in a structure with extents by expressions is not yet taken", m->name);
+                w_error(msg);
+                continue;
+            }
+            if (!(m->at && (m->at->has & AT_INIT))) continue;
+            for (t = m->parent; t && !t->ndim; t = t->parent) ;
+            if (t || m->dyn || m->dynlen) {
+                sprintf(msg, "%s: INITIAL in a structure with extents by expressions is for a member "
+                             "of constant extents, in no array of structures, here", m->name);
+                w_error(msg);
+                continue;
+            }
+            wl_line = m->line;
+            init_walk(m, m->at->init, 0, path_nelem(m), init_auto_one, NULL);
+            continue;
+        }
         if (m->ty.k == TK_CHAR && m->ty.var && !(m->at && (m->at->has & AT_INIT))) {
             /* every element's length 0, so each reads as '' */
             int k;
@@ -2443,6 +2489,11 @@ static void block_init(Blk *b) {
         n = n - 1;
         s = v[n];
         if (s->kind != SK_VAR || s->sc != SC_AUTO) continue;
+        if (s->ty.k == TK_STRUCT && s->adyn) {
+            adyn_var(s);
+            init_auto_members(s);
+            continue;
+        }
         if (s->ty.k == TK_STRUCT) {
             /* padding zeroed, so a record or UNSPEC of the structure
              * is the same bytes each run */
@@ -3174,7 +3225,6 @@ static void get_struct(int f, Sym *s, int addr);
  * accumulate its elements (ax_sum); the arguments of anything else are
  * not looked into: F(A) passes the array. */
 
-#define AX_MAX (MAX_DIM * 4)
 
 /* s's dimensions, its major structure's first: level and dimension */
 static int ax_dims(Sym *s, Sym **lv, int *dv) {
@@ -3775,8 +3825,8 @@ static void get_str_elem(int i, void *p) {
     GetStr *c;
     int sz;
     c = p;
-    sz = c->m->ty.k == TK_STRUCT ? c->m->size : ty_bytes(c->m->ty);
-    get_struct(c->f, c->m, bin(HI_ADD, c->base, bin(HI_MUL, i, iconst(sz))));
+    sz = m_esz(c->m);
+    get_struct(c->f, c->m, bin(HI_ADD, c->base, vmul(i, sz)));
 }
 
 static void get_struct(int f, Sym *s, int addr) {
@@ -3784,13 +3834,13 @@ static void get_struct(int f, Sym *s, int addr) {
     if (s->ty.k != TK_STRUCT) { get_at(f, addr, s->ty, s); return; }
     for (m = s->members; m; m = m->sib) {
         int a;
-        a = addi(addr, m->off);
+        a = m_at(m, addr);
         if (m->ndim > 0) {
             GetStr c;
             c.m = m;
             c.base = a;
             c.f = f;
-            elem_loop(iconst(own_nelem(m)), get_str_elem, &c);
+            elem_loop(m->adyn ? nelem_v(m) : iconst(own_nelem(m)), get_str_elem, &c);
         } else get_struct(f, m, a);
     }
 }
@@ -4035,8 +4085,8 @@ static void put_str_elem(int i, void *p) {
     PutStr *c;
     int sz;
     c = p;
-    sz = c->m->ty.k == TK_STRUCT ? c->m->size : ty_bytes(c->m->ty);
-    put_struct(c->f, c->m, bin(HI_ADD, c->base, bin(HI_MUL, i, iconst(sz))));
+    sz = m_esz(c->m);
+    put_struct(c->f, c->m, bin(HI_ADD, c->base, vmul(i, sz)));
 }
 
 static void put_struct(int f, Sym *s, int addr) {
@@ -4044,13 +4094,13 @@ static void put_struct(int f, Sym *s, int addr) {
     if (s->ty.k != TK_STRUCT) { put_value(f, load_at(addr, s->ty, s)); return; }
     for (m = s->members; m; m = m->sib) {
         int a;
-        a = addi(addr, m->off);
+        a = m_at(m, addr);
         if (m->ndim > 0) {
             PutStr c;
             c.m = m;
             c.base = a;
             c.f = f;
-            elem_loop(iconst(own_nelem(m)), put_str_elem, &c);
+            elem_loop(m->adyn ? nelem_v(m) : iconst(own_nelem(m)), put_str_elem, &c);
         } else put_struct(f, m, a);
     }
 }
@@ -4189,15 +4239,15 @@ static void data_walk(int f, Sym *m, int addr, int *subs, int ns, int top) {
         c->f = f;
         c->m = m;
         c->base = addr;
-        c->sz = m->parent ? iconst(m->ty.k == TK_STRUCT ? m->size : ty_bytes(m->ty)) : elem_bytes_v(m);
+        c->sz = m->parent ? m_esz(m) : elem_bytes_v(m);
         c->ns = ns;
         memcpy(c->subs, subs, sizeof(int) * (size_t)ns);
-        elem_loop(m->parent ? iconst(own_nelem(m)) : nelem_v(m), data_elem, c);
+        elem_loop(m->parent && !m->adyn ? iconst(own_nelem(m)) : nelem_v(m), data_elem, c);
         free(c);
         return;
     }
     if (m->ty.k != TK_STRUCT) { data_scalar(f, m, addr, subs, ns); return; }
-    for (x = m->members; x; x = x->sib) data_walk(f, x, addi(addr, x->off), subs, ns, 1);
+    for (x = m->members; x; x = x->sib) data_walk(f, x, m_at(x, addr), subs, ns, 1);
 }
 
 static void put_data_items(int f, Ast *a);
@@ -4235,7 +4285,7 @@ static void put_data_items(int f, Ast *a) {
             if (dims_above) { w_error("PUT DATA of a member of an array of structures needs its subscripts (a cross-section)"); continue; }
             cur_loc = a->cv;
             if (s->ndim > 0 && !s->parent) data_walk(f, s, agg_begin(s), sv, 0, 1), agg_end(s);
-            else data_walk(f, s, member_addr(s, subs, 0), sv, 0, 1);
+            else data_walk(f, s, base_addr(s), sv, 0, 1);      /* a member, an array of them too */
             cur_loc = NULL;
             continue;
         }
@@ -4445,6 +4495,9 @@ static void asg_elem(int i, void *p) {
     store_at(elem_at(c->s, i), c->s->ty, c->x, c->s);
 }
 
+typedef struct { Sym *s; Val x; } StsCx;
+static void sts_elem(int i, void *p);
+
 /* a structure assigned a scalar (IBM's, beyond G: App. D.7.2 item 12):
  * the value, evaluated once as for an array, to every element of every
  * member, the structure's at base (a HIR address) */
@@ -4453,9 +4506,17 @@ static int sts_members(Sym *st, int base, Val x) {
     for (m = st->members; m; m = m->sib) {
         int a;
         if (m->referk || m->hasref) { w_error("a structure with REFER is assigned by its members here"); return 0; }
-        a = addi(base, m->off);
+        a = m_at(m, base);
         if (m->ty.k == TK_STRUCT) {
-            if (m->ndim) {
+            if (m->ndim && m->adyn) {
+                StsCx c;
+                c.s = m;
+                c.x = x;
+                m->aggbase = a;
+                m->aggset = 1;
+                elem_loop(nelem_v(m), sts_elem, &c);
+                agg_end(m);
+            } else if (m->ndim) {
                 int i;
                 if (sym_nelem(m) > 4096) { w_error("a scalar to a structure's array of structures this large is not yet taken"); return 0; }
                 for (i = 0; i < sym_nelem(m); i++)
@@ -4473,8 +4534,6 @@ static int sts_members(Sym *st, int base, Val x) {
     }
     return 1;
 }
-
-typedef struct { Sym *s; Val x; } StsCx;
 
 static void sts_elem(int i, void *p) {
     StsCx *c;
@@ -4550,7 +4609,7 @@ static void assign_array(Sym *ts, Ast *tloc, Ast *src) {
 static int blk_has_dyn(Blk *b) {
     Sym *s;
     for (s = b->syms; s; s = s->next)
-        if (s->kind == SK_VAR && s->sc == SC_AUTO && (s->dyn || s->dynlen)) return 1;
+        if (s->kind == SK_VAR && s->sc == SC_AUTO && (s->dyn || s->dynlen || s->adyn)) return 1;
     return 0;
 }
 
@@ -5143,8 +5202,8 @@ static int struct_shape(Sym *a, Sym *b) {
     int d;
     for (x = a->members, y = b->members; x && y; x = x->sib, y = y->sib) {
         if ((x->ty.k == TK_STRUCT) != (y->ty.k == TK_STRUCT) || x->ndim != y->ndim) return 0;
-        if (x->ndim && (x->dyn || y->dyn)) return 0;
-        for (d = 0; d < x->ndim; d++)
+        if (x->ndim && (x->dyn || y->dyn) && !x->adyn && !y->adyn) return 0;
+        for (d = 0; d < x->ndim && !x->dyn && !y->dyn; d++)
             if (x->lo[d] != y->lo[d] || x->ext[d] != y->ext[d]) return 0;
         if (x->ty.k == TK_STRUCT && !struct_shape(x, y)) return 0;
     }
@@ -5225,7 +5284,7 @@ static int rec_target(Ast *r, int *addr, int *size, int *var) {
     *var = 0;
     if ((s = whole_struct(r)) != NULL) {
         *addr = base_addr(s);
-        *size = s->refm ? gen_bytes(s, *addr) : iconst(sym_bytes(s));    /* REFER: the generation's */
+        *size = s->refm ? gen_bytes(s, *addr) : s->adyn ? vmul(nelem_v(s), elem_bytes_v(s)) : iconst(sym_bytes(s));    /* REFER: the generation's */
         return 1;
     }
     if ((s = whole_array(r)) != NULL) {
@@ -5657,6 +5716,12 @@ static void w_stmt1(Ast *s) {
                     return;
                 }
                 call3("memmove", base_addr(ts), base_addr(ss), iconst(ts->size));
+            } else if (ts && ts->kind == SK_VAR && ts->ty.k == TK_STRUCT && ts->ndim > 0 && !pl_strict &&
+                       (ss = whole_array(s->y)) != NULL && ss->ty.k == TK_STRUCT && (ts->adyn || ss->adyn) &&
+                       ss->ndim == ts->ndim && struct_shape(ts, ss)) {
+                /* arrays of structures laid out at block entry: member
+                 * by member, each a cross-section */
+                w_bypos(s, s->x, ts, s->y, ss);
             } else if (ts && ts->kind == SK_VAR && ts->ndim > 0) assign_array(ts, s->x->cv, s->y);
             else if (ts && ts->kind == SK_VAR) w_error("an element of an array of structures is assigned by its members");
             else if (ts) w_error("the target of an assignment is a variable");
@@ -5932,6 +5997,13 @@ static void defined_check(Sym *s) {
     resolve_quiet = 0;
     cur_env = save;
     if (!bs || major_of(bs)->sc == SC_DEFINED || major_of(bs)->sc == SC_BASED) return;
+    if (major_of(bs)->adyn) {
+        char m[200];
+        sprintf(m, "%s DEFINED(%s): a base in a structure with extents by expressions is not yet taken", s->name, bs->name);
+        pl_error_at(s->line, m);
+        s->defbad = 1;
+        return;
+    }
     simple = s->ty.k == TK_STRUCT ? (bs->ty.k == TK_STRUCT && struct_same(s, bs)) : same_type(s->ty, bs->ty);
     if (simple && s->ndim != (r->hasargs ? 0 : bs->ndim)) simple = 0;
     nb = r->hasargs ? (bs->ty.k == TK_STRUCT ? bs->size : ty_bytes(bs->ty)) : sym_bytes(bs);
@@ -5962,6 +6034,14 @@ static int defined_addr(Sym *s) {
         sprintf(m, "%s DEFINED %s: the base is %s, which a base may not be (G A14)", s->name, bs->name,
                 major_of(bs)->sc == SC_DEFINED ? "DEFINED" : is_ctl(major_of(bs)) ? "CONTROLLED" : "BASED");
         w_error(m);
+        return iconst(0);
+    }
+    if (bs && major_of(bs)->adyn) {
+        cur_env = save;
+        if (!s->defbad) {
+            sprintf(m, "%s DEFINED %s: a base in a structure with extents by expressions is not yet taken", s->name, bs->name);
+            w_error(m);
+        }
         return iconst(0);
     }
     bs = NULL;
@@ -6077,6 +6157,96 @@ static void dyn_var(Sym *s) {
     if (s->upoff) up_store(s);
 }
 
+static int vadd(int a, int b) {
+    if (h_kind[b] == HI_ICONST) return addi(a, h_val[b]);
+    if (h_kind[a] == HI_ICONST) return addi(b, h_val[a]);
+    return bin(HI_ADD, a, b);
+}
+
+static int valign(int v, int a) {
+    if (a <= 1) return v;
+    if (h_kind[v] == HI_ICONST) return iconst(align_up(h_val[v], a));
+    return bin(HI_AND, addi(v, a - 1), iconst(-a));
+}
+
+/* a value not below 0 */
+static int vnonneg(int v) {
+    return bin(HI_AND, v, bin(HI_XOR, bin(HI_SRA, v, iconst(31)), iconst(-1)));
+}
+
+/* an adyn structure's extents, s's and its members', in order */
+static void adyn_extents(Sym *s) {
+    Sym *m;
+    int d;
+    sym_fresh(s);
+    wl_line = s->line;
+    for (d = 0; s->dyn && d < s->ndim; d++) {
+        int lo;
+        lo = s->lox[d] ? to_int(ex(s->lox[d])) : iconst(s->lo[d]);
+        s->lov[d] = lo;
+        s->extv[d] = s->hix[d] ? vnonneg(addi(bin(HI_SUB, to_int(ex(s->hix[d])), lo), 1)) : iconst(s->ext[d]);
+    }
+    if (s->dynlen) s->lenv = vnonneg(to_int(ex(s->lenx)));
+    for (m = s->members; m; m = m->sib) adyn_extents(m);
+}
+
+/* the bytes of one element of s, its members' offsets and elements'
+ * bytes found on the way: each member at its alignment, in order (as
+ * a structure with REFER is laid out; GC28-8201-4 Section K maps one
+ * with adjustable extents at run time too) */
+static int adyn_lay(Sym *s) {
+    Sym *m;
+    int cur;
+    cur = iconst(0);
+    for (m = s->members; m; m = m->sib) {
+        int esz;
+        cur = valign(cur, m->align);
+        m->offv = cur;
+        m->laygen = fn_gen;
+        if (m->ty.k == TK_STRUCT) m->eszv = esz = adyn_lay(m);
+        else esz = elem_bytes_v(m);
+        cur = vadd(cur, vmul(esz, nelem_v(m)));
+    }
+    return valign(cur, s->align);
+}
+
+/* its extents to the up-level area, from offset *k on (adyn_load's) */
+static void adyn_up(Sym *s, int *k) {
+    Sym *m;
+    int d;
+    for (d = 0; s->dyn && d < s->ndim; d++) {
+        hi_emit(HI_STORE, TY_INT, addi(cur_up, *k), s->lov[d], 0, NULL);
+        hi_emit(HI_STORE, TY_INT, addi(cur_up, *k + 4), s->extv[d], 0, NULL);
+        *k += 8;
+    }
+    if (s->dynlen) { hi_emit(HI_STORE, TY_INT, addi(cur_up, *k), s->lenv, 0, NULL); *k += 4; }
+    for (m = s->members; m; m = m->sib) adyn_up(m, k);
+}
+
+/* An AUTOMATIC structure with extents by expressions, as its block is
+ * entered: the extents evaluated, in order, the layout found, the
+ * storage taken from the stack and zeroed (a VARYING member's length
+ * 0, an EVENT incomplete; the padding the same bytes each run) */
+static void adyn_var(Sym *s) {
+    int bytes;
+    int sp;
+    adyn_extents(s);
+    s->laygen = fn_gen;
+    s->eszv = adyn_lay(s);
+    bytes = vmul(nelem_v(s), s->eszv);
+    sp = hi_emit(HI_GETSP, TY_INT, -1, -1, 0, NULL);
+    sp = bin(HI_SUB, sp, bin(HI_AND, addi(bytes, 7), iconst(-8)));
+    hi_emit(HI_SETSP, TY_INT, sp, -1, 0, NULL);
+    s->addr = sp;
+    call3("pli_fill", sp, bytes, iconst(0));
+    if (s->upoff) {
+        int k;
+        k = s->upoff + 4;
+        hi_emit(HI_STORE, TY_INT, addi(cur_up, s->upoff), sp, 0, NULL);
+        adyn_up(s, &k);
+    }
+}
+
 /* Every AUTOMATIC variable of the procedure, its BEGIN blocks' too, in
  * the entry block, where its address dominates every use. */
 static void frame_vars(Blk *b) {
@@ -6084,7 +6254,7 @@ static void frame_vars(Blk *b) {
     for (s = b->syms; s; s = s->next)
         if (s->kind == SK_VAR && s->sc == SC_AUTO) {
             sym_fresh(s);
-            if (s->dyn || s->dynlen) continue;          /* on block entry */
+            if (s->dyn || s->dynlen || s->adyn) continue;          /* on block entry */
             if (s->upoff) { s->addr = addi(cur_up, s->upoff); continue; }
             s->addr = auto_alloc(s);
         }

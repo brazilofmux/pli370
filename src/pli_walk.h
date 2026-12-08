@@ -226,6 +226,17 @@ struct Sym {
     Sym  *refm;
     Sym  *nextref;
     int   dynlay;        /* the major structure: offsets at run time */
+    /* AUTOMATIC structures with members' extents by expressions (IBM's,
+     * beyond G; GC28-8201-4, storage class attributes: only STATIC is
+     * kept from them): adyn on the major structure and every member.
+     * Laid out in order as its block is entered, the extents evaluated
+     * first: offv a member's offset in its structure's element, eszv
+     * one element's bytes, values of the procedure lowered then (laygen
+     * its fn_gen). */
+    int   adyn;
+    int   offv;
+    int   eszv;
+    int   laygen;
     int   hasref;        /* a minor structure holding a REFER member */
     int   allocset;      /* at ALLOCATE: the extent is allocv, not read */
     int   allocv;
@@ -256,6 +267,7 @@ struct Sym {
 };
 
 static int is_ctl(Sym *s) { return s && !s->parent && s->at && s->at->ctl; }
+static Sym *auto_struct(Sym *s);
 
 struct Blk {
     int   nuparm;        /* a procedure's with ENTRY statements: its
@@ -412,7 +424,7 @@ static void sym_type(Sym *s, Attr *a, int line) {
         else if (a->lenstar) n = -1;
         else if (a->referk == 1) n = -1;      /* REFER: its generation's */
         else if (a->lenx && !const_int(a->lenx, &n)) {
-            if (s->sc == SC_AUTO && !(a->has & AT_BIT) && !s->parent) {
+            if (s->sc == SC_AUTO && !(a->has & AT_BIT) && (!s->parent || auto_struct(s))) {
                 /* an AUTOMATIC's length by an expression: on entry */
                 s->dynlen = 1;
                 s->lenx = a->lenx;
@@ -558,6 +570,20 @@ static void sym_type(Sym *s, Attr *a, int line) {
     s->ty.q = a->q;
 }
 
+/* s an AUTOMATIC structure or a member of one, not CONTROLLED: its
+ * extents may be expressions (IBM's), and its major structure is then
+ * adyn.  0 under the strict option: not Subset G (G 4.x takes them for
+ * AUTOMATIC arrays alone). */
+static Sym *auto_struct(Sym *s) {
+    Sym *maj;
+    if (pl_strict) return NULL;
+    if (!s->parent && s->ty.k != TK_STRUCT) return NULL;
+    for (maj = s; maj->parent; maj = maj->parent) ;
+    if (maj->sc != SC_AUTO || (maj->at && maj->at->ctl)) return NULL;
+    maj->adyn = 1;
+    return maj;
+}
+
 static void sym_dims(Sym *s, Attr *a, int line) {
     int i;
     char m[200];
@@ -589,6 +615,10 @@ static void sym_dims(Sym *s, Attr *a, int line) {
             if ((s->sc == SC_AUTO || s->sc == SC_BASED) && !s->parent && s->ty.k != TK_STRUCT) {
                 s->dyn = 1;
                 if (s->sc == SC_BASED) s->bdyn = 1;
+                s->lox[i] = a->lo[i];
+                s->hix[i] = a->hi[i];
+            } else if (auto_struct(s)) {
+                s->dyn = 1;
                 s->lox[i] = a->lo[i];
                 s->hix[i] = a->hi[i];
             } else {
@@ -949,6 +979,9 @@ static void like_expand(Blk *b, Decl *d) {
             pl_error_at(d->a.likeline, em);
             return;
         }
+    /* no level number: a major structure, as GC28-8201-4's own
+     * DCL A LIKE B (INITIAL, rule 15) */
+    if (d->level == 0) d->level = 1;
     after = d->next;
     tail = &d->next;
     for (m = t->next; m && m->level > t->level; m = m->next) {
@@ -1487,13 +1520,13 @@ static void struct_layout(Sym *s) {
         s->packed = s->parent && s->ty.k == TK_BIT && s->ty.len > 0 && s->ndim == 0 && !s->parent->isunion &&
                     mem_unaligned(s);
         for (maj = s; maj->parent; maj = maj->parent) ;
-        if (s->packed && maj->refm) s->packed = 0;
+        if (s->packed && (maj->refm || maj->adyn)) s->packed = 0;
         return;
     }
     for (maj = s; maj->parent; maj = maj->parent) ;
     for (m = s->members; m; m = m->sib) struct_layout(m);
     al = 1;
-    if (s->isunion || maj->refm) {
+    if (s->isunion || maj->refm || maj->adyn) {
         int off;
         int max;
         off = 0;
@@ -1569,7 +1602,7 @@ static void struct_layout(Sym *s) {
         s->size = (ub % 8 + s->bits + 7) / 8;
         if (s->ndim > 0) s->size = align_up(s->size, s->align);
     }
-    if (s->isunion || maj->refm) s->abits = s->align * 8;
+    if (s->isunion || maj->refm || maj->adyn) s->abits = s->align * 8;
     if (s->size < 1) s->size = 1;
     if (!s->parent) struct_fix_offsets(s, s->dwoff % 8);
 }
@@ -1675,6 +1708,20 @@ static void refer_check(Sym *major, Decl *d0) {
     }
 }
 
+/* every member of an adyn structure adyn too; no unions among them
+ * (a union's bytes, the most of its members', are not yet found at
+ * run time) */
+static void adyn_mark(Sym *major, Sym *s) {
+    Sym *m;
+    s->adyn = 1;
+    if (s->isunion) {
+        char msg[200];
+        sprintf(msg, "%s: a union in a structure with extents by expressions is not yet taken", s->name);
+        pl_error_at(s->line, msg);
+    }
+    for (m = s->members; m; m = m->sib) adyn_mark(major, m);
+}
+
 /* Build the structure that begins at *dp (its level number the major
  * structure's); *dp is left at its last declaration.  The major
  * structure is the block's name; its members are reached through it. */
@@ -1764,6 +1811,7 @@ static Sym *struct_decl(Blk *b, Decl **dp) {
         d = nx;
     }
     if (major->refm) refer_check(major, *dp);
+    if (major->adyn) adyn_mark(major, major);
     struct_layout(major);
     *dp = d;
     return major;
@@ -1907,6 +1955,17 @@ static void up_ref(Ast *r, Blk *env, Ast *proc) {
         up_tree(s->at->pos, s->blk, proc);
 }
 
+/* the words an adyn structure's extents take: for s and each member
+ * in order, a lower bound and an extent a dimension by expressions,
+ * a length by one */
+static int adyn_words(Sym *s) {
+    Sym *m;
+    int n;
+    n = (s->dyn ? 2 * s->ndim : 0) + (s->dynlen ? 1 : 0);
+    for (m = s->members; m; m = m->sib) n += adyn_words(m);
+    return n;
+}
+
 /* Mark every up-level reference, then lay out each procedure's area:
  * its incoming link at 0, then each variable so used -- an AUTOMATIC
  * one itself, a parameter by its address (and a CHARACTER(*) one's
@@ -1936,7 +1995,12 @@ static void uplevel_layout(void) {
             int sz;
             int al;
             if (!s->upoff) continue;
-            if (s->sc == SC_PARAM || s->dyn || s->dynlen) {
+            if (s->adyn && !s->parent) {
+                /* its address, then every extent of it and its members
+                 * (adyn_up): an inner procedure lays it out again */
+                sz = 4 + 4 * adyn_words(s);
+                al = 4;
+            } else if (s->sc == SC_PARAM || s->dyn || s->dynlen) {
                 /* by its address, then its bounds, then its length */
                 sz = 4 + (s->dyn ? 8 * s->ndim : 0) + (len_dyn(s) ? 4 : 0);   /* what up_store stores */
                 al = 4;

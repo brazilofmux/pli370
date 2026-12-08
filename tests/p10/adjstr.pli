@@ -1,0 +1,57 @@
+ ADJSTR: PROC OPTIONS(MAIN);
+   /* members of AUTOMATIC structures with extents by expressions,
+      evaluated as the block is entered (GC28-8201-4) */
+   DCL (N0, M0, K0) FIXED BIN(31);
+   N0 = 3;
+   M0 = 2;
+   K0 = 4;
+   CALL SHOW(N0, M0, K0);
+   N0 = 1;
+   M0 = 2;
+   K0 = 3;
+   CALL SHOW(N0, M0, K0);
+ SHOW: PROC(N, M, K);
+   DCL (N, M, K) FIXED BIN(31);
+   DCL I FIXED BIN(31);
+   DCL 1 Q,
+         2 A CHAR(3),
+         2 B(N) FIXED BIN(31),
+         2 C CHAR(K),
+         2 D(M) FIXED DEC(5,1),
+         2 T(2),
+           3 U FIXED BIN(15),
+           3 V(K) CHAR(1),
+         2 G(M:K) FIXED BIN(15),
+         2 E CHAR(2);
+   DCL R LIKE Q;
+   Q.E = 'EE';
+   Q.A = 'ABC';
+   DO I = 1 TO N; Q.B(I) = I * 10; END;
+   Q.C = 'WXYZW';
+   DO I = 1 TO M; Q.D(I) = I + 0.5; END;
+   Q.T.U = 7;
+   Q.V = 'V';
+   Q.T(2).V(K) = 'K';
+   Q.G = M;
+   Q.G(K) = K * 100;
+   PUT SKIP LIST(N, M, K);
+   PUT SKIP LIST(Q.A, Q.B, Q.C);
+   PUT SKIP LIST(Q.D, Q.U, Q.E);
+   PUT SKIP LIST(Q.V);
+   PUT SKIP LIST(Q.G);
+   PUT SKIP LIST(HBOUND(Q.B,1), HBOUND(Q.V,2), LBOUND(Q.G,1),
+      HBOUND(Q.G,1), DIM(Q.D,1), SUM(Q.B), SUM(Q.G));
+   R = Q;
+   R.B(1) = -1;
+   R.E = 'RR';
+   R.T(1).V(1) = 'R';
+   PUT SKIP LIST(R.A, R.B, R.C, R.E);
+   PUT SKIP LIST(Q.B(1), Q.E, Q.T(1).V(1), R.T(1).V(1));
+   BEGIN;
+     DCL 1 S LIKE Q;
+     S = Q;
+     S.G(M) = 1;
+     PUT SKIP LIST(S.G, S.E, Q.G(M));
+   END;
+ END SHOW;
+ END ADJSTR;

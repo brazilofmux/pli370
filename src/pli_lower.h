@@ -410,9 +410,22 @@ static int len_dyn(Sym *s) { return (s->ty.k == TK_CHAR || s->ty.k == TK_BIT) &&
 /* kept in an up-level area by its address and descriptors, not itself */
 static int up_byref(Sym *s) { return s->sc == SC_PARAM || s->dyn || s->dynlen; }
 
+/* an adyn structure's layout values are its block's entry's, in the
+ * procedure that block is lowered in */
+static int adyn_val(Sym *s, int v) {
+    if (s->laygen != fn_gen || v < 0) {
+        char m[200];
+        sprintf(m, "%s: a structure with extents by expressions is used where its layout is not known "
+                   "(an inner procedure or ON-unit's reference to it is not yet taken)", s->name);
+        w_error(m);
+        return iconst(0);
+    }
+    return v;
+}
+
 /* one element's bytes */
 static int elem_bytes_v(Sym *s) {
-    if (s->ty.k == TK_STRUCT) return iconst(s->size);
+    if (s->ty.k == TK_STRUCT) return s->adyn ? adyn_val(s, s->eszv) : iconst(s->size);
     if (len_dyn(s) && s->ty.k == TK_BIT) return bin(HI_SRL, addi(s->lenv, 7), iconst(3));
     if (len_dyn(s)) return s->ty.var ? addi(s->lenv, 2) : s->lenv;
     return iconst(ty_bytes(s->ty));
@@ -424,6 +437,18 @@ static int nelem_v(Sym *s) {
     n = iconst(1);
     for (d = 0; d < s->ndim; d++) n = vmul(n, dim_ext(s, d));
     return n;
+}
+
+/* member m at its structure's element at addr */
+static int m_at(Sym *m, int addr) {
+    if (m->adyn) return bin(HI_ADD, addr, adyn_val(m, m->offv));
+    return addi(addr, m->off);
+}
+
+/* one element of member m: its bytes */
+static int m_esz(Sym *m) {
+    if (m->adyn) return elem_bytes_v(m);
+    return iconst(m->ty.k == TK_STRUCT ? m->size : ty_bytes(m->ty));
 }
 
 /* --- INITIAL -------------------------------------------------------- */
@@ -872,6 +897,22 @@ static void sym_fresh(Sym *s) {
 }
 
 static int defined_addr(Sym *s);
+static int adyn_lay(Sym *s);
+
+/* an adyn structure's extents from the up-level area at a, from
+ * offset *k on, in adyn_words' order */
+static void adyn_load(Sym *s, int a, int *k) {
+    Sym *m;
+    int d;
+    sym_fresh(s);
+    for (d = 0; s->dyn && d < s->ndim; d++) {
+        s->lov[d] = hi_emit(HI_LOAD, TY_INT, addi(a, *k), -1, 0, NULL);
+        s->extv[d] = hi_emit(HI_LOAD, TY_INT, addi(a, *k + 4), -1, 0, NULL);
+        *k += 8;
+    }
+    if (s->dynlen) { s->lenv = hi_emit(HI_LOAD, TY_INT, addi(a, *k), -1, 0, NULL); *k += 4; }
+    for (m = s->members; m; m = m->sib) adyn_load(m, a, k);
+}
 
 /* a BASED variable's extents by expressions, evaluated where it is
  * declared, at each reference and at ALLOCATE (G 7.3.5, 7.7.5) */
@@ -1002,6 +1043,25 @@ static int sym_addr(Sym *s) {
         if (s->addr < 0 || h_blk[s->addr] != hl_cur_blk)
             s->addr = addi(hi_emit(HI_GADDR, TY_INT, -1, -1, 0, s->link), str_pad(s));
         return s->addr;
+    }
+    if (s->adyn && s->blk->proc == cur_proc && s->addr < 0) {
+        /* its layout and storage are its block's entry's */
+        adyn_val(s, -1);
+        return frame_alloc(4, 4);
+    }
+    if (s->adyn && s->blk->proc != cur_proc && s->upoff) {
+        /* an enclosing procedure's: its address and extents as the
+         * owner left them, its layout found again (afresh at each use,
+         * as the loads must be where they are used) */
+        int a;
+        int k;
+        a = chain_to(s->blk->proc);
+        k = s->upoff + 4;
+        adyn_load(s, a, &k);
+        s->laygen = fn_gen;
+        s->eszv = adyn_lay(s);
+        s->addr = -1;
+        return hi_emit(HI_LOAD, TY_INT, addi(a, s->upoff), -1, 0, NULL);
     }
     if (s->blk->proc != cur_proc) {
         /* an enclosing procedure's: through the static link, afresh
@@ -1942,8 +2002,9 @@ static int member_addr(Sym *m, Ast **subs, int nsub) {
         int stride;
         int d;
         L = path[i];
-        if (L->parent) off = off + L->off;
-        stride = (L->dyn || len_dyn(L)) ? elem_bytes_v(L) : iconst(L->size > 0 ? L->size : ty_bytes(L->ty));
+        if (L->parent && L->adyn) addr = m_at(L, addr);
+        else if (L->parent) off = off + L->off;
+        stride = (L->dyn || len_dyn(L) || L->adyn) ? elem_bytes_v(L) : iconst(L->size > 0 ? L->size : ty_bytes(L->ty));
         for (d = L->ndim - 1; d >= 0; d--) { strides[d] = stride; stride = vmul(stride, dim_ext(L, d)); }
         for (d = 0; d < L->ndim; d++) {
             Val x;
@@ -1980,6 +2041,14 @@ static int base_addr(Sym *m) {
     root = sym_addr(t);
     if (m->referk) refer_values(m, root);
     if (t->dynlay && m != t) return bin(HI_ADD, root, lay_off(m, root));
+    if (t->adyn && m != t) {
+        Sym *path[64];
+        int np;
+        np = 0;
+        for (t = m; t->parent && np < 64; t = t->parent) path[np++] = t;
+        while (np > 0) root = m_at(path[--np], root);
+        return root;
+    }
     return addi(root, off);
 }
 

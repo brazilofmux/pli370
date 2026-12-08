@@ -1,0 +1,52 @@
+ ADJUP: PROC OPTIONS(MAIN);
+   /* a structure with extents by expressions used by an inner
+      procedure, an ON-unit and a BEGIN block within them */
+   DCL (N0, K0) FIXED BIN(31);
+   N0 = 3;
+   K0 = 4;
+   CALL SHOW(N0, K0);
+   N0 = 2;
+   K0 = 6;
+   CALL SHOW(N0, K0);
+ SHOW: PROC(N, K);
+   DCL (N, K, I) FIXED BIN(31);
+   DCL ZC CHAR(1);
+   DCL 1 Q,
+         2 B(N) FIXED BIN(31),
+         2 C CHAR(K),
+         2 T(N),
+           3 U FIXED BIN(15),
+           3 V CHAR(K),
+         2 E CHAR(2);
+   ON CONVERSION BEGIN;
+     PUT SKIP LIST('CONV', Q.E, Q.B(N), Q.T(N).V);
+     ONSOURCE = '0';
+   END;
+   Q.E = 'EE';
+   DO I = 1 TO N;
+     Q.B(I) = I;
+     Q.T(I).U = I * 2;
+     Q.T(I).V = 'ABCDEFGH';
+   END;
+   Q.C = 'XYZXYZ';
+   CALL INNER;
+   PUT SKIP LIST(Q.B, Q.C, Q.E);
+   PUT SKIP LIST(Q.U);
+   ZC = 'Z';
+   I = ZC;
+   PUT SKIP LIST(I);
+ INNER: PROC;
+   DCL J FIXED BIN(31);
+   PUT SKIP LIST(HBOUND(Q.B,1), Q.C, Q.E, SUM(Q.U));
+   DO J = 1 TO N;
+     Q.B(J) = Q.B(J) * 100;
+   END;
+   Q.E = 'IN';
+   BEGIN;
+     DCL 1 S LIKE Q;
+     S = Q;
+     PUT SKIP LIST(S.B, S.V(N), S.E);
+   END;
+ END INNER;
+ END SHOW;
+ END ADJUP;

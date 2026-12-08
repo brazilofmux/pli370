@@ -1,0 +1,9 @@
+ PDMEMB: PROC OPTIONS(MAIN);
+   /* PUT DATA of a structure's member arrays, named whole */
+   DCL 1 Q, 2 B(3) FIXED BIN(31), 2 T(2), 3 U FIXED BIN(15),
+         2 E CHAR(2);
+   Q.B = 1; Q.U = 2; Q.E = 'E';
+   PUT SKIP DATA(Q.B, Q.E);
+   PUT SKIP DATA(Q.T);
+   PUT SKIP DATA(Q);
+ END PDMEMB;

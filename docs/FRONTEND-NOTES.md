@@ -293,3 +293,18 @@ as F does.  SUM and PROD still refuse an array expression
 array"); PL/I (F) on TK5 takes both, printing `1.1E+01` and
 `1.200000000E+02`.  Asked for; taken up at `6d89a1db` (`tests/p10/sumax`),
 the result FIXED as G has it.
+
+## 2026-12-08
+
+Six of a reporter's sample programs stopped on an AUTOMATIC
+structure member with a bound that is not a constant (`5 XYZ(Y)`, no
+REFER): "bounds not constants are taken for AUTOMATIC arrays and
+parameters".  F takes it (GC28-8201-4, storage class attributes: only
+STATIC excludes adjustable extents, and a member takes its class from
+the major structure).  Asked for; taken up at `356cbbe3`, with LIKE
+without a level number, LBOUND/HBOUND/DIM of a member of an array of
+structures and PUT DATA of a member array.  Such a structure is laid
+out member after member at each one's alignment, not by IBM's
+structure mapping: its offsets can differ from F's, which matters for
+a record shared with F.  Still refused on such a member: INITIAL,
+AREA, a UNION, DEFINED, and STRING or UNSPEC of the whole.

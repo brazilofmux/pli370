@@ -1,5 +1,5 @@
- /* EXPECT: a binary scale factor outside 0 to the precision */
+ /* EXPECT: a binary scale factor past 31 */
  R: PROCEDURE OPTIONS(MAIN);
-    DCL A FIXED BINARY(15,16);
+    DCL A FIXED BINARY(15,32);
     A = 0.25;
  END R;

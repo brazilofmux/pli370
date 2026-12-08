@@ -114,7 +114,7 @@ number, raises ERROR with PL/I (F)'s 15xx ONCODE.
 | CHARACTER(x, n), BIT(x, n) | x converted, the length n optional |
 | BOOL(x, y, z) | x and y combined bit by bit, by the truth table z (4 bits: 00, 01, 10, 11) |
 | STRING(x) | an array's or structure's elements joined into one string. Also a pseudo-variable |
-| UNSPEC(x) | x's storage as a bit string. Also a pseudo-variable |
+| UNSPEC(x) | x's storage as a bit string: a bit string's own bits, a VARYING string's length and current characters. Also a pseudo-variable |
 | EDIT(x, p) | x formatted by the picture p |
 | VALID(x) | whether a PICTURE variable's characters fit its picture |
 | ISOCHAR(c, r) | the character at column c, row r of ISO 8859-1, in the system's code |

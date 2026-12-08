@@ -679,7 +679,15 @@ static Ast *p_ref1(void) {
  * string (PL/I (F)'s, beyond G); 0 if it is none of them */
 static int pic_kind(Pic *pc, const char *s, int n) {
     static Pic fe;
-    if (pic_parse(pc, s, n)) return 1;
+    if (pic_parse(pc, s, n)) {
+        int i;
+        for (i = 0; i < pc->n; i++)
+            if (pic_isover(pc->el[i].k) || pc->el[i].k == 'Y') {
+                p_beyond("the picture characters T, I, R and Y are IBM's, not Subset G (G 4.6.6.1)");
+                break;
+            }
+        return 1;
+    }
     if (pic_ischar(s, n)) {
         p_beyond("a character-string picture is IBM's, not Subset G (G 4.6.6.1)");
         return 3;

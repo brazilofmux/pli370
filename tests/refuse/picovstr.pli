@@ -1,0 +1,5 @@
+ /* STRICT EXPECT: the picture characters T, I, R and Y are IBM's */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A PIC '99R';
+    A = -1;
+ END R;

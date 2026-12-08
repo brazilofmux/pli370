@@ -16,7 +16,8 @@
 #define PIC_MAX 128
 
 typedef struct {
-    char k;          /* the element: 9 Z * $ S + - ( ) V B / . , > , C (CR), D (DB), < (an insertion string) */
+    char k;          /* the element: 9 Z * $ S + - ( ) V B / . , > , C (CR), D (DB), < (an insertion string),
+                      * PL/I (F)'s T I R (a digit, its sign overpunched) and Y (a digit, 0 as a blank) */
     char ins[PIC_MAX];  /* an insertion string's symbols */
     int nins;
 } PicEl;
@@ -42,6 +43,9 @@ static int pic_upper(int c) {
     case 'r': return 'R';
     case 'd': return 'D';
     case 'e': return 'E';
+    case 't': return 'T';
+    case 'i': return 'I';
+    case 'y': return 'Y';
     default: return c;
     }
 }
@@ -101,6 +105,31 @@ static int pic_expand(const char *s, int n, char *out, int cap) {
     return k;
 }
 
+/* T I R: a digit position whose sign is overpunched -- T always, I
+ * when the value is >= 0, R when it is < 0.  The overpunched digits
+ * are the card code's 12- and 11-zone ones, which as characters are
+ * { A-I and } J-R (EBCDIC C0-C9 and D0-D9; ASCII has the same
+ * graphics) */
+static int pic_isover(char k) {
+    return k == 'T' || k == 'I' || k == 'R';
+}
+
+static char pic_over(char k, char d, int sgn) {
+    if (k == 'T' || (k == 'I' && sgn >= 0) || (k == 'R' && sgn < 0))
+        return sgn >= 0 ? "{ABCDEFGHI"[d - '0'] : "}JKLMNOPQR"[d - '0'];
+    return d;
+}
+
+/* the digit an overpunched character holds ('0'-'9', the character
+ * itself if a digit), 0 if none */
+static char pic_unover(int c) {
+    int i;
+    if (pic_isdigit(c)) return (char)c;
+    for (i = 0; i < 10; i++)
+        if (c == "{ABCDEFGHI"[i] || c == "}JKLMNOPQR"[i]) return (char)('0' + i);
+    return 0;
+}
+
 /* the elements of an expanded picture, and what they make (G 9.6.2):
  * 0 if it is not a numeric picture this implementation takes */
 static int pic_parse(Pic *pc, const char *s, int n) {
@@ -148,6 +177,7 @@ static int pic_parse(Pic *pc, const char *s, int n) {
         switch (c) {
         case '9': case 'Z': case '*': case '$': case 'S': case '+': case '-': case '(': case ')':
         case 'V': case 'B': case '/': case '.': case ',': case '>':
+        case 'T': case 'I': case 'R': case 'Y':
             break;
         default:
             return 0;
@@ -156,12 +186,13 @@ static int pic_parse(Pic *pc, const char *s, int n) {
         i++;
         if (c == 'V') { if (afterv) return 0; afterv = 1; continue; }
         pc->nc += 1;
-        if (c == '9') pc->hasnine = 1;
+        if (c == '9' || c == 'T' || c == 'I' || c == 'R') pc->hasnine = 1;
+        if (c == 'T' || c == 'I' || c == 'R') pc->signed_ = 1;
         if (c == '*') pc->hasstar = 1;
         if (c == 'S' || c == '+' || c == '-' || c == '(') pc->signed_ = 1;
         /* digit positions: 9 Z *, a drifting character after its first,
          * and > (a drifting insertion string's) */
-        if (c == '9' || c == 'Z' || c == '*' || c == '>' ||
+        if (c == '9' || c == 'Z' || c == '*' || c == '>' || c == 'T' || c == 'I' || c == 'R' || c == 'Y' ||
             ((c == '$' || c == 'S' || c == '+' || c == '-' || c == '(') && seen[c])) {
             pc->p++;
             if (afterv) pc->q++;
@@ -174,6 +205,16 @@ static int pic_parse(Pic *pc, const char *s, int n) {
      * would hold a negative value with no place for its sign */
     for (i = 0, c = 0; i < pc->n; i++) if (pc->el[i].k == ')') c++;
     if (c > 1 || seen['('] != (c == 1 && pc->el[pc->n - 1].k == ')')) return 0;
+    /* one overpunched sign, and no other sign beside it (GC28-8201-4
+     * Section D) */
+    for (i = 0, c = 0; i < pc->n; i++) if (pic_isover(pc->el[i].k)) c++;
+    if (c > 1) return 0;
+    if (c == 1)
+        for (i = 0; i < pc->n; i++) {
+            char k;
+            k = pc->el[i].k;
+            if (k == 'S' || k == '+' || k == '-' || k == '(' || k == 'C' || k == 'D') return 0;
+        }
     return 1;
 }
 
@@ -240,10 +281,10 @@ static int pic_edit(Pic *pc, const char *d, int sgn, char *out) {
         char c;
         e = &pc->el[i];
         c = e->k;
-        if (c == '9') {
+        if (c == '9' || c == 'T' || c == 'I' || c == 'R' || c == 'Y') {
             if (supon) goto step7_9;
             out[k++] = d[j++];
-            continue;
+            goto digit9;
 step7_9:
             /* Step 7, then 4.1.2 */
             supon = 0;
@@ -258,6 +299,9 @@ step7_9:
                 for (m = 0; m < is->nins; m++) out[k++] = is->ins[m];
             }
             out[k++] = d[j++];
+digit9:
+            if (pic_isover(c)) out[k - 1] = pic_over(c, out[k - 1], sgn);
+            else if (c == 'Y' && out[k - 1] == '0') out[k - 1] = ' ';
             continue;
         }
         if (c == 'Z' || c == '*') {
@@ -383,7 +427,14 @@ static int pic_valid(Pic *pc, const char *v, int n, char *d, int *sgn) {
         if (c == 'V') continue;
         if (c == '<') { k += e->nins; continue; }
         if (c == 'C' || c == 'D') { k += 2; continue; }
-        dp = c == '9' || c == 'Z' || c == '*' || c == '>' ||
+        if (pic_isover(c)) {
+            d[j] = pic_unover(pic_upper((unsigned char)v[k]));
+            if (!d[j]) return 0;
+            j++;
+            k++;
+            continue;
+        }
+        dp = c == '9' || c == 'Z' || c == '*' || c == '>' || c == 'Y' ||
              ((c == '$' || c == 'S' || c == '+' || c == '-' || c == '(') && !pic_first(pc, i));
         if (dp) {
             d[j++] = pic_isdigit((unsigned char)v[k]) ? v[k] : '0';
@@ -477,7 +528,7 @@ static int pic_fparse(Pic *m, Pic *e, const char *s, int n) {
     for (i = 0; i < e->n; i++) {
         char k;
         k = e->el[i].k;
-        if (k != '9' && k != 'Z' && k != 'S' && k != '+' && k != '-' && k != 'B') return 0;
+        if (k != '9' && k != 'Z' && k != 'S' && k != '+' && k != '-' && k != 'B' && k != 'Y' && !pic_isover(k)) return 0;
     }
     if (e->p > 3) return 0;         /* the exponent: three digits at most */
     return 1;

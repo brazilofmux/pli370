@@ -1,0 +1,22 @@
+ SCALBIG: PROC OPTIONS(MAIN);
+   /* a scale factor past the precision (IBM's, to 127): FIXED
+      DECIMAL(3,5) holds 0.00123; its characters are the digits, F
+      and the scale factor, "123F-5", as F writes them; arithmetic by
+      G's rules for the precision, A / 3 FIXED DECIMAL(15,17) */
+   DCL A FIXED DEC(3,5), B FIXED DEC(2,4), C FIXED DEC(5,2);
+   DCL S CHAR(20) VAR, T CHAR(12), E FLOAT DEC(6), D FIXED BIN(31);
+   DCL H FIXED BIN(7,10), K FIXED BIN(15);
+   A = 0.00123; PUT SKIP LIST(A);
+   A = -0.0045678; PUT SKIP LIST(A);
+   A = 0.00123; B = 0.0067;
+   PUT SKIP LIST(A + B, A * B, A + 1, A * 100);
+   C = 12.34; PUT SKIP LIST(A + C, C * A, A / 3);
+   S = A; T = B; PUT SKIP LIST(S, T);
+   D = A * 100000; PUT SKIP LIST(D);
+   PUT SKIP EDIT(A, A)(F(10,6), X(1), E(12,3));
+   PUT SKIP LIST(A > B, A < 0.002, ABS(-A), TRUNC(A + 5));
+   PUT SKIP LIST(FIXED(0.015, 3, 4), PREC(A, 4, 6));
+   PUT SKIP DATA(A);
+   H = 0.0625; K = 3; PUT SKIP LIST(H, H * K, H + K);
+   GET LIST(A); PUT SKIP LIST(A);
+ END SCALBIG;

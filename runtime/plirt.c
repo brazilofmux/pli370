@@ -1356,20 +1356,21 @@ static int fix_chars(char *buf, long long v, int p, int q) {
     u = neg ? (unsigned long long)(-(v + 1)) + 1 : (unsigned long long)v;
     nd = 0;
     do { d[nd++] = (char)('0' + u % 10); u = u / 10; } while (u);
-    if (q < 0) {
-        /* a negative scale (IBM's): the digits held, then F and the
-         * scale factor, "12345F+2", in p + 3 + its digits */
+    if (q < 0 || q > p) {
+        /* a negative scale, or one past the precision (IBM's): the
+         * digits held, then F and the scale factor, "12345F+2",
+         * "123F-5", in p + 3 + its digits */
         char e[8];
         int ne;
         int t;
-        t = -q;
+        t = q < 0 ? -q : q;
         ne = 0;
         do { e[ne++] = (char)('0' + t % 10); t = t / 10; } while (t);
         w = p + 3 + ne;
         for (i = 0; i < w; i++) buf[i] = ' ';
         k = w - 1;
         for (i = 0; i < ne; i++) buf[k--] = e[i];
-        buf[k--] = '+';
+        buf[k--] = q < 0 ? '+' : '-';
         buf[k--] = 'F';
         for (i = 0; i < nd; i++) buf[k--] = d[i];
         if (neg && k >= 0) buf[k--] = '-';

@@ -84,12 +84,13 @@ static int dig_bin2dec(int p) { return p < 0 ? -dig_bin2dec(-p) : (p * 1000 + 33
 static int dig_dec2bin(int p) { return p < 0 ? -dig_dec2bin(-p) : (p * 3322 + 999) / 1000; }
 
 /* the characters of a fixed value converted (G 9.6.1.5 Case 1.1):
- * p + 3, and for a negative scale (IBM's) the scale factor's too,
- * "12345F+2" */
+ * p + 3, and for a negative scale or one past the precision (IBM's)
+ * the scale factor's too, "12345F+2", "123F-5" */
 static int fix_width(int p, int q) {
     int k;
-    if (q >= 0) return p + 3;
-    for (k = 1; q <= -10; q = q / 10) k = k + 1;
+    if (q >= 0 && q <= p) return p + 3;
+    if (q < 0) q = -q;
+    for (k = 1; q >= 10; q = q / 10) k = k + 1;
     return p + 3 + k;
 }
 
@@ -104,7 +105,7 @@ static PTy ty_conv_fixed(PTy t, int tk) {
         p = dig_bin2dec(t.p) + 1;
         q = dig_bin2dec(t.q);
         p = p < N_FIXDEC ? p : N_FIXDEC;
-        return ty_fixdec(p, q < p ? q : p);
+        return ty_fixdec(p, q);
     }
     /* decimal to binary: the scale must come out 0 (G 9.2.3.2); a
      * negative one (IBM's) is ceil(q * 3.32) by its magnitude */
@@ -582,8 +583,10 @@ static void sym_type(Sym *s, Attr *a, int line) {
             pl_error_at(line, m);
             a->q = 0;
         }
-        if (a->q > a->p) {
-            sprintf(m, "%s: a scale factor past the precision is not yet taken", s->name);
+        if (a->q > a->p && (pl_strict || a->q > 127)) {
+            /* IBM's to 127 (GC28-8201-4 Section F): FIXED DECIMAL(3,5)
+             * holds 0.00123, its digits all after the point */
+            sprintf(m, a->q > 127 ? "%s: a scale factor past 127" : "%s: a scale factor past the precision is not Subset G (G 4.x)", s->name);
             pl_error_at(line, m);
             a->q = a->p;
         }
@@ -602,8 +605,8 @@ static void sym_type(Sym *s, Attr *a, int line) {
         a->p = 31;
     }
     /* IBM's FIXED BINARY(p,q): the word holds the value times 2**q */
-    if (a->q < -128 || a->q > a->p) {
-        sprintf(m, "%s: a binary scale factor outside 0 to the precision is not yet taken", s->name);
+    if (a->q < -128 || a->q > N_FIXBIN) {
+        sprintf(m, "%s: a binary scale factor past %d is not yet taken", s->name, N_FIXBIN);
         pl_error_at(line, m);
         a->q = 0;
     }

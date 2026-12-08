@@ -1,0 +1,4 @@
+ /* EXPECT: a scale factor past 127 */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A FIXED DEC(3,128);
+ END R;

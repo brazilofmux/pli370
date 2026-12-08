@@ -9,6 +9,7 @@ static void dyn_var(Sym *s);
 static void adyn_var(Sym *s);
 static int init_dyn_walk(Sym *s, int base, int n, Ast *items, int idx);
 static void assign_params(int n);
+static int vary_bits(int addr);
 static int same_type(PTy a, PTy b);
 
 /* --- built-in functions (G 9.5.4) ----------------------------------- */
@@ -358,7 +359,10 @@ static int bif_pq(Ast *e, Val *a, int ip, int k, PTy conv, PTy *rt) {
     if (p < 1 || p > nmax(k)) { w_error("a precision outside 1 to N (G 9.5.2.2.1)"); return 0; }
     if (q != 0 && k == TK_FIXBIN && pl_strict) { w_error("a scale factor for a binary result (G 9.5.2.2.1)"); return 0; }
     if (q < 0 && (pl_strict || q < -128)) { w_error("a negative scale factor (G 9.5.2.2.1)"); return 0; }
-    if (q > p && k == TK_FIXBIN) { w_error("a binary scale factor past the precision is not yet taken"); return 0; }
+    if (q > p && (pl_strict || q > (k == TK_FIXBIN ? N_FIXBIN : 127))) {
+        w_error(pl_strict ? "a scale factor past the precision (G 9.5.2.2.1)" : "a scale factor past what this implementation holds");
+        return 0;
+    }
     *rt = ty_fixed_k(k, p, q);
     return 1;
 }
@@ -1471,13 +1475,31 @@ static Val builtin(Ast *e, int *done) {
             addr = frame_alloc(ty_bytes(t) > 0 ? ty_bytes(t) : 1, 4);
             store_at(addr, t, x, NULL);
         }
-        if (t.k == TK_CHAR && t.len < 0) { w_error("UNSPEC of a CHARACTER(*) parameter is not yet taken"); return v_bad(); }
+        if ((t.k == TK_CHAR || t.k == TK_BIT) && t.len < 0) {
+            /* a parameter of (*) length: its storage, as long as its
+             * argument's (a VARYING one's as vary_bits has it) */
+            int nbv;
+            if (!s) { w_error("UNSPEC of this (*) value is not yet taken"); return v_bad(); }
+            if (t.var) nbv = vary_bits(addr);
+            else if (t.k == TK_CHAR) nbv = bin(HI_SLL, s->lenv, iconst(3));
+            else nbv = s->lenv;
+            return v_bitmem(addr, nbv, -1);
+        }
+        if (t.k == TK_CHAR && t.var) return v_bitmem(addr, vary_bits(addr), -1);
         if (s && s->packed) return load_at(addr, t, s);    /* its own bits, packed */
+        if (t.k == TK_BIT) return v_bitmem(addr, iconst(t.len), t.len);    /* n bits, not its bytes' */
         nb = ty_bytes(t) * 8;
         return v_bitmem(addr, iconst(nb), nb);
     }
     *done = 0;
     return v_bad();
+}
+
+/* UNSPEC of a VARYING string at addr: its two bytes of length and its
+ * current characters, as IBM's compilers give it -- not the bytes past
+ * them, which hold nothing defined */
+static int vary_bits(int addr) {
+    return bin(HI_SLL, addi(hi_emit(HI_LOAD, TY_SHORT | TY_UNSIGNED, addr, -1, 0, NULL), 2), iconst(3));
 }
 
 /* IBM's contextual declaration (beyond G, which declares every name):

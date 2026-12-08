@@ -74,8 +74,9 @@ it.
  12345F+2                   1234501
 ```
 
-A scale factor larger than the precision, `FIXED DECIMAL(3,5)`, is
-not taken.
+So is a scale factor larger than the precision: `FIXED DECIMAL(3,5)`
+holds three digits after five places, at most 0.00999, and converts
+to characters as its digits, F and the scale factor, `123F-5`.
 
 A constant's digits give its base and precision: `12.50` is FIXED
 DECIMAL(4,2), `1.5E-3` FLOAT DECIMAL(2).  A binary constant ends in
@@ -169,10 +170,28 @@ END PICS2;
 CONVERSION                         618
 ```
 
-The overpunched signs (`T`, `I`, `R`) and `Y` are not taken:
+The overpunched signs are PL/I (F)'s too: `T` is a digit with the
+value's sign in its zone, as a zoned decimal field holds it (`L` for
+3 when negative, `C` for 3 when positive); `I` puts the sign there
+only when positive and `R` only when negative.  `Y` is a digit that
+shows a zero as a blank, so CNT's last character below is one:
 
-```{.pli .stmts .refuse expect="not one this implementation takes"}
-   DECLARE CODE PICTURE '99T';
+```{.pli .compile .run}
+OVER: PROCEDURE OPTIONS(MAIN);
+   DECLARE AMT PICTURE '99T', CNT PICTURE 'Y9Y',
+           (A, C) CHARACTER(3);
+   AMT = -123;
+   CNT = 100;
+   A = AMT;
+   C = CNT;
+   PUT SKIP LIST(A, AMT + 0);
+   PUT SKIP LIST(C, CNT + 0);
+END OVER;
+```
+
+```{.output}
+12L                        -123
+10                          100
 ```
 
 ## Strings

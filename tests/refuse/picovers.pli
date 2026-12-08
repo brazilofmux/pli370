@@ -1,0 +1,4 @@
+ /* EXPECT: this picture is not one this implementation takes */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A PIC 'S99T';
+ END R;

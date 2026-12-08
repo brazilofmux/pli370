@@ -1,0 +1,32 @@
+ PICOVER: PROC OPTIONS(MAIN);
+   /* PL/I (F)'s T, I and R pictures (a digit whose sign is
+      overpunched: T always, I when >= 0, R when < 0; { A-I for +0 to
+      +9, } J-R for -0 to -9) and Y (a digit, 0 as a blank), out and
+      in (GC28-8201-4 Section D) */
+   DCL ONSOURCE BUILTIN;
+   DCL A PIC '999I', B PIC 'Z99R', C PIC '99T9', D PIC 'YYYYY';
+   DCL E PIC '9Y9Y9', F PIC 'S99V99', G PIC 'T99V9', H PIC '99R';
+   DCL X FIXED DEC(5,1), S CHAR(5), K FIXED BIN(15);
+   A = 1021; B = -1021; C = 1021; D = 100; E = 10203;
+   PUT SKIP EDIT(A, '*', B, '*', C, '*', D, '*', E)(A);
+   A = -1021; B = 1021; C = -1021; D = 0;
+   PUT SKIP EDIT(A, '*', B, '*', C, '*', D, '*')(A);
+   PUT SKIP LIST(A, B, C, D, E);
+   X = A + B + C; PUT SKIP LIST(X);
+   DO K = -3 TO 3;
+     G = K * 10.5; H = K;
+     PUT SKIP EDIT(G, ' ', H)(A); PUT LIST(G, H);
+   END;
+   PUT SKIP EDIT(1234, -1234, 50)(P'999T', X(1), P'999T',
+     X(1), P'YY9I');
+   GET EDIT(X, K)(P'99T9', P'99R');
+   PUT SKIP LIST(X, K);
+   GET SKIP EDIT(X, K)(P'99T9', P'99R');
+   PUT SKIP LIST(X, K);
+   GET SKIP EDIT(X)(P'YYY9');
+   PUT SKIP LIST(X);
+   ON CONVERSION BEGIN; PUT SKIP LIST('CONV', ONSOURCE); GOTO L; END;
+   GET SKIP EDIT(X)(P'YYY9');
+   PUT SKIP LIST(X);
+ L: ;
+ END PICOVER;

@@ -354,3 +354,12 @@ for V, F padded to LRECL), where libpli frames each with a 4-byte
 length.  sortabc and sortd give F's answers on MVS (F's through the
 real Sort/Merge); sortplis, pli's alone, differs only in EBCDIC's
 bits for A, B and F.
+
+Taken up after the list, at `293b16f0` to `79990d2f`: UNSPEC of
+CHARACTER(*) and BIT(*) parameters (and UNSPEC's undefined bits gone),
+a scale factor past the precision, and the T, I, R and Y picture
+characters.  The overpunch characters are written as the literals
+"{ABCDEFGHI" and "}JKLMNOPQR", which on EBCDIC are X'C0'-X'C9' and
+X'D0'-X'D9', the zoned bytes themselves: picover gives F's answer on
+MVS with no table.  unspstar's answer on MVS is EBCDIC's and
+big-endian (unspstar.exp370).

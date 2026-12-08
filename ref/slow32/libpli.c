@@ -981,6 +981,25 @@ static int fix_chars(char *buf, long long v, int p, int q) {
     u = neg ? (unsigned long long)(-(v + 1)) + 1 : (unsigned long long)v;
     nd = 0;
     do { d[nd++] = (char)('0' + u % 10); u = u / 10; } while (u);
+    if (q < 0) {
+        /* a negative scale (IBM's): the digits held, then F and the
+         * scale factor, "12345F+2", in p + 3 + its digits */
+        char e[8];
+        int ne;
+        int t;
+        t = -q;
+        ne = 0;
+        do { e[ne++] = (char)('0' + t % 10); t = t / 10; } while (t);
+        w = p + 3 + ne;
+        for (i = 0; i < w; i++) buf[i] = ' ';
+        k = w - 1;
+        for (i = 0; i < ne; i++) buf[k--] = e[i];
+        buf[k--] = '+';
+        buf[k--] = 'F';
+        for (i = 0; i < nd; i++) buf[k--] = d[i];
+        if (neg && k >= 0) buf[k--] = '-';
+        return w;
+    }
     while (nd < q + 1) d[nd++] = '0';     /* the 9 before V, and the fraction */
     if (q == 0) { w = p + 3; ip = p + 1; }
     else if (p == q) { w = q + 3; ip = 2; }
@@ -1022,6 +1041,9 @@ void pli_put_fixed(struct pli_file *f, int v, int p, int q) {
 
 #define DEC_MAX 80
 
+/* a decimal descriptor's scale: -128 to 127 in its second byte */
+#define DQ(d) ((int)(signed char)(((d) >> 8) & 255))
+
 typedef struct {
     int neg;
     int n;                      /* digits used */
@@ -1045,7 +1067,7 @@ static void dec_unpack(Dec *x, const unsigned char *a, int desc) {
     int s;
     p = desc & 255;
     nb = p / 2 + 1;
-    x->q = (desc >> 8) & 255;
+    x->q = DQ(desc);
     s = a[nb - 1] & 15;
     x->neg = s == 0xD || s == 0xB;
     k = 0;
@@ -1085,7 +1107,7 @@ static void dec_pack(unsigned char *r, int desc, Dec *x) {
     unsigned char dig[DEC_MAX];
     p = desc & 255;
     nb = p / 2 + 1;
-    dec_rescale(x, (desc >> 8) & 255);
+    dec_rescale(x, DQ(desc));
     for (i = 0; i < 2 * nb; i++) dig[i] = (unsigned char)(i < x->n && i < p ? x->d[i] : 0);
     k = 0;
     for (i = nb - 1; i >= 0; i--) {
@@ -1298,7 +1320,7 @@ void pli_dec(int op, unsigned char *r, int rd, const unsigned char *a, int ad,
     case DOP_ADD: dec_addsub(&z, x, y, 0); break;
     case DOP_SUB: dec_addsub(&z, x, y, 1); break;
     case DOP_MUL: dec_mul(&z, &x, &y); break;
-    case DOP_DIV: dec_div(&z, x, y, (rd >> 8) & 255, line); break;
+    case DOP_DIV: dec_div(&z, x, y, DQ(rd), line); break;
     case DOP_MOD: dec_mod(&z, x, y, line); break;
     case DOP_MAX: z = dec_cmp(x, y) >= 0 ? x : y; break;
     case DOP_MIN: z = dec_cmp(x, y) <= 0 ? x : y; break;
@@ -1348,7 +1370,7 @@ void pli_dec(int op, unsigned char *r, int rd, const unsigned char *a, int ad,
          * S/370, where AP and MP take the decimal-overflow interrupt) */
         Dec t;
         t = z;
-        dec_rescale(&t, (rd >> 8) & 255);
+        dec_rescale(&t, DQ(rd));
         dec_trim(&t);
         if (t.n > (rd & 255)) pli_raise(C_FIXEDOVERFLOW, 310, line, NULL, "a decimal result past its precision");
     }
@@ -1388,6 +1410,17 @@ void pli_bin2dec(unsigned char *r, int rd, int v, int q) {
     int i;
     memset(&x, 0, sizeof(x));
     u = v < 0 ? 0u - (unsigned int)v : (unsigned int)v;
+    if (q < 0) {
+        /* a negative binary scale: the value is the word times 2**-q */
+        unsigned long long w;
+        w = (unsigned long long)u << -q;
+        while (w) { x.d[x.n++] = (unsigned char)(w % 10); w = w / 10; }
+        x.q = 0;
+        x.neg = v < 0;
+        dec_trim(&x);
+        dec_pack(r, rd, &x);
+        return;
+    }
     mask = (1ull << q) - 1;
     f = u & mask;
     for (i = 0; i < q; i++) {
@@ -1413,6 +1446,7 @@ int pli_dec2bin(const unsigned char *a, int ad, int q) {
     unsigned long long pw;
     int i;
     dec_unpack(&x, a, ad);
+    if (x.q < 0) dec_rescale(&x, 0);    /* a negative scale's zeros */
     ip = 0;
     for (i = x.n - 1; i >= x.q; i--) ip = ip * 10 + x.d[i];
     f = 0;
@@ -1423,13 +1457,14 @@ int pli_dec2bin(const unsigned char *a, int ad, int q) {
         ip = ip * 2 + (f >= pw);
         if (f >= pw) f = f - pw;
     }
+    if (q < 0) ip = ip >> -q;           /* a negative binary scale */
     return x.neg ? -(int)(unsigned int)ip : (int)(unsigned int)ip;
 }
 
 int pli_dec2char(char *buf, const unsigned char *a, int ad) {
     Dec x;
     int q;
-    q = (ad >> 8) & 255;
+    q = DQ(ad);
     dec_unpack(&x, a, ad);
     return fix_chars(buf, dec_to_ll(&x, q), ad & 255, q);
 }
@@ -1455,6 +1490,7 @@ double pli_dec2dbl(const unsigned char *a, int ad) {
     v = 0;
     for (i = x.n - 1; i >= 0; i--) v = v * 10 + x.d[i];
     for (i = 0; i < x.q; i++) v = v / 10;
+    for (i = x.q; i < 0; i++) v = v * 10;
     return x.neg ? -v : v;
 }
 
@@ -1465,14 +1501,14 @@ void pli_dbl2dec(unsigned char *r, int rd, double x) {
     int q;
     int i;
     int n;
-    q = (rd >> 8) & 255;
+    q = DQ(rd);
     /* the digits exactly enough: %.*f rounds, so one more digit,
      * then cut */
-    snprintf(b, sizeof(b), "%.*f", q + 1, x < 0 ? -x : x);
+    snprintf(b, sizeof(b), "%.*f", q < 0 ? 1 : q + 1, x < 0 ? -x : x);
     n = (int)strlen(b);
     z.n = 0;
     z.neg = x < 0;
-    z.q = q;
+    z.q = q < 0 ? 0 : q;    /* a negative scale: cut when packed */
     for (i = n - 2; i >= 0 && z.n < DEC_MAX; i--)
         if (b[i] >= '0' && b[i] <= '9') z.d[z.n++] = (unsigned char)(b[i] - '0');
     dec_trim(&z);
@@ -2541,7 +2577,7 @@ static void size_check(Dec *x, int td, int line) {
     int q;
     int ip;
     p = td & 255;
-    q = (td >> 8) & 255;
+    q = DQ(td);
     ip = x->n - x->q;      /* x's integer digits, leading zeros trimmed */
     if (ip > p - q) pli_raise(C_SIZE, 340, line, NULL, NULL);
 }

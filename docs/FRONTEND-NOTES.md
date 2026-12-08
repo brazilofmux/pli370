@@ -339,3 +339,10 @@ with its exact conversion, as for the other decimals; `pli_pic.h`'s
 `pic_fdigits` formats with `sprintf("%.14e")`, which PLIRT uses as
 libc370 has it: `picflt` and `picchr` give F's answers on MVS.  The
 overpunched T, I, R and Y stay refused.
+
+`c9e4e9cf`'s negative scale factors made the decimal descriptor's
+scale a signed byte.  The S/370 back end read it as unsigned in its
+packed-decimal code (an SRP of -190 for a scale of -2, which the
+assembler refused); it decodes it signed now (S370_DQ), and its
+integer conversions shift for a negative scale.  `negscale` then
+prints what F prints on MVS.

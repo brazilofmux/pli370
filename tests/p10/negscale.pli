@@ -1,0 +1,45 @@
+ NEGSCAL: PROC OPTIONS(MAIN);
+   /* negative scale factors (IBM's, GC28-8201-4 Section F): a value
+      a multiple of 10**-q (2**-q binary), p digits of it held, its
+      characters the digits, F and the scale factor ("12345F+2");
+      to binary a scale of -ceil(-q*3.32), as F converts it */
+   DCL A FIXED DEC(5,-2), B FIXED DEC(7,-3), C FIXED DEC(5,2);
+   DCL D FIXED BIN(31), E FLOAT DEC(6), S CHAR(20) VAR;
+   DCL T CHAR(12), H FIXED BIN(15), X FLOAT DEC(6);
+   DCL G FIXED DEC(3,-12), Z FIXED DEC(2,-1) INIT(-50);
+   DCL BB FIXED BIN(15,5), BC FIXED DEC(15), BE FIXED BIN(15,-3);
+   A = 1234567; PUT SKIP LIST(A);
+   A = -1234567; PUT SKIP LIST(A);
+   A = 1234567; C = 12.34;
+   PUT SKIP LIST(A + 1, A * 2, A + C);
+   PUT SKIP LIST(A - 1234500, A / 3);
+   B = A; PUT SKIP LIST(B);
+   B = A * 1000; PUT SKIP LIST(B);
+   S = A; T = A; PUT SKIP LIST(S, T);
+   D = A; E = A; PUT SKIP LIST(D, E);
+   D = 98765; A = D; PUT SKIP LIST(A);
+   E = 3.1415E6; A = E; PUT SKIP LIST(A);
+   A = '4567891'; PUT SKIP LIST(A);
+   PUT SKIP EDIT(A, A, A)(F(10), X(1), F(12,2), X(1), E(12,4));
+   PUT SKIP LIST(A > 4567800, A = 4567800, A < 4567801);
+   PUT SKIP LIST(DIVIDE(A, 7, 6, -1), PREC(A, 3, -4));
+   PUT SKIP LIST(MOD(A, 7), ABS(-A), TRUNC(A), A ** 2);
+   PUT SKIP DATA(A);
+   A = 1234567; D = 1000; H = 7;
+   PUT SKIP LIST(A + D, A * H, A - H);
+   PUT SKIP LIST(D + A, A / H);
+   G = 123456789012345; PUT SKIP LIST(G);
+   X = A; X = X + A; PUT SKIP LIST(X, Z, -Z);
+   PUT SKIP LIST(A + 1E0, BINARY(A), DECIMAL(D));
+   PUT SKIP LIST(FIXED(A, 9, -1), FIXED(A, 15, -10));
+   PUT SKIP EDIT(Z, G)(F(6), X(1), F(20));
+   A = 0; PUT SKIP LIST(A);
+   PUT SKIP LIST(CEIL(A + 150), FLOOR(1234567 + A));
+   D = 23; BB = 1.5; PUT SKIP LIST(D / BB);
+   D = 2300; PUT SKIP LIST(D / BB);
+   BC = 123456789; C = 1.5; PUT SKIP LIST(BC / C);
+   BE = 1000; PUT SKIP LIST(BE, BE + 1, BE * 3);
+   BE = -77; PUT SKIP LIST(BE, FLOOR(BE), CEIL(BE));
+   GET LIST(A); PUT SKIP LIST(A);
+   GET EDIT(A)(X(1), F(7)); PUT SKIP LIST(A);
+ END NEGSCAL;

@@ -277,7 +277,7 @@ program that uses them needs changes before PLI370 compiles it.
 | The CHECK condition and prefix | refused |
 | The C format item | refused |
 | The overpunched picture characters `T`, `I`, `R`, and `Y` | refused |
-| A negative scale factor, `FIXED DECIMAL(7,-2)` | refused |
+| A scale factor larger than the precision, `FIXED DECIMAL(3,5)` | refused |
 | The built-ins ONLOC, ONCOUNT, COMPLETION, STATUS, PRIORITY, REAL, IMAG and CONJG | refused by name: declare an ENTRY if the name is a procedure of yours |
 | PLIDUMP, PLICKPT, the PLISRT sort entries | not in PLIRT: the link step finds them unresolved |
 

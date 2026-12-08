@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `49b3d073` on 2026-12-08: its milestones P2
+the SLOW-32 tree's commit `c9e4e9cf` on 2026-12-08: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -282,8 +282,12 @@ a `*PROCESS` statement continued onto the lines after it (`proccont`,
 strings of another length mapped element by element (`isub`,
 `isubbif`); PL/I (F)'s character-string and floating-point pictures
 (`picchr`, `picflt`, `picval`).
-`ref/slow32/libpli.c`, the run time's reference, is at `49b3d073`
-(F's pictures; PLIRT converts their decimals to FLOAT exactly);
+At `c9e4e9cf`, asked for from this side: negative scale factors,
+FIXED DECIMAL(7,-2) and FIXED BINARY (`negscale`); the decimal
+descriptor's scale a signed byte, which the back end's packed decimal
+decodes so too.
+`ref/slow32/libpli.c`, the run time's reference, is at `c9e4e9cf`
+(negative scales); before it at `49b3d073` (F's pictures; PLIRT converts their decimals to FLOAT exactly);
 before it at `da70967d`
 (DISPLAY, LOCATE, READ IGNORE; PLIRT's DISPLAY is WTO and WTOR);
 before it at `91573ae7` (ONCHAR's position); before it at `ccc1710f`
@@ -396,7 +400,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `49b3d073`,
+The copied front end is byte-identical to its original at `c9e4e9cf`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -407,13 +411,13 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 79a5ec124c058da06c2208ada247c96dd60ccc350f7548a4ecd3064e50381cc2  src/pli_lexer_gen.c
 da3ec874f18812acafd2a3cadceb063a6f4284d08d6e6f87a5c8d53b0cc763c5  src/pli_lexer.rl
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
-b630e0563bb4924da033f38c789c37dedddbb0fd953ae254530223ee2fb8b8a7  src/pli_float.h
+8c40c29958e1e62af7971e1bf67cbc41030a7261463d9470c34e4518c82acfa9  src/pli_float.h
 a42dbe4057f5d4c948e98daf26b2cd3ce722d19d065f65a9863e17868be12ce0  src/pli_pic.h
-06636469454d2d577d44e2428478d75cd7e134b1ec022e4db4d7da62bc37400a  src/pli_lower.h
+c9dff5c7a0db9276fa8e4a3656d39340cc72417d958fba17b606c646d5021e28  src/pli_lower.h
 0d5d98d488173be6b0c86b6a0aa405d0671aa4f507b188f597414e530b9308df  src/pli_parse.h
 cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
-ea135b72c77b581552beac02c4253d14a6d284669dcfe93f364bfef3db9090a1  src/pli_stmt.h
-8c3ad3371676b51059bd73519bed51646800734ab4e4be7ef2c8b34a9a80dff5  src/pli_walk.h
+97a641e11be5f1e2383d12c0eaaba8f841308e5e1fa77d5efd1d6ddc63af21cf  src/pli_stmt.h
+429bd5de9842f4eeddfbf90722ba0d1ad43178eacb37121fad8a4e99a017c7f3  src/pli_walk.h
 4047e9c68ea8d8f73485fbd9e23d7b8946cf498e3861d47a1349e8b2115f34e3  src/pli.c
 ```
 

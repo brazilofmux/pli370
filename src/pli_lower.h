@@ -71,6 +71,7 @@ static int dec_addr(Val *x);
 static int ty_float(PTy t);
 static int flt_long(PTy t);
 static Val to_flt(Val x, PTy t);
+static Val bin_operand(Val x);
 static int flt_to_int(Val x);
 static Val flt_to_dec(Val x, PTy rt);
 static int char_temp(int n);
@@ -1597,7 +1598,8 @@ static long long pow10ll(int n) {
     return v;
 }
 
-static int ddesc(PTy t) { return iconst(t.p | (t.q << 8)); }
+/* p in the low byte, q (-128 to 127) the next */
+static int ddesc(PTy t) { return iconst(t.p | ((t.q & 255) << 8)); }
 static int dec_temp(PTy t) { return frame_alloc(dec_bytes(t), 1); }
 
 /* a value packed, at compile time: as the run time's dec_pack */
@@ -1655,6 +1657,7 @@ static long long dec_scaled(long long kv, int dq, int q) {
     unsigned long long r;
     int i;
     u = kv < 0 ? 0ull - (unsigned long long)kv : (unsigned long long)kv;
+    if (dq < 0) { u = u * (unsigned long long)pow10ll(-dq); dq = 0; }
     pw = (unsigned long long)pow10ll(dq);
     r = u / pw;
     f = u % pw;
@@ -1663,6 +1666,7 @@ static long long dec_scaled(long long kv, int dq, int q) {
         r = r * 2 + (f >= pw);
         if (f >= pw) f = f - pw;
     }
+    if (q < 0) r = r >> -q;
     return kv < 0 ? -(long long)r : (long long)r;
 }
 
@@ -1674,6 +1678,11 @@ static long long bin_scaled_dec(long long v, int q, int dq) {
     unsigned long long mask;
     int i;
     u = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v;
+    if (q < 0) { u = u << -q; q = 0; }
+    if (dq < 0) {
+        u = u / (unsigned long long)pow10ll(-dq);
+        return v < 0 ? -(long long)u : (long long)u;
+    }
     mask = (1ull << q) - 1;
     r = u >> q;
     f = u & mask;
@@ -2550,14 +2559,25 @@ static Val to_char_val(Val x) {
     if (x.t.k == TK_BIT) return bit_to_char(x);
     if (x.t.k == TK_FIXBIN && x.t.q) x = to_dec(x);
     d = x.t.k == TK_FIXBIN ? ty_conv_fixed(x.t, TK_FIXDEC) : x.t;
-    buf = char_temp(d.p + 3);
+    buf = char_temp(fix_width(d.p, d.q));
     if (x.t.k == TK_FIXDEC) call3("pli_dec2char", buf, dec_addr(&x), ddesc(x.t));
     else call4("pli_fix2char", buf, x.v, iconst(d.p), iconst(d.q));
     memset(&r, 0, sizeof(r));
     r.v = buf;
-    r.t = ty_char(d.p + 3, 0);
-    r.len = iconst(d.p + 3);
+    r.t = ty_char(fix_width(d.p, d.q), 0);
+    r.len = iconst(fix_width(d.p, d.q));
     return r;
+}
+
+/* a decimal operand of binary arithmetic: converted to FIXED BINARY
+ * at its converted precision first (G 9.2.3.2) -- a negative scale's
+ * a multiple of a power of 2 then, as PL/I (F) has it (FIXED
+ * DECIMAL(5,-2) 1234500 is FIXED BINARY(18,-7) 1234432) */
+static Val bin_operand(Val x) {
+    PTy t;
+    if (x.t.k != TK_FIXDEC) return x;
+    t = ty_conv_fixed(x.t, TK_FIXBIN);
+    return v_arith(bin_at(x, t.q), t);
 }
 
 /* + - * / of fixed operands (G 9.4.2.1, .5, .11, .16): the result's
@@ -2566,11 +2586,16 @@ static Val to_char_val(Val x) {
  * when both are constants and the result is exact in 18 digits. */
 static Val ex_arith2(int op, Val x, Val y) {
     int k;
+    PTy xt0;
+    PTy yt0;
     PTy a;
     PTy b;
     PTy r;
     if (ty_float(x.t) || ty_float(y.t)) return flt_arith2(op, x, y, flt_common(x.t, y.t));
     k = common_k(x.t, y.t);
+    xt0 = x.t;
+    yt0 = y.t;
+    if (k == TK_FIXBIN) { x = bin_operand(x); y = bin_operand(y); }
     a = ty_conv_fixed(x.t, k);
     b = ty_conv_fixed(y.t, k);
     r = ty_fixed_k(k, 0, 0);
@@ -2593,7 +2618,7 @@ static Val ex_arith2(int op, Val x, Val y) {
             int u;
             int w;
             if (pl_strict) {
-                if (x.t.k == TK_FIXBIN && y.t.k == TK_FIXBIN)
+                if (xt0.k == TK_FIXBIN && yt0.k == TK_FIXBIN)
                     w_error("/ between FIXED BINARY operands is not Subset G (G 9.4.2.5): DIVIDE or MOD");
                 else
                     w_error("this / is FIXED BINARY with a fraction, not Subset G (G 9.4.2.5, App. D.5.1): DIVIDE or MOD");
@@ -2601,8 +2626,8 @@ static Val ex_arith2(int op, Val x, Val y) {
             }
             r.p = N_FIXBIN;
             r.q = N_FIXBIN - a.p + a.q - b.q;
-            if (r.q < 0) {
-                w_error("this / would have a negative binary scale: not yet taken");
+            if (r.q < -128) {
+                w_error("this / would have a binary scale below -128");
                 return v_bad();
             }
             u = bin_rescale(bin_at(x, a.q), a.q, r.q + b.q);
@@ -2612,7 +2637,9 @@ static Val ex_arith2(int op, Val x, Val y) {
         }
         r.p = N_FIXDEC;
         r.q = N_FIXDEC - a.p + a.q - b.q;
-        if (r.q < 0) {
+        if (r.q < 0 && (pl_strict || r.q < -128)) {
+            /* IBM's: a negative scale, the quotient a multiple of
+             * 10**-q (SC26-3114-01 Table 15) */
             w_error("this / would have a negative scale (G 9.4.2.5): DIVIDE gives the precision");
             return v_bad();
         }
@@ -2682,6 +2709,8 @@ static Val ex_compare(int op, Val x, Val y) {
         int c;
         if (common_k(x.t, y.t) == TK_FIXBIN) {
             int q;
+            x = bin_operand(x);
+            y = bin_operand(y);
             q = imax(x.t.k == TK_FIXBIN ? x.t.q : 0, y.t.k == TK_FIXBIN ? y.t.q : 0);
             return v_bit(bin(cmp_op(op), bin_at(x, q), bin_at(y, q)));
         }

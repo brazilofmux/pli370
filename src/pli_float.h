@@ -170,7 +170,7 @@ static Val to_flt(Val x, PTy t) {
         snprintf(b, sizeof(b), "%lldE%d", x.kv, -x.t.q);
         return flt_const_text(pl_save(b, (int)strlen(b)), t);
 #else
-        return flt_const((double)x.kv / (double)pow10ll(x.t.q), t);
+        return flt_const(x.t.q < 0 ? (double)x.kv * (double)pow10ll(-x.t.q) : (double)x.kv / (double)pow10ll(x.t.q), t);
 #endif
     }
     if (x.t.k == TK_FIXBIN && x.t.q) {

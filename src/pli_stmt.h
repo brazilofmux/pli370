@@ -357,7 +357,7 @@ static int bif_pq(Ast *e, Val *a, int ip, int k, PTy conv, PTy *rt) {
     if (n > ip + 1 && !bif_prec(a[ip + 1], &q)) return 0;
     if (p < 1 || p > nmax(k)) { w_error("a precision outside 1 to N (G 9.5.2.2.1)"); return 0; }
     if (q != 0 && k == TK_FIXBIN && pl_strict) { w_error("a scale factor for a binary result (G 9.5.2.2.1)"); return 0; }
-    if (q < 0) { w_error("a negative scale factor (G 9.5.2.2.1)"); return 0; }
+    if (q < 0 && (pl_strict || q < -128)) { w_error("a negative scale factor (G 9.5.2.2.1)"); return 0; }
     if (q > p && k == TK_FIXBIN) { w_error("a binary scale factor past the precision is not yet taken"); return 0; }
     *rt = ty_fixed_k(k, p, q);
     return 1;
@@ -781,6 +781,7 @@ static Val builtin(Ast *e, int *done) {
         if (ty_float(a[0].t) || ty_float(a[1].t))
             return bif_flt(n[1] == 'O' ? MF_MOD : n[1] == 'A' ? MF_MAX : MF_MIN, flt_common(a[0].t, a[1].t), a[0], &a[1]);
         k = common_k(a[0].t, a[1].t);
+        if (k == TK_FIXBIN) { a[0] = bin_operand(a[0]); a[1] = bin_operand(a[1]); }
         x = ty_conv_fixed(a[0].t, k);
         y = ty_conv_fixed(a[1].t, k);
         r = ty_fixed_k(k, 0, imax(x.q, y.q));
@@ -845,7 +846,8 @@ static Val builtin(Ast *e, int *done) {
              * CEIL its negation's, TRUNC toward zero */
             int v;
             v = a[0].v;
-            if (n[0] == 'F') v = bin(HI_SRA, v, iconst(a[0].t.q));
+            if (a[0].t.q < 0) v = bin(HI_SLL, v, iconst(-a[0].t.q));    /* an integer already */
+            else if (n[0] == 'F') v = bin(HI_SRA, v, iconst(a[0].t.q));
             else if (n[0] == 'C') v = hi_emit(HI_NEG, TY_INT, bin(HI_SRA, hi_emit(HI_NEG, TY_INT, v, -1, 0, NULL), iconst(a[0].t.q)), -1, 0, NULL);
             else v = to_int(a[0]);
             return v_arith(v, r);
@@ -886,6 +888,7 @@ static Val builtin(Ast *e, int *done) {
                               a[0], a[1], r);
         }
         k = common_k(a[0].t, a[1].t);
+        if (k == TK_FIXBIN) { a[0] = bin_operand(a[0]); a[1] = bin_operand(a[1]); }
         if (!bif_pq(e, a, 2, k, ty_conv_fixed(a[0].t, k), &r)) return v_bad();
         if (k == TK_FIXBIN) {
             int op;

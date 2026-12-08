@@ -57,13 +57,25 @@ from about 5.4E-79 to 7.2E+75.  Results are chopped, not rounded, as
 the hardware does it.
 
 `FIXED BINARY(p,q)` with a scale factor is IBM's; the standard has
-FIXED BINARY only for integers.  A negative scale factor, `FIXED
-DECIMAL(7,-2)`, and a scale factor larger than the precision are not
-taken:
+FIXED BINARY only for integers.  So is a negative scale factor, as in
+PL/I (F): `FIXED DECIMAL(5,-2)` holds a multiple of 100, five digits
+of it, so up to 9999900, and converts to characters as its digits, F
+and the scale factor.  An expression with it takes the scale its
+operands give, so adding 1 gives a scale of 0.  `--strict` refuses
+it.
 
-```{.pli .stmts .refuse expect="a negative scale factor"}
-   DECLARE HUNDREDS FIXED DECIMAL(7,-2);
+```{.pli .stmts .compile .run}
+   DECLARE HUNDREDS FIXED DECIMAL(5,-2);
+   HUNDREDS = 1234567;
+   PUT SKIP LIST(HUNDREDS, HUNDREDS + 1);
 ```
+
+```{.output}
+ 12345F+2                   1234501
+```
+
+A scale factor larger than the precision, `FIXED DECIMAL(3,5)`, is
+not taken.
 
 A constant's digits give its base and precision: `12.50` is FIXED
 DECIMAL(4,2), `1.5E-3` FLOAT DECIMAL(2).  A binary constant ends in

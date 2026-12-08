@@ -2313,6 +2313,10 @@ static int s370_alloca_refs(int ra) {
     }
     return n;
 }
+/* a decimal descriptor's scale, p | ((q & 255) << 8): q a signed byte,
+ * negative for FIXED DECIMAL(7,-2) (pli c9e4e9cf) */
+#define S370_DQ(d) ((int)(signed char)(((d) >> 8) & 255))
+
 static int s370_dec_acc(int i) {
     int b, j, k, bi, bj;
     int op, rd, ad, bd, mop, mrd, mad;
@@ -2339,15 +2343,15 @@ static int s370_dec_acc(int i) {
     if (tmp < 0 || h_kind[tmp] != HI_ALLOCA || s370_alloca_refs(tmp) != 2) return 0;
     /* X: the move's target, of the temporary's scale, its precision
      * no more than the temporary's */
-    sc = (rd >> 8) & 255;
-    if (mad != rd || ((mrd >> 8) & 255) != sc || (mrd & 255) < 1 || (mrd & 255) > (rd & 255)) return 0;
+    sc = S370_DQ(rd);
+    if (mad != rd || (S370_DQ(mrd)) != sc || (mrd & 255) < 1 || (mrd & 255) > (rd & 255)) return 0;
     lx = (mrd & 255) / 2 + 1;
     if (ad == mrd && s370_dec_same(bj + 1, lx, bi + 3, lx)) {
         cx = bi + 3; cy = bi + 5; lb = (bd & 255) / 2 + 1;
-        if (((bd >> 8) & 255) != sc) return 0;
+        if ((S370_DQ(bd)) != sc) return 0;
     } else if (op == S370_DOP_ADD && bd == mrd && s370_dec_same(bj + 1, lx, bi + 5, lx)) {
         cx = bi + 5; cy = bi + 3; lb = (ad & 255) / 2 + 1;
-        if ((ad & 255) < 1 || (ad & 255) > 15 || ((ad >> 8) & 255) != sc) return 0;
+        if ((ad & 255) < 1 || (ad & 255) > 15 || (S370_DQ(ad)) != sc) return 0;
     } else return 0;
     if (!s370_dec_apart(cx, lx, cy, lb)) return 0;
     {
@@ -2393,8 +2397,8 @@ static int s370_dec_inline(int i) {
          * the sign turned or cleared, ZAP to the result's length -- which
          * makes a zero positive, as the run time's pack does */
         int sh;
-        pr = rd & 255; qr = (rd >> 8) & 255;
-        pa = ad & 255; qa = (ad >> 8) & 255;
+        pr = rd & 255; qr = S370_DQ(rd);
+        pa = ad & 255; qa = S370_DQ(ad);
         if (pr < 1 || pr > 31 || pa < 1 || pa > 15) return 0;
         sh = qr - qa;
         if (sh > 0 && pa + sh > 30) return 0;
@@ -2429,9 +2433,9 @@ static int s370_dec_inline(int i) {
         s370_scache_clear();
         return 1;
     }
-    pr = rd & 255; qr = (rd >> 8) & 255;
-    pa = ad & 255; qa = (ad >> 8) & 255;
-    pb = bd & 255; qb = (bd >> 8) & 255;
+    pr = rd & 255; qr = S370_DQ(rd);
+    pa = ad & 255; qa = S370_DQ(ad);
+    pb = bd & 255; qb = S370_DQ(bd);
     if (pr < 1 || pr > 31 || pa < 1 || pa > 15 || pb < 1 || pb > 15) return 0;
     lr = pr / 2 + 1; la = pa / 2 + 1; lb = pb / 2 + 1;
     sa = sb = e = 0;
@@ -2519,7 +2523,7 @@ static int s370_dec_inline2(int i, char *nm) {
     base = h_cbase[i];
     if (strcmp(nm, "pli_dec_cmp") == 0) {
         if (h_val[i] != 4 || !s370_dec_const(h_carg[base + 1], &ad) || !s370_dec_const(h_carg[base + 3], &bd)) return 0;
-        pa = ad & 255; qa = (ad >> 8) & 255; pb = bd & 255; qb = (bd >> 8) & 255;
+        pa = ad & 255; qa = S370_DQ(ad); pb = bd & 255; qb = S370_DQ(bd);
         if (pa < 1 || pa > 15 || pb < 1 || pb > 15) return 0;
         la = pa / 2 + 1; lb = pb / 2 + 1;
         q = qa > qb ? qa : qb;
@@ -2548,8 +2552,8 @@ static int s370_dec_inline2(int i, char *nm) {
     }
     if (strcmp(nm, "pli_int2dec") == 0) {
         if (h_val[i] != 3 || !s370_dec_const(h_carg[base + 1], &rd)) return 0;
-        q = (rd >> 8) & 255;
-        if ((rd & 255) < 1 || (rd & 255) > 31 || q > 20) return 0;
+        q = S370_DQ(rd);
+        if ((rd & 255) < 1 || (rd & 255) > 31 || q > 20 || q < -30) return 0;
         s370_load_into(0, h_carg[base + 2]);
         f_reset(); f_s("0,"); f_s(s370_hdr(S370_HDR_DWRK + 8)); asm_ins("CVD", s370_line, 4);
         {   /* the first eight bytes of the 16-byte field zero: CVD gave the last eight */
@@ -2557,7 +2561,9 @@ static int s370_dec_inline2(int i, char *nm) {
             strcpy(z, s370_hdr(S370_HDR_DWRK));
             f_reset(); f_s(z); f_s("(8),"); f_s(z); asm_ins("XC", s370_line, 6);
         }
-        if (q > 0) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(q); f_s(",0"); asm_ins("SRP", s370_line, 6); }
+        /* a negative scale: shifted right, the units cut, as the run
+         * time's pack cuts them */
+        if (q != 0) { f_reset(); s370_dec_w(0, 16); f_c(','); f_n(q > 0 ? q : 64 + q); f_s(",0"); asm_ins("SRP", s370_line, 6); }
         s370_dec_bind(0, base, 1, (rd & 255) / 2 + 1);
         f_reset(); s370_dec_f(0, (rd & 255) / 2 + 1); f_c(','); s370_dec_w(0, 16); asm_ins("ZAP", s370_line, 6);
         s370_scache_clear();
@@ -2565,12 +2571,12 @@ static int s370_dec_inline2(int i, char *nm) {
     }
     if (strcmp(nm, "pli_dec2int") == 0) {
         if (h_val[i] != 2 || !s370_dec_const(h_carg[base + 1], &ad)) return 0;
-        pa = ad & 255; qa = (ad >> 8) & 255;
+        pa = ad & 255; qa = S370_DQ(ad);
         if (pa < 1 || pa > 15 || pa - qa > 9) return 0;
         la = pa / 2 + 1;
         s370_dec_bind(1, base, 14, la);
         f_reset(); s370_dec_w(8, 8); f_c(','); s370_dec_f(1, la); asm_ins("ZAP", s370_line, 6);
-        if (qa > 0) { f_reset(); s370_dec_w(8, 8); f_c(','); f_n(64 - qa); f_s(",0"); asm_ins("SRP", s370_line, 6); }
+        if (qa != 0) { f_reset(); s370_dec_w(8, 8); f_c(','); f_n(qa > 0 ? 64 - qa : -qa); f_s(",0"); asm_ins("SRP", s370_line, 6); }
         /* RX: the field's address alone -- "(8)" there would be an index register */
         f_reset(); f_s("15,"); f_s(s370_hdr(S370_HDR_DWRK + 16)); asm_ins("CVB", s370_line, 4);
         s370_scache_clear();

@@ -77,9 +77,21 @@ static PTy ty_char(int n, int var) { PTy t; memset(&t, 0, sizeof(t)); t.k = TK_C
 static int ty_arith(PTy t) { return t.k >= TK_FIXBIN && t.k <= TK_FLTDEC; }
 static int ty_fixed(PTy t) { return t.k == TK_FIXBIN || t.k == TK_FIXDEC; }
 
-/* ceil(p / log2(10)) and ceil(p * log2(10)), exactly enough for p <= 64 */
-static int dig_bin2dec(int p) { return (p * 1000 + 3321) / 3322; }
-static int dig_dec2bin(int p) { return (p * 3322 + 999) / 1000; }
+/* ceil(p / log2(10)) and ceil(p * log2(10)), exactly enough for p <= 64;
+ * a negative scale's by its magnitude, as PL/I (F) converts it
+ * (FIXED DECIMAL(5,-2) to binary is scale -7: a multiple of 128) */
+static int dig_bin2dec(int p) { return p < 0 ? -dig_bin2dec(-p) : (p * 1000 + 3321) / 3322; }
+static int dig_dec2bin(int p) { return p < 0 ? -dig_dec2bin(-p) : (p * 3322 + 999) / 1000; }
+
+/* the characters of a fixed value converted (G 9.6.1.5 Case 1.1):
+ * p + 3, and for a negative scale (IBM's) the scale factor's too,
+ * "12345F+2" */
+static int fix_width(int p, int q) {
+    int k;
+    if (q >= 0) return p + 3;
+    for (k = 1; q <= -10; q = q / 10) k = k + 1;
+    return p + 3 + k;
+}
 
 /* The converted precision (G 9.2.3.2, Figure 14), fixed to fixed. */
 static PTy ty_conv_fixed(PTy t, int tk) {
@@ -94,11 +106,15 @@ static PTy ty_conv_fixed(PTy t, int tk) {
         p = p < N_FIXDEC ? p : N_FIXDEC;
         return ty_fixdec(p, q < p ? q : p);
     }
-    /* decimal to binary: the scale must come out 0 (G 9.2.3.2) */
+    /* decimal to binary: the scale must come out 0 (G 9.2.3.2); a
+     * negative one (IBM's) is ceil(q * 3.32) by its magnitude */
     {
         int p;
+        PTy r;
         p = dig_dec2bin(t.p) + 1;
-        return ty_fixbin(p < N_FIXBIN ? p : N_FIXBIN);
+        r = ty_fixbin(p < N_FIXBIN ? p : N_FIXBIN);
+        if (t.q < 0) r.q = dig_dec2bin(t.q);
+        return r;
     }
 }
 
@@ -559,8 +575,10 @@ static void sym_type(Sym *s, Attr *a, int line) {
             pl_error_at(line, m);
             a->p = 15;
         }
-        if (a->q < 0) {
-            sprintf(m, "%s: a negative scale factor is not Subset G (G App. D.5.1)", s->name);
+        if (a->q < 0 && (pl_strict || a->q < -128)) {
+            /* IBM's -128 to -1 (GC28-8201-4 Section F): the value a
+             * multiple of 10**-q, p digits of it held */
+            sprintf(m, a->q < -128 ? "%s: a scale factor below -128" : "%s: a negative scale factor is not Subset G (G App. D.5.1)", s->name);
             pl_error_at(line, m);
             a->q = 0;
         }
@@ -584,7 +602,7 @@ static void sym_type(Sym *s, Attr *a, int line) {
         a->p = 31;
     }
     /* IBM's FIXED BINARY(p,q): the word holds the value times 2**q */
-    if (a->q < 0 || a->q > a->p) {
+    if (a->q < -128 || a->q > a->p) {
         sprintf(m, "%s: a binary scale factor outside 0 to the precision is not yet taken", s->name);
         pl_error_at(line, m);
         a->q = 0;

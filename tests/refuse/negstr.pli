@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: a negative scale factor is not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A FIXED DEC(5,-2);
+ END R;

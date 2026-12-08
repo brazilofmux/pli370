@@ -334,6 +334,7 @@ rep('''    dec_unpack(&x, a, ad);
     v = 0;
     for (i = x.n - 1; i >= 0; i--) v = v * 10 + x.d[i];
     for (i = 0; i < x.q; i++) v = v / 10;
+    for (i = x.q; i < 0; i++) v = v * 10;
     return x.neg ? -v : v;''', '''    dec_unpack(&x, a, ad);
     (void)v; (void)i;
     return pli_dec_hfp(x.d, x.n, x.neg, -x.q);''')
@@ -342,8 +343,8 @@ rep('''        v = 0;
         for (k = 0; k < x.q; k++) v = v / 10;
         return x.neg ? -v : v;''', '''        (void)v; (void)k;
         return pli_dec_hfp(x.d, x.n, x.neg, -x.q);''')
-rep('''    snprintf(b, sizeof(b), "%.*f", q + 1, x < 0 ? -x : x);''',
-    '''    f77_fmt_f(x < 0 ? -x : x, q + 1, pli_fbuf);
+rep('''    snprintf(b, sizeof(b), "%.*f", q < 0 ? 1 : q + 1, x < 0 ? -x : x);''',
+    '''    f77_fmt_f(x < 0 ? -x : x, q < 0 ? 1 : q + 1, pli_fbuf);
     if (strlen(pli_fbuf) >= sizeof(b)) memmove(pli_fbuf, pli_fbuf + strlen(pli_fbuf) - (sizeof(b) - 1), sizeof(b));
     strcpy(b, pli_fbuf);''')
 rep('''    snprintf(t, sizeof(t), "%.20e", x < 0 ? -x : x);''',

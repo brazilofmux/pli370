@@ -106,7 +106,11 @@ struct pli_file pli_sysprint = {''')
 # after a carriage return; an empty line a pagemark ends is not
 # written, the printer going past it.  Another stream file's lines are
 # its records; an empty one is written as one blank, since libc370
-# writes no empty record.
+# writes no empty record.  An empty PRINT line is its control byte and
+# one blank, as PL/I (F) writes none with no data: JES2 keeps a record
+# of the control byte alone with a data length of 0, and REVOUT, a
+# spool viewer, lost its place at one and showed what followed as
+# garbage (issue #4; SDSF and the printer took it).
 rep("""    char cond[8];   /* &cond[k]: the I/O condition k of this file */
     struct pli_file *next;
 };""", """    char cond[8];   /* &cond[k]: the I/O condition k of this file */
@@ -121,32 +125,10 @@ rep("""static void put_char(struct pli_file *f, int c) {""", """static void pli_
     o = (FILE *)f->fp;
     if (!o) { f->recn = 0; return; }
     if (f->print) putc(f->reccc ? f->reccc : '1', o);
-    else if (f->recn == 0) putc(' ', o);
+    if (f->recn == 0) putc(' ', o);
     if (f->recn > 0) fwrite(f->rec, 1, (size_t)f->recn, o);
     putc('\\n', o);
     f->recn = 0;
-}
-
-/* pli370: a PRINT file's records each a block of their own, as PL/I
- * (F) writes SYSPRINT.  libc370 blocks a VB file's records itself
- * (__awrite), which JES2 prints rightly but which a spool viewer
- * reading SYSOUT (REVOUT) showed as garbage (issue #4); flushing does
- * not end a block.  So a file opened variable-length and blocked is
- * opened again on its DD as unblocked, recfm= in a "DD:" mode taking
- * precedence over the DD (libc370 #554); LRECL and BLKSIZE stay the
- * DD's, and any other RECFM is left as it is. */
-static FILE *unblock_print(FILE *o) {
-    char dd[16];
-    int asa;
-    if (!o || (o->recfm & _FILE_RECFM_TYPE) != _FILE_RECFM_V || !(o->recfm & _FILE_RECFM_B) || !o->ddname[0])
-        return o;
-    asa = (o->recfm & _FILE_RECFM_A) != 0;
-    strcpy(dd, "DD:");
-    strncat(dd, o->ddname, 8);
-    fclose(o);
-    o = fopen(dd, asa ? "w,recfm=va" : "w,recfm=v");
-    if (!o) o = fopen(dd, "w");
-    return o;
 }
 
 /* a byte or a mark of the stream, to the record being made */
@@ -163,24 +145,6 @@ static void pli_rec_flush(struct pli_file *f) {
 }
 
 static void put_char(struct pli_file *f, int c) {""")
-rep("""    if (f == &pli_sysprint && !title) f->fp = stdout;
-    else if (f == &pli_sysin && !title) f->fp = stdin;
-    else {
-        if (n == 0) return 0;
-        f->fp = open_dataset(t, a);
-        if (!f->fp) return 0;
-    }""", """    if (f == &pli_sysprint && !title) {
-        static int unblocked;   /* pli370: once, stdout kept after */
-        if (!unblocked) { unblocked = 1; stdout = unblock_print(stdout); }
-        f->fp = stdout;
-    } else if (f == &pli_sysin && !title) f->fp = stdin;
-    else {
-        if (n == 0) return 0;
-        f->fp = open_dataset(t, a);
-        if (!f->fp) return 0;
-        if ((a & F_PRINT) && !(a & F_RECORD)) f->fp = unblock_print((FILE *)f->fp);
-        if (!f->fp) return 0;
-    }""")
 rep("""    putc(c, (FILE *)f->fp);
 }""", """    pli_rec_put(f, c);
 }""")

@@ -11,8 +11,10 @@ programs do.  It is written for someone who already knows PL/I, most
 likely IBM's PL/I (F), the compiler that came with OS/360 and that
 TK4- and TK5 still carry.  It is not a tutorial.
 
-**PLI370 is alpha.**  It is not feature complete, and this manual is
-not complete either.  It grows with the compiler, and where the two
+**PLI370 is alpha.**  It takes nearly all of PL/I (F)'s language; what
+it still lacks, multitasking above all, is listed in section 1.6.  But
+it is young, and it is real programs, not its own tests, that will
+find its bugs.  This manual grows with the compiler, and where the two
 disagree, the compiler is the one to report.
 
 ## Three languages {-}

@@ -29,9 +29,13 @@ development reaches an end point and use, not its own tests, is what
 turns up the bugs, take it as alpha.  Reports of what breaks are the
 most useful thing a user can send.
 
-**Last released 2026-12-07.1** (`CHANGES.md`): the compiler and its run time
+**Last released 2026-12-08** (`CHANGES.md`): the compiler and its run time
 for MVS 3.8j, on tape and as XMITs, with PLICLG and PLICC, and a
-language reference manual; structures laid out as PL/I (F) lays them
+language reference manual.  Of PL/I (F)'s language only multitasking
+(`CALL ... TASK`, PRIORITY) and the built-ins ONLOC and ONCOUNT are
+refused: COMPLEX, CHECK, the sort interface, DISPLAY, EVENT on record
+I/O, EXCLUSIVE files, dumps and checkpoints, and all of F's pictures
+are taken.  Also: structures laid out as PL/I (F) lays them
 out, F's built-ins and array expressions, built-ins of arrays and
 structures assigned by shape; IBM's return
 codes, PL/I (F)'s options from PARM, and F's listing on SYSPRINT, with

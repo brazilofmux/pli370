@@ -272,7 +272,7 @@ changes before PLI370 compiles it.
 
 | PL/I (F) | In PLI370 |
 |---|---|
-| Multitasking: `CALL ... TASK`, PRIORITY | refused (EVENT, WAIT and DELAY are taken) |
+| Multitasking: `CALL` with TASK, EVENT or PRIORITY; the TASK attribute; the PRIORITY built-in | refused by name, and not planned: one program in the CBT tape's 908 attaches a task (EVENT, WAIT and DELAY are taken) |
 | The built-ins ONLOC, ONCOUNT and PRIORITY | refused by name: declare an ENTRY if the name is a procedure of yours |
 
 For example:

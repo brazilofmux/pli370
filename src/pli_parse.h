@@ -1333,6 +1333,12 @@ static void p_attrs(Attr *a) {
             adv();
         }
         else if (is_kw("CONDITION") || is_kw("COND")) { adv(); a->has |= AT_CONDITION; }
+        else if (is_kw("TASK")) {
+            /* IBM's task variable (GC28-8201-4 Chapter 15): not done,
+               as CALL ... TASK is not */
+            p_error("the TASK attribute is IBM's multitasking, not supported");
+            adv();
+        }
         else if (is_kw("EVENT")) {
             /* IBM's EVENT: on MVS an ECB, a word WAIT waits on
              * (beyond G; the user's ruling, 2026-12-05: declared on
@@ -2598,7 +2604,13 @@ static Ast *p_stmt1(void) {
         adv();
         s = new_ast(S_CALL, line);
         if (tk() == T_ID) s->x = p_ref(); else p_error("expected a procedure name");
-        if (!expect(T_SEMI, ";")) skip_stmt();
+        /* IBM's multitasking (GC28-8201-4 Chapter 15): a CALL that
+           attaches a task.  Not done, by ruling: one program in the
+           CBT tape's 908 attaches one, none of Rosetta's 508. */
+        if (tk() != T_SEMI && (is_kw("TASK") || is_kw("EVENT") || is_kw("PRIORITY"))) {
+            p_error("CALL with TASK, EVENT or PRIORITY attaches a task -- IBM's multitasking, not supported");
+            skip_stmt();
+        } else if (!expect(T_SEMI, ";")) skip_stmt();
     } else if (is_kw("RETURN")) {
         adv();
         s = new_ast(S_RETURN, line);

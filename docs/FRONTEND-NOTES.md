@@ -416,3 +416,8 @@ held only when the delay crossed a second: it failed once in the CLG
 run.  PLIRT now reads the TOD clock once (__getclk), takes the seconds
 from it as time() does (__todsec), and the thousandths from the
 microseconds past them, in a double; delay measures 318 and 320 ms.
+
+`8424f8f1` (2026-12-09): IBM's tasks will not be built, the user's
+ruling; `CALL ... TASK` (or EVENT, PRIORITY) and the TASK attribute
+are refused by name.  Only the parser changed: every test program's
+assembler is as it was, so nothing was run on MVS for it.

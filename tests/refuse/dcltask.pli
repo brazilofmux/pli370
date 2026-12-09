@@ -1,0 +1,5 @@
+ /* EXPECT: the TASK attribute is IBM's multitasking */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL T1 TASK;
+    PUT SKIP LIST('R');
+ END R;

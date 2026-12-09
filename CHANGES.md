@@ -6,6 +6,60 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file and the license in
 `pli370-mvs.zip`.
 
+## 2026-12-08
+
+Most of what PL/I (F) had that PLI370 did not: COMPLEX data, CHECK,
+the sort interface, DISPLAY, EVENT on record I/O, EXCLUSIVE files,
+dumps and checkpoints, and the rest of F's pictures.  Of F's language
+only multitasking (`CALL ... TASK`, PRIORITY) and the built-ins ONLOC
+and ONCOUNT are still refused.  The run time (PLIRT) changed:
+reinstall it with the compiler.
+
+- **A PRINT file's empty line (#4).**  A line with no characters was
+  written as its control byte alone, which some readers of the data
+  set took apart; it is the byte and one blank, as F writes it.
+- **COMPLEX data:** FIXED and FLOAT, BINARY and DECIMAL; imaginary
+  constants, `1.5 + 2I`; the arithmetic, `**`, `=` and `^=`; REAL,
+  IMAG, CONJG and COMPLEX, as pseudo-variables too, and ABS; the
+  mathematical built-ins SQRT to ATANH of a complex value; the
+  arithmetic built-ins part by part; PUT and GET, the **C format
+  item**, COMPLEX pictures and STATIC INITIAL.
+- **CHECK:** the CHECK and NOCHECK prefixes on a PROCEDURE or BEGIN,
+  ON, SIGNAL and REVERT CHECK(name), and the standard action,
+  data-directed on SYSPRINT, as F prints it.
+- **The sort interface,** F's IHESRTA to IHESRTD and the later
+  PLISRTA to PLISRTD, with E15 and E35 exits written in PL/I.  PLIRT
+  sorts in storage, so no SORTLIB or SORTWK data sets are needed.
+- **DISPLAY** to the operator, a WTO, and **DISPLAY ... REPLY**, a
+  WTOR; **LOCATE** and **READ ... IGNORE(n)**.
+- **EVENT** on READ, WRITE, REWRITE, DELETE and DISPLAY;
+  **COMPLETION** and **STATUS**, as pseudo-variables too; event
+  assignment; the BUFFERED and UNBUFFERED attributes.  **EXCLUSIVE**
+  files, **READ ... NOLOCK** and **UNLOCK**.  **DELAY(n)**, by
+  STIMER.
+- **Dumps and checkpoints:** IHEDUMC/J/P/T and PLIDUMP write what the
+  run time knows (the ON-units established, the files open) on the
+  PL1DUMP or PLIDUMP DD; IHECKPS and PLICKPT return F's codes for a
+  checkpoint not taken; IHEREST ends the program.
+- **Pictures:** F's floating-point and character pictures, the
+  overpunched T, I and R and the zero-blanking Y, and the scaling
+  factor F(n).  **Scale factors** below zero, FIXED DECIMAL(7,-2), and
+  past the precision, FIXED DECIMAL(3,5).
+- **Declarations:** structure members whose bounds and lengths are
+  expressions (a reporter's programs, 2026-12-08), iSUB defining and
+  correspondence defining, LIKE without a level number, UNSPEC of a
+  `CHARACTER(*)` or `BIT(*)` parameter.  `*PROCESS` cards continued.
+- **PUT LIST of a pictured array element or structure member** printed
+  its numeric value, `$07` as 7; it prints the picture's characters.
+- A whole-array GET into a COMPLEX FIXED DECIMAL array stopped the
+  compiler ("not a static address"): a back-end fix.
+- **TIME and DATETIME have their thousandths** on MVS, from the TOD
+  clock; they were always 000.
+
+`--strict` refuses all of these that Subset G does not have.  The
+manual covers each, and its first chapter now lists what is taken but
+works differently in a program that is one task.
+
 ## 2026-12-07.1
 
 More of PL/I (F)'s array and structure assignment, the same day,

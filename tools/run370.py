@@ -138,15 +138,18 @@ def run_deck(deck, out):
         if size == last: still += 1
         else: still = 0; last = size
         if still >= 3:
+            # this job's own END JOB trailer first, then the last job
+            # head before it: the head is JES2's banner, the same for
+            # every job, and another job (TK5 is shared) may have printed
+            # after this one
             prt = open(PRT, 'rb').read()
-            start = prt.rfind(head)
-            if start >= 0:
-                tail = prt[start:]
-                ends = [mm.end() for mm in trailer.finditer(tail)]
-                if ends:
-                    e = ends[-1]
-                    nl = tail.find(b'\n', e)
-                    open(out, 'wb').write(tail[:nl + 1 if nl >= 0 else len(tail)])
+            ends = [mm.end() for mm in trailer.finditer(prt)]
+            if ends:
+                e = ends[-1]
+                start = prt.rfind(head, 0, e)
+                if start >= 0:
+                    nl = prt.find(b'\n', e)
+                    open(out, 'wb').write(prt[start:nl + 1 if nl >= 0 else len(prt)])
                     return
         time.sleep(2)
     sys.exit('run370.py: the job\'s output did not finish printing')

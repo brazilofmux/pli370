@@ -1,0 +1,41 @@
+ (CHECK(S, KF, L2, K, T, V)): CHECK2: PROC OPTIONS(MAIN);
+   /* CHECK's scope: a contained procedure is in it, NOCHECK(name)
+      takes a name out of it, a BEGIN's own prefix adds one; ON
+      CHECK(S) for a structure is for each member; SIGNAL CHECK of a
+      label; GET DATA in the order the names are read; a data list's
+      repetitive specification once, after the statement. */
+   DCL 1 S, 2 X FIXED BIN(15) INIT(0), 2 Y CHAR(2) INIT('');
+   DCL T(2) FIXED BIN(15) INIT(0, 0), (K, V, W) FIXED BIN(15);
+   DCL FIVE FIXED BIN(15) INIT(5);
+   S = 0;
+   PUT SKIP LIST('A');
+   CALL KF(K, FIVE);
+   PUT SKIP LIST('B');
+   CALL Q;
+   PUT SKIP LIST('C');
+ (NOCHECK(K)): BEGIN;
+     K = 7;
+     S.X = 8;
+   END;
+   PUT SKIP LIST('D');
+   ON CHECK(S) PUT SKIP LIST('ON S');
+   S.Y = 'Q';
+   SIGNAL CHECK(L2);
+   GET DATA(K, V, W);
+   GET SKIP LIST((T(V) DO V = 1 TO 2));
+ L2: DO W = 1 TO 2;
+     PUT SKIP LIST('W', W);
+   END;
+ (CHECK(W)): BEGIN;
+     W = 3;
+   END;
+   PUT SKIP LIST('E');
+ KF: PROC(R, N);
+   DCL (R, N) FIXED BIN(15);
+   R = N * 2 + 1;
+ END KF;
+ Q: PROC;
+   K = 4;
+   T(1) = 1;
+ END Q;
+ END CHECK2;

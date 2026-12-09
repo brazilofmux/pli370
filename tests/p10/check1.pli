@@ -1,0 +1,33 @@
+ (CHECK(A, B, L1, S, C, P, I)): CHECK1: PROC OPTIONS(MAIN);
+   /* CHECK (PL/I (F)'s, GC28-8201-4 Section H): a variable after each
+      statement that changes it -- assignment, a pseudo-variable's,
+      GET, PUT STRING, an argument by reference -- an array whole, a
+      structure by its members; a DO's control variable at each value;
+      a label before its statement, an entry before its call; ON,
+      SIGNAL and REVERT CHECK(name).  The standard action prints on
+      SYSPRINT, data-directed, a blank line before. */
+   DCL A FIXED BIN(15), C CHAR(5);
+   DCL B(3) FIXED DEC(5,1) INIT((3)0);
+   DCL 1 S, 2 X FIXED BIN(15) INIT(0), 2 Y CHAR(2) INIT('');
+   DCL I FIXED BIN(15);
+   PUT SKIP LIST('START');
+   A = 1;
+   B(2) = 2.5;
+   B = 7;
+   DO I = 1 TO 2; PUT SKIP LIST('IN DO'); END;
+   C = 'HI';
+   S.X = 3; S.Y = 'AB';
+   PUT SKIP LIST('BEFORE L1');
+ L1: A = A + 1;
+   CALL P(A);
+   GET LIST(A, C);
+   SUBSTR(C, 2, 1) = 'Z';
+   PUT STRING(C) EDIT('XY')(A);
+   ON CHECK(A) PUT SKIP LIST('ONCHECK A', A);
+   A = 9;
+   SIGNAL CHECK(C);
+   REVERT CHECK(A);
+   A = 10;
+   PUT SKIP LIST('END');
+ P: PROC(Z); DCL Z FIXED BIN(15); Z = Z * 2; END P;
+ END CHECK1;

@@ -187,6 +187,7 @@ typedef struct Sym Sym;
 struct Sym {
     char *name;
     int   kind;
+    int   chkid;         /* CHECK: its condition's word, a string pool index + 1; 0 none yet */
     int   line;
     PTy   ty;
     int   sc;            /* SC_AUTO, SC_STATIC, SC_PARAM */
@@ -310,6 +311,7 @@ struct Blk {
     int   haskids;       /* ... and whether it has internal procedures */
     int   has_on;        /* it executes ON (G 6.5.2.1): an activation serial */
     int   cpon, cpoff;   /* its condition prefix (bits 1<<C_*) */
+    Ast  *chk, *nochk;   /* its CHECK and NOCHECK prefixes' names */
     int   onslot;        /* lowering: the frame slot of its serial, or -1 */
     Blk  *allnext;       /* every block, made in order */
     Dft  *dft;           /* its DEFAULT statements' rules, in order */
@@ -1215,6 +1217,8 @@ static Blk *blk_make(Ast *node, Blk *up) {
     b->proc = node->k == S_PROC ? node : node->k == S_PACKAGE ? NULL : up->proc;
     b->cpon = node->cpon;
     b->cpoff = node->cpoff;
+    b->chk = node->chk;
+    b->nochk = node->nochk;
     b->onslot = -1;
     node->blk = b;
     b->dfttail = &b->dft;

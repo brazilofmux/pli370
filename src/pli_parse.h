@@ -105,6 +105,8 @@
 #define C_SUBSCRIPTRANGE 12
 #define C_STRINGRANGE 13
 #define C_STRINGSIZE 14
+#define C_CHECK 15       /* CHECK(name): a condition node's op; x the name */
+#define CHK_ALL 16       /* the cpoff bit of NOCHECK with no names */
 /* expressions */
 #define E_NUM     20   /* s: the constant's text */
 #define E_STR     21   /* s, len */
@@ -150,7 +152,10 @@ struct Ast {
     int   flags;         /* PROCEDURE: F_*; PUT: PAGE; SKIP given */
     Blk  *blk;           /* PROCEDURE, BEGIN: the block, from sema */
     int   cpon, cpoff;   /* PROCEDURE, BEGIN: the computational conditions its
-                          * prefix enables and disables, bit 1<<C_* */
+                          * prefix enables and disables, bit 1<<C_*; cpoff's
+                          * CHK_ALL a NOCHECK with no names */
+    Ast  *chk, *nochk;   /* PROCEDURE, BEGIN: the names of its CHECK and
+                          * NOCHECK prefixes (PL/I (F)'s), E_REFs */
     Dft  *dft;           /* DEFAULT: its rules */
     int   eidx;          /* ENTRY: its number in its procedure, 1 on;
                           * PROCEDURE: how many ENTRY statements it has */
@@ -2128,12 +2133,39 @@ static char *cond_full[] = { "", "CONVERSION", "FIXEDOVERFLOW", "OVERFLOW", "SIZ
                              "ZERODIVIDE", "AREA", "ERROR", "FINISH", "STORAGE", "CONDITION",
                              "SUBSCRIPTRANGE", "STRINGRANGE", "STRINGSIZE" };
 
+static Ast *p_checknames(Ast *list);
+
 /* a condition name (G CH84): its E_REF, op its code */
 static Ast *p_condname(void) {
     Ast *c;
     int k;
     if (tk() != T_ID) { p_error("expected a condition name"); return NULL; }
     c = new_ast(E_REF, tline());
+    if (is_kw("CHECK")) {
+        /* CHECK(name, ...) (PL/I (F)'s): one condition node a name */
+        Ast *names;
+        Ast *n;
+        Ast *first;
+        Ast *last;
+        p_beyond("CHECK is not Subset G (G App. D.2.3)");
+        adv();
+        names = p_checknames(NULL);
+        first = last = NULL;
+        for (n = names; n; ) {
+            Ast *nx;
+            Ast *cn;
+            nx = n->next;
+            n->next = NULL;
+            cn = new_ast(E_REF, n->line);
+            cn->op = C_CHECK;
+            cn->s = "CHECK";
+            cn->x = n;
+            if (last) last->next = cn; else first = cn;
+            last = cn;
+            n = nx;
+        }
+        return first;
+    }
     k = prefix_cond(tk_s[tp]);
     if (!k) {
         if (is_kw("AREA")) k = C_AREA;
@@ -2186,17 +2218,52 @@ static Ast *p_condlist(void) {
         Ast *c;
         c = p_condname();
         if (c) { if (last) last->next = c; else first = c; last = c; }
+        while (last && last->next) last = last->next;     /* CHECK(A, B): a node each */
         if (!accept(T_COMMA)) return first;
     }
 }
 
 /* a condition prefix list, (c, NOc, ...): (G CH19-CH22) */
-static void p_prefix(int *on, int *off) {
+/* a CHECK or NOCHECK prefix's names (GC28-8201-4 Section H): element,
+ * array, structure, label and entry names, qualified as may be */
+static int pl_has_check;    /* the program names CHECK somewhere */
+
+static Ast *p_checknames(Ast *list) {
+    Ast *last;
+    pl_has_check = 1;
+    for (last = list; last && last->next; last = last->next) ;
+    expect(T_LP, "( and CHECK's names");
+    for (;;) {
+        Ast *r;
+        if (tk() != T_ID) { p_error("CHECK names a variable, a label or an entry"); break; }
+        r = p_ref();
+        if (r->hasargs) p_error("a CHECK name is not subscripted");
+        if (last) last->next = r; else list = r;
+        last = r;
+        if (!accept(T_COMMA)) break;
+    }
+    expect(T_RP, ")");
+    return list;
+}
+
+static void p_prefix(int *on, int *off, Ast **chk, Ast **nochk) {
     adv();
     for (;;) {
         int k;
         int no;
         if (tk() != T_ID) { p_error("expected a condition in the prefix"); break; }
+        if (!strcmp(tk_s[tp], "CHECK") || !strcmp(tk_s[tp], "NOCHECK")) {
+            no = tk_s[tp][0] == 'N';
+            p_beyond("CHECK is not Subset G (G App. D.2.3)");
+            adv();
+            if (tk() == T_LP) {
+                if (no) *nochk = p_checknames(*nochk);
+                else *chk = p_checknames(*chk);
+            } else p_error(no ? "NOCHECK takes the names it disables, NOCHECK(A, B) (GC28-8201-4: IEM0244I)"
+                              : "CHECK takes the names it checks, CHECK(A, B)");
+            if (!accept(T_COMMA)) break;
+            continue;
+        }
         no = 0;
         k = prefix_cond(tk_s[tp]);
         if (!k && tk_s[tp][0] == 'N' && tk_s[tp][1] == 'O') { k = prefix_cond(tk_s[tp] + 2); no = 1; }
@@ -2275,6 +2342,8 @@ static Ast *p_stmt1(void) {
     int nlbl;
     int line;
     int cpon;
+    Ast *cpchk;
+    Ast *cpnochk;
     int cpoff;
     int endok;
 
@@ -2284,6 +2353,7 @@ static Ast *p_stmt1(void) {
     lbl = NULL;
     nlbl = 0;
     cpon = cpoff = 0;
+    cpchk = cpnochk = NULL;
     line = tline();
     /* labels and condition prefixes, in any order (G CH3, CH16) */
     for (;;) {
@@ -2329,7 +2399,7 @@ static Ast *p_stmt1(void) {
             continue;
         }
         if (tk() == T_LP && tk_at(match_paren(tp)) == T_COLON) {
-            p_prefix(&cpon, &cpoff);
+            p_prefix(&cpon, &cpoff, &cpchk, &cpnochk);
             continue;
         }
         break;
@@ -2337,6 +2407,11 @@ static Ast *p_stmt1(void) {
     if (nlbl > 1 && pl_strict) pl_error_at(line, "a statement has one label in Subset G (G App. D.1.1)");
     else if (nlbl > 1 && (is_kw2("PROCEDURE", "PROC") || is_kw("PACKAGE") || (is_kw("ENTRY") && tk_at(tp + 1) != T_EQ)))
         pl_error_at(line, "several names of one PROCEDURE, ENTRY or PACKAGE are not yet taken");
+    if ((cpchk || cpnochk || (cpoff & (1 << CHK_ALL))) && !is_kw2("PROCEDURE", "PROC") && !is_kw("BEGIN")) {
+        pl_error_at(line, "a CHECK or NOCHECK prefix is on a PROCEDURE or BEGIN statement (GC28-8201-4 Section H)");
+        cpchk = cpnochk = NULL;
+        cpoff &= ~(1 << CHK_ALL);
+    }
     if ((cpon | cpoff) && !is_kw2("PROCEDURE", "PROC") && !is_kw("BEGIN") && !is_kw("PACKAGE")) {
         /* IBM's prefix on any statement, beyond G: it holds for that
          * statement alone (w_stmt) */
@@ -2406,6 +2481,7 @@ static Ast *p_stmt1(void) {
         adv();
         s = p_proc(line, lbl, nlbl);
         s->cpon = cpon; s->cpoff = cpoff;
+        s->chk = cpchk; s->nochk = cpnochk;
     } else if (is_kw("PACKAGE")) {
         /* PACKAGE EXPORTS(names | *) [OPTIONS(...)]; (G CH56-CH58) */
         adv();
@@ -2443,6 +2519,7 @@ static Ast *p_stmt1(void) {
         s = new_ast(S_BEGIN, line);
         s->lbl = lbl; s->nlbl = nlbl;
         s->cpon = cpon; s->cpoff = cpoff;
+        s->chk = cpchk; s->nochk = cpnochk;
         s->body = p_body(s);
         return s;
     } else if (is_kw("DO")) {

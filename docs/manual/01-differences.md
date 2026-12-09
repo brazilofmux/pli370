@@ -274,7 +274,6 @@ program that uses them needs changes before PLI370 compiles it.
 | COMPLEX data | refused |
 | Multitasking: `CALL ... TASK`, PRIORITY, DELAY | refused (EVENT and WAIT are taken) |
 | Record I/O with EVENT; EXCLUSIVE files, UNLOCK, NOLOCK | refused |
-| The CHECK condition and prefix | refused |
 | The C format item | refused |
 | The built-ins ONLOC, ONCOUNT, COMPLETION, STATUS, PRIORITY, REAL, IMAG and CONJG | refused by name: declare an ENTRY if the name is a procedure of yours |
 

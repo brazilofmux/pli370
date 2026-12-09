@@ -1,0 +1,5 @@
+ /* EXPECT: a CHECK or NOCHECK prefix is on a PROCEDURE or BEGIN */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL A FIXED BIN(15);
+    (CHECK(A)): A = 1;
+ END R;

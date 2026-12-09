@@ -1,0 +1,8 @@
+ /* EXPECT: in a CHECK prefix, is a parameter, DEFINED or BASED */
+ R: PROCEDURE OPTIONS(MAIN);
+    CALL P(1);
+ (CHECK(X)): P: PROC(X);
+    DCL X FIXED BIN(15);
+    X = 2;
+ END P;
+ END R;

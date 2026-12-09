@@ -1,0 +1,5 @@
+ /* STRICT EXPECT: CHECK is not Subset G */
+ (CHECK(A)): R: PROCEDURE OPTIONS(MAIN);
+    DCL A FIXED BIN(15);
+    A = 1;
+ END R;

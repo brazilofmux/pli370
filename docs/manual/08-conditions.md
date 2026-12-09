@@ -30,6 +30,7 @@ lists the conditions, how they are enabled, and how ON-units behave.
 | NAME(f) | | GET DATA reads a name not in its list | 10 |
 | CONDITION(name) | | SIGNAL CONDITION(name) | 500 |
 | ERROR | | another condition's system action, or a program error | 9, 3 |
+| CHECK(name) | | a name in a CHECK prefix is changed or reached (see below) | 510, 511 |
 | FINISH | | the program is ending | 4 |
 
 The ONCODE values are PL/I (F)'s (GC28-8201, Section H).  ZERODIVIDE,
@@ -37,8 +38,54 @@ OVERFLOW and UNDERFLOW come from the hardware's program interrupts,
 as in PL/I (F).  A FIXED BINARY result that exceeds 31 bits wraps
 around without a condition (section 1.3.4).
 
-PL/I (F)'s CHECK condition is not taken, nor the ATTENTION and PENDING
-conditions of later compilers.
+The ATTENTION and PENDING conditions of later compilers are not taken.
+
+### CHECK
+
+A CHECK prefix on a PROCEDURE or BEGIN statement names variables,
+labels and entries to watch in that block, as in PL/I (F); NOCHECK
+with a list turns some of them off again in a block inside it.  CHECK
+is raised for a variable after each statement that changes it
+(assignment, GET, PUT STRING, READ INTO, an argument passed to a
+procedure, and a DO's control variable at each value), for a label
+before its statement runs, and for an entry before each call.  A
+structure is checked member by member, an array as a whole.  The
+standard action prints the name, and a variable's value
+data-directed, on SYSPRINT, a blank line before it.  ON CHECK(name)
+replaces that, and SIGNAL and REVERT CHECK(name) are taken.  ONCODE
+is 511 for a variable, 510 for a label or entry.
+
+```{.pli .compile .run}
+ (CHECK(TOTAL, NEXT)): WATCH: PROCEDURE OPTIONS(MAIN);
+    DECLARE TOTAL FIXED BINARY(15) INITIAL(0), I FIXED BINARY(15);
+    PUT SKIP LIST('START');
+    DO I = 1 TO 3;
+       TOTAL = TOTAL + I;
+    END;
+    ON CHECK(TOTAL) PUT SKIP LIST('TOTAL IS NOW', TOTAL);
+    TOTAL = 0;
+ NEXT: PUT SKIP LIST('DONE');
+ END WATCH;
+```
+
+```{.output}
+START
+
+TOTAL=        1;
+
+TOTAL=        3;
+
+TOTAL=        6;
+
+TOTAL IS NOW                    0
+
+NEXT
+
+DONE
+```
+
+A parameter, or a DEFINED or BASED variable, cannot be named in a CHECK
+prefix.
 
 ## Enabling and disabling
 

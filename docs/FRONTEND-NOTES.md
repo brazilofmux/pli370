@@ -378,3 +378,10 @@ it.  `dumps` gives on MVS what it gives here.  The checkpoint stays as
 libpli has it, F's code with no checkpoint DD, rather than MVS's
 CHKPT: with a SYSCHK DD, TK5 stops for the operator (IEC254D,
 IEC255D).
+
+CHECK came at `20e6b37d`.  Each checked name's condition is the
+address of a string interned once ("\001CHECK n"), so ON, SIGNAL and
+REVERT CHECK use pli_on and pli_revert as they are, and the back end
+needs nothing new; PLIRT's six new entries are only names
+(PLICHECK, PLICHKNO, PLICHKTK, PLICHKNM, PLICHKDA, PLICHKDE).  check1
+and check2 give F's answers on MVS, compiled here and by CLG.

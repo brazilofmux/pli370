@@ -369,6 +369,12 @@ void pli_blk_exit(int serial) __asm__("PLIBEXIT");
 void pli_blk_resume(int serial) __asm__("PLIBRES");
 void pli_on(int cond, void *unit, void *link, int serial, int flags) __asm__("PLION");
 void pli_revert(int cond, int serial) __asm__("PLIREVRT");
+int pli_check(int cond, int oncode, int line) __asm__("PLICHECK");
+void pli_chk_note(int k) __asm__("PLICHKNO");
+int *pli_chk_take(void) __asm__("PLICHKTK");
+void pli_check_name(const char *name, int line) __asm__("PLICHKNM");
+struct pli_file *pli_check_data(int line) __asm__("PLICHKDA");
+void pli_check_data_end(struct pli_file *f) __asm__("PLICHKDE");
 void pli_raise(int cond, int oncode, int line, const char *name, const char *detail) __asm__("PLIRAISE");
 int pli_iocond(struct pli_file *f, int k) __asm__("PLIIOCND");
 char *pli_onfile(int *len) __asm__("PLIONFIL");
@@ -2838,6 +2844,99 @@ static int interrupt(int cond, int oncode, int line, const char *name, const cha
         }
     } else system_action(cond, oncode, line, name, detail);
     return at;
+}
+
+/* CHECK (PL/I (F)'s, GC28-8201-4 Section H): raised for a name, cond
+ * its word (the compiler's), oncode 510 for a label or an entry, 511
+ * for a variable.  An established ON-unit is called; 1 if there is
+ * none (or SYSTEM), and the compiled code then takes the standard
+ * action -- the name, and a variable's value data-directed, on
+ * SYSPRINT (pli_check_name, pli_check_data) */
+int pli_check(int cond, int oncode, int line) {
+    OnEnt e;
+    int at;
+    int i;
+    int std;
+    memset(&e, 0, sizeof(e));
+    e.serial = pli_blk_enter();
+    e.kind = K_INT;
+    e.cond = cond;
+    e.oncode = oncode;
+    at = on_push(&e);
+    for (i = at - 1; i >= 0; i--)
+        if (on_st[i].kind == K_ON && on_st[i].cond == cond) break;
+    std = 1;
+    if (i >= 0 && (on_st[i].flags & F_SNAP)) {
+        fflush(stdout);
+        if (pli_sysprint.col > 0) fputc('\n', stderr);
+        fprintf(stderr, "pli: CHECK SNAP at line %d (ONCODE %d)\n", line, oncode);
+    }
+    if (i >= 0 && !(on_st[i].flags & F_SYSTEM)) {
+        pli_call_unit(on_st[i].unit, on_st[i].link);
+        std = 0;
+    }
+    while (on_n > at) on_pop();
+    return std;
+}
+
+/* GET DATA's names read, in the order read, for CHECK after the
+ * statement: the compiled code notes each (its number in the list) and
+ * takes them all at the end, a count then the numbers, to free */
+static int *chkq;
+static int chkq_n;
+static int chkq_cap;
+
+void pli_chk_note(int k) {
+    if (chkq_n == chkq_cap) {
+        chkq_cap = chkq_cap ? chkq_cap * 2 : 16;
+        chkq = realloc(chkq, (size_t)chkq_cap * sizeof(int));
+        if (!chkq) { fprintf(stderr, "pli: no storage for CHECK\n"); exit(1); }
+    }
+    chkq[chkq_n++] = k;
+}
+
+int *pli_chk_take(void) {
+    int *r;
+    r = malloc((size_t)(chkq_n + 1) * sizeof(int));
+    if (!r) { fprintf(stderr, "pli: no storage for CHECK\n"); exit(1); }
+    r[0] = chkq_n;
+    if (chkq_n) memcpy(r + 1, chkq, (size_t)chkq_n * sizeof(int));
+    chkq_n = 0;
+    return r;
+}
+
+/* the standard action's line: SYSPRINT's current line ended, a blank
+ * line, then what is printed, on a line of its own, as PL/I (F) puts
+ * it (the next PUT SKIP leaves a blank line after it) */
+static void out_str(struct pli_file *f, const char *s, int n);
+
+static void check_line(struct pli_file *f, int line) {
+    pli_put_begin(f, line);
+    if (f->col > 0) pli_put_skip(f, 1);
+    pli_put_skip(f, 1);
+}
+
+void pli_check_name(const char *name, int line) {
+    struct pli_file *f;
+    f = &pli_sysprint;
+    check_line(f, line);
+    out_str(f, name, (int)strlen(name));
+    pli_put_skip(f, 1);
+    pli_io_end();
+}
+
+struct pli_file *pli_check_data(int line) {
+    struct pli_file *f;
+    f = &pli_sysprint;
+    check_line(f, line);
+    pli_put_data(f);
+    return f;
+}
+
+void pli_check_data_end(struct pli_file *f) {
+    pli_put_data_end(f);
+    pli_put_skip(f, 1);
+    pli_io_end();
 }
 
 /* RAISE-CONDITION (G 6.5.1.1): the one way a condition is raised --

@@ -1833,6 +1833,31 @@ static Sym *bare_entry(Sym *p, Ast *ref) {
  * taken and cleared before its arguments are evaluated */
 static int call_pic_chars;
 
+/* CHECK (below w_put) */
+/* the variables a statement changed, to raise CHECK for after it */
+#define CHK_MAX 256
+static Sym *chk_pend[CHK_MAX];   /* NULL: GET DATA's names, chk_gd[chk_flag] */
+static int chk_flag[CHK_MAX];    /* -1, or a GET DATA's number in chk_gd */
+static int chk_np;
+static Ast *chk_dosrc[CHK_MAX];
+
+/* GET DATA's checked names: those of its list CHECK is enabled for
+ * (GET DATA's own rule), each with its number in the list; what the
+ * statement read is raised in the order read (pli_chk_note) */
+typedef struct { int n; Sym *m[512]; int idx[512]; } ChkGd;
+static ChkGd *chk_gd[CHK_MAX];
+static int chk_ngd;
+
+static int check_on(Sym *u);
+static void chk_add(Sym *t);
+static void chk_now_ref(Ast *ref, int line);
+static void chk_cv(Ast *d, int line);
+static void chk_raise(Sym *u, int line);
+static int check_on2(Sym *u, int anywhere);
+static void chk_add_if(Sym *t, int flag);
+static int chk_cond(Sym *u);
+static int chk_units(Ast *c, Sym **u, int max);
+
 static Val call_proc(Sym *p, Ast *ref, int want_value) {
     Ast *callee;
     Blk *cb;
@@ -1851,6 +1876,8 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
     char m[200];
     Val r;
     int picchars;
+    Sym *named;
+    named = p;
     picchars = call_pic_chars;
     call_pic_chars = 0;
     ncb = 0;
@@ -1919,9 +1946,9 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
             if (a->k == E_REF && !(a->flags & 4)) {
                 s = whole_struct(a);
                 if (!s) s = whole_array(a);
-                if (s) { slots[ns++] = base_addr(s); continue; }
+                if (s) { slots[ns++] = base_addr(s); chk_add(s); continue; }
                 as = arg_var(a);
-                if (as && ref_addr(a, &addr, &at, &as)) { slots[ns++] = addr; continue; }
+                if (as && ref_addr(a, &addr, &at, &as)) { slots[ns++] = addr; chk_add(as); continue; }
             }
             x = ex(a);
             wl_line = a->line;
@@ -1954,6 +1981,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
                 continue;
             }
             slots[ns++] = ctl_anchor(s);
+            chk_add(s);
             continue;
         }
         if (ps->ty.k == TK_STRUCT) {
@@ -1967,6 +1995,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
                 continue;
             }
             slots[ns++] = base_addr(st);
+            chk_add(st);
             continue;
         }
         if (ps->ndim > 0) {
@@ -2004,6 +2033,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
                     break;
                 }
             slots[ns++] = base_addr(s);
+            chk_add(s);
             for (k = 0; ps->dimstar && k < s->ndim; k++) {
                 slots[ns++] = dim_lo(s, k);
                 slots[ns++] = dim_ext(s, k);
@@ -2018,6 +2048,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         if (a->k == E_REF && !(a->flags & 4)) {
             as = arg_var(a);
             if (as && same_type(as->ty, ps->ty) && ref_addr(a, &addr, &at, &as)) {
+                chk_add(as);      /* by reference: CHECK after the statement (GC28-8201-4 Section H) */
                 if (as->packed && ncb < 64) {
                     Val x;
                     x = load_at(addr, as->ty, as);
@@ -2076,6 +2107,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         }
     }
     wl_line = ref->line;
+    if (!call_ev && check_on(named)) chk_raise(named, ref->line);   /* CHECK for an entry: before the call */
     {
         int c;
         if (call_ev) {
@@ -2390,6 +2422,21 @@ static void w_on(Ast *s) {
     }
     for (c = s->args; c; c = c->next) {
         int a[5];
+        if (c->op == C_CHECK) {
+            Sym *u[256];
+            int n;
+            int i;
+            n = chk_units(c, u, 256);
+            for (i = 0; i < n; i++) {
+                a[0] = chk_cond(u[i]);
+                a[1] = ev.v;
+                a[2] = ev.vhi;
+                a[3] = ser;
+                a[4] = iconst((s->flags & ON_SNAP ? 1 : 0) | (s->flags & ON_SYSTEM ? 2 : 0));
+                call_n("pli_on", 5, a);
+            }
+            continue;
+        }
         a[0] = cond_val(c);
         a[1] = ev.v;
         a[2] = ev.vhi;
@@ -2445,6 +2492,14 @@ static void w_revert(Ast *s) {
     ser = ser_of(cur_env);
     for (c = s->args; c; c = c->next) {
         int k;
+        if (c->op == C_CHECK) {
+            Sym *u[256];
+            int n;
+            int i;
+            n = chk_units(c, u, 256);
+            for (i = 0; i < n && ser >= 0; i++) call2("pli_revert", chk_cond(u[i]), ser);
+            continue;
+        }
         k = cond_val(c);
         if (ser >= 0) call2("pli_revert", k, ser);
     }
@@ -2455,6 +2510,16 @@ static void w_signal(Ast *s) {
     int nm;
     c = s->args;
     if (!c) return;
+    if (c->op == C_CHECK) {
+        /* each name CHECK is enabled for here; nothing for the rest */
+        Sym *u[256];
+        int n;
+        int i;
+        n = chk_units(c, u, 256);
+        for (i = 0; i < n; i++)
+            if (check_on(u[i])) chk_raise(u[i], s->line);
+        return;
+    }
     /* a disabled computational condition: nothing (G 6.5.1.3 Case 1.1);
      * IBM's checkout conditions alike (PL/I (F), GC28-8201-4, SIGNAL) */
     if (((c->op >= C_CONVERSION && c->op <= C_ZERODIVIDE) ||
@@ -2931,6 +2996,7 @@ static void spec_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
     else if (s->y) by = v_deck(1, ty_fixdec(1, 0));   /* G 6.4.4.2 Step 2.3.1.2 */
     wl_line = s->line;
     store_at(cvaddr, cvt, start, cs);
+    chk_cv(s, s->line);    /* CHECK: each value the control variable takes */
     bhead = hir_new_block();
     goto_blk(bhead);
     begin_blk(bhead);
@@ -2947,11 +3013,13 @@ static void spec_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
     if (s->un) branch_if(truth(s->un), bexit);
     if (s->rep) {
         store_at(cvaddr, cvt, ex(s->rep), cs);
+        chk_cv(s, s->line);    /* CHECK: each value the control variable takes */
         goto_blk(bhead);
     } else if (has_by) {
         Val cv;
         cv = load_at(cvaddr, cvt, cs);
         store_at(cvaddr, cvt, ex_arith2(T_PLUS, cv, by), cs);
+        chk_cv(s, s->line);    /* CHECK: each value the control variable takes */
         goto_blk(bhead);
     }
     /* DO I = e; without TO, BY or REPEAT: once (G 6.4.4.4 Case 3.3) */
@@ -3045,6 +3113,7 @@ static void specs_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
         }
         wl_line = e->line;
         store_at(cvaddr, cvt, start, cs);
+        chk_cv(s, e->line);    /* CHECK: each value the control variable takes */
         goto_blk(sp[k].bhead);
         begin_blk(sp[k].bhead);
         if (e->y) {
@@ -3081,6 +3150,7 @@ static void specs_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
         cvaddr = hi_emit(HI_LOAD, TY_INT, sp[k].cva, -1, 0, NULL);
         if (e->rep) {
             store_at(cvaddr, cvt, ex(e->rep), cs);
+            chk_cv(s, e->line);    /* CHECK: each value the control variable takes */
             goto_blk(sp[k].bhead);
         } else if (e->z || e->y) {
             Val cv;
@@ -3088,6 +3158,7 @@ static void specs_loop(Ast *s, int bexit, void (*body)(Ast *, int), int cx) {
             by = spec_val(e->z, sp[k].by, sp[k].byt);
             cv = load_at(cvaddr, cvt, cs);
             store_at(cvaddr, cvt, ex_arith2(T_PLUS, cv, by), cs);
+            chk_cv(s, e->line);    /* CHECK: each value the control variable takes */
             goto_blk(sp[k].bhead);
         } else goto_blk(sp[k].bout);       /* DO I = e: once */
     }
@@ -4194,6 +4265,7 @@ static void gd_leaves(GdList *l, Sym *m) {
 
 static void get_data(int f, Ast *list) {
     GdList *l;
+    ChkGd *gdc;
     Ast *a;
     int bloop;
     int bdone;
@@ -4214,6 +4286,22 @@ static void get_data(int f, Ast *list) {
         if (!s || s->kind != SK_VAR) { w_error("GET DATA's list names variables, arrays and structures, not elements (GC28-8201-4)"); continue; }
         if (major_of(s)->refm || (major_of(s)->sc == SC_BASED && !is_ctl(major_of(s)))) { w_error("GET DATA of a BASED variable is not taken (GC28-8201-4)"); continue; }
         gd_leaves(l, s);
+    }
+    gdc = NULL;
+    if (pl_has_check) {
+        /* CHECK: the names it is enabled for, each noted as it is read */
+        int e2;
+        for (e2 = 0; e2 < l->n; e2++) {
+            if (!check_on2(l->m[e2], 1)) continue;
+            if (!gdc) {
+                gdc = calloc(1, sizeof(ChkGd));
+                if (!gdc) { fdputs("pli: out of memory\n", 2); exit(1); }
+            }
+            gdc->m[gdc->n] = l->m[e2];
+            gdc->idx[gdc->n] = e2;
+            gdc->n++;
+        }
+        if (gdc) call1("free", call0("pli_chk_take"));    /* none read yet */
     }
     bloop = hir_new_block();
     bdone = hir_new_block();
@@ -4280,6 +4368,11 @@ static void get_data(int f, Ast *list) {
             hi_emit(HI_BRC, TY_VOID, bad, bname, bok, NULL);
             begin_blk(bok);
             get_at(f, member_addr(m, hp, nd), m->ty, m);
+            if (gdc) {
+                int j;
+                for (j = 0; j < gdc->n; j++)
+                    if (gdc->idx[j] == e) call1("pli_chk_note", iconst(e));
+            }
             goto_blk(bloop);
         }
         begin_blk(bnext);
@@ -4289,6 +4382,15 @@ static void get_data(int f, Ast *list) {
     call2("pli_gd_noname", f, iconst(1));
     goto_blk(bloop);
     begin_blk(bdone);
+    if (gdc && chk_np < CHK_MAX && chk_ngd < CHK_MAX) {
+        /* raised after the statement, in the order read */
+        chk_gd[chk_ngd] = gdc;
+        chk_pend[chk_np] = NULL;
+        chk_flag[chk_np] = chk_ngd;
+        chk_dosrc[chk_np] = NULL;
+        chk_np++;
+        chk_ngd++;
+    } else free(gdc);
     free(l);
 }
 
@@ -4605,6 +4707,305 @@ static void put_data_items(int f, Ast *a) {
             data_walk(f, s, addr, sv, n, 0);
         }
     }
+}
+
+/* --- CHECK (PL/I (F)'s, GC28-8201-4 Section H) -----------------------
+ * A CHECK prefix on a PROCEDURE or BEGIN names variables, labels and
+ * entries; within its scope (the block and those it contains, a
+ * NOCHECK prefix aside) the condition is raised for a variable each
+ * statement that changes it -- after the statement, in the order the
+ * names appear -- for a DO's control variable at each value it takes,
+ * for a label before its statement, for an entry before each call by
+ * its name.  A structure is checked member by member.  Each checked
+ * name has a word of its own, the condition ON, SIGNAL and REVERT
+ * name; the run time calls an established ON-unit (pli_check), and
+ * the compiled code otherwise prints the name, and a variable's value
+ * data-directed, on SYSPRINT -- an array's whole value when an
+ * element of it changed, as F does. */
+
+/* the Sym a CHECK name of block b names */
+static Sym *chk_resolve(Blk *b, Ast *n) {
+    Blk *save;
+    Sym *s;
+    save = cur_env;
+    cur_env = b;
+    resolve_quiet = 1;
+    s = resolve(n);
+    resolve_quiet = 0;
+    cur_env = save;
+    return s;
+}
+
+/* does name n cover u: u itself, or a structure u is a member of */
+static int chk_covers(Sym *n, Sym *u) {
+    for (; u && n; u = u->parent)
+        if (u == n) return 1;
+    return 0;
+}
+
+/* is CHECK enabled for u here: the nearest prefix that names it, or a
+ * NOCHECK with no names, block by block outward.  anywhere: GET DATA's
+ * rule (GC28-8201-4's Programmer's Guide, GC28-6594 Appendix) -- with
+ * no prefix here that says, enabled if a CHECK prefix anywhere in the
+ * program names it */
+static int check_on2(Sym *u, int anywhere) {
+    Blk *b;
+    Ast *a;
+    if (!pl_has_check || !u) return 0;
+    for (b = cur_env; b; b = b->up) {
+        if (b->cpoff & (1 << CHK_ALL)) return 0;
+        for (a = b->nochk; a; a = a->next)
+            if (chk_covers(chk_resolve(b, a), u)) return 0;
+        for (a = b->chk; a; a = a->next)
+            if (chk_covers(chk_resolve(b, a), u)) return 1;
+    }
+    if (anywhere)
+        for (b = blk_all; b; b = b->allnext)
+            for (a = b->chk; a; a = a->next)
+                if (chk_covers(chk_resolve(b, a), u)) return 1;
+    return 0;
+}
+
+static int check_on(Sym *u) { return check_on2(u, 0); }
+
+/* a block's CHECK and NOCHECK names, once: each a name known there,
+ * not a parameter, DEFINED or BASED (GC28-8201-4 Section H) */
+static void chk_validate(Blk *b) {
+    Ast *a;
+    int pass;
+    char m[200];
+    for (pass = 0; pass < 2; pass++)
+        for (a = pass ? b->nochk : b->chk; a; a = a->next) {
+            Sym *s;
+            Sym *p;
+            s = chk_resolve(b, a);
+            wl_line = a->line;
+            if (!s) { sprintf(m, "%s, in a CHECK prefix, is not known here", a->s); w_error(m); continue; }
+            if (s->kind == SK_LABEL || s->kind == SK_PROC) continue;
+            if (s->kind != SK_VAR) { sprintf(m, "%s, in a CHECK prefix, is no variable, label or entry", s->name); w_error(m); continue; }
+            if (major_of(s)->sc == SC_PARAM || major_of(s)->sc == SC_DEFINED || major_of(s)->sc == SC_BASED) {
+                sprintf(m, "%s, in a CHECK prefix, is a parameter, DEFINED or BASED (GC28-8201-4 Section H)", s->name);
+                w_error(m);
+                continue;
+            }
+            for (p = s->parent; p; p = p->parent)
+                if (p->ndim) break;
+            if (p || (s->ty.k == TK_STRUCT && s->ndim)) {
+                sprintf(m, "CHECK of %s, in an array of structures, is not yet taken", s->name);
+                w_error(m);
+            }
+        }
+}
+
+/* u's word, the condition's code: a string of its own, made once
+ * (chkid its pool index + 1) */
+static int chk_n;
+static int chk_cond(Sym *u) {
+    if (!u->chkid) {
+        char nm[48];
+        chk_n = chk_n + 1;
+        sprintf(nm, "\001CHECK %d", chk_n);
+        u->chkid = f77_intern_str(nm, (int)strlen(nm) + 1) + 1;
+    }
+    return hi_emit(HI_SADDR, TY_INT, -1, -1, u->chkid - 1, NULL);
+}
+
+/* raise CHECK for u now: an ON-unit, else the standard action */
+static void chk_raise(Sym *u, int line) {
+    int r;
+    int bstd;
+    int bon;
+    int ln;
+    if (!cur_live) return;
+    ln = iconst(pl_rtline(line));
+    r = call3("pli_check", chk_cond(u), iconst(u->kind == SK_VAR ? 511 : 510), ln);
+    bstd = hir_new_block();
+    bon = hir_new_block();
+    hi_emit(HI_BRC, TY_VOID, r, bstd, bon, NULL);
+    begin_blk(bstd);
+    if (u->kind == SK_VAR) {
+        int f;
+        int sv[1];
+        f = call1("pli_check_data", ln);
+        if (u->ndim > 0 && !u->parent) { data_walk(f, u, agg_begin(u), sv, 0, 1); agg_end(u); }
+        else data_walk(f, u, base_addr(u), sv, 0, 1);
+        call1("pli_check_data_end", f);
+    } else {
+        char nm[300];
+        if (u->kind == SK_VAR) qual_name(u, nm, sizeof(nm));
+        else snprintf(nm, sizeof(nm), "%s", u->name);
+        call2("pli_check_name", cstr(nm), ln);
+    }
+    goto_blk(bon);
+    begin_blk(bon);
+}
+
+static void chk_add_if(Sym *t, int flag) {
+    Sym *x;
+    if (!pl_has_check || !t || t->kind != SK_VAR) return;
+    if (t->ty.k == TK_STRUCT) {
+        for (x = t->members; x; x = x->sib) chk_add_if(x, flag);
+        return;
+    }
+    if (check_on2(t, 0) && chk_np < CHK_MAX) {
+        chk_pend[chk_np] = t;
+        chk_flag[chk_np] = flag;
+        chk_dosrc[chk_np] = NULL;
+        chk_np++;
+    }
+}
+
+static void chk_add(Sym *t) { chk_add_if(t, -1); }
+
+/* the variable a target names -- a pseudo-variable's, SUBSTR(C, ...)
+ * C's */
+static Sym *chk_sym(Ast *ref) {
+    Sym *s;
+    if (!ref || ref->k != E_REF) return NULL;
+    if (pseudo_target(ref)) return ref->args ? chk_sym(ref->args) : NULL;
+    resolve_quiet = 1;
+    s = resolve(ref);
+    resolve_quiet = 0;
+    return s;
+}
+
+static void chk_target(Ast *ref) {
+    if (pl_has_check) chk_add(chk_sym(ref));
+}
+
+/* a data list's targets, those in its repetitive specifications too */
+static void chk_items(Ast *a) {
+    for (; a; a = a->next) {
+        if (a->k == E_DOLIST) chk_items(a->args);
+        else chk_target(a);
+    }
+}
+
+/* GET DATA's names read, in the order read: the run time's list of
+ * their numbers taken, and each raised */
+static void chk_gd_raise(ChkGd *g, int line) {
+    int q;
+    int is;
+    int bhead;
+    int bbody;
+    int bout;
+    int iv;
+    int k;
+    int j;
+    if (!g || !cur_live) return;
+    q = call0("pli_chk_take");
+    is = frame_alloc(4, 4);
+    hi_emit(HI_STORE, TY_INT, is, iconst(1), 0, NULL);
+    bhead = hir_new_block();
+    bbody = hir_new_block();
+    bout = hir_new_block();
+    goto_blk(bhead);
+    begin_blk(bhead);
+    iv = hi_emit(HI_LOAD, TY_INT, is, -1, 0, NULL);
+    hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, hi_emit(HI_LOAD, TY_INT, q, -1, 0, NULL), iv), bout, bbody, NULL);
+    begin_blk(bbody);
+    k = hi_emit(HI_LOAD, TY_INT, bin(HI_ADD, q, bin(HI_SLL, iv, iconst(2))), -1, 0, NULL);
+    for (j = 0; j < g->n; j++) {
+        int bdo;
+        int bnext;
+        bdo = hir_new_block();
+        bnext = hir_new_block();
+        hi_emit(HI_BRC, TY_VOID, bin(HI_SEQ, k, iconst(g->idx[j])), bdo, bnext, NULL);
+        begin_blk(bdo);
+        chk_raise(g->m[j], line);
+        goto_blk(bnext);
+        begin_blk(bnext);
+    }
+    hi_emit(HI_STORE, TY_INT, is, addi(hi_emit(HI_LOAD, TY_INT, is, -1, 0, NULL), 1), 0, NULL);
+    goto_blk(bhead);
+    begin_blk(bout);
+    call1("free", q);
+}
+
+/* the statement is over: CHECK for what it changed */
+static void chk_flush(int line) {
+    Sym *p[CHK_MAX];
+    int fl[CHK_MAX];
+    int n;
+    int i;
+    n = chk_np;
+    if (!n) return;
+    memcpy(p, chk_pend, sizeof(Sym *) * (size_t)n);
+    memcpy(fl, chk_flag, sizeof(int) * (size_t)n);
+    chk_np = 0;
+    for (i = 0; i < n && cur_live; i++) {
+        if (!p[i]) chk_gd_raise(chk_gd[fl[i]], line);
+        else chk_raise(p[i], line);
+    }
+    if (!chk_np)
+        for (i = 0; i < chk_ngd; i++) { free(chk_gd[i]); chk_gd[i] = NULL; }
+    if (!chk_np) chk_ngd = 0;
+}
+
+/* a DO's control variable has a new value: CHECK now */
+static void chk_now_ref(Ast *ref, int line) {
+    int n0;
+    if (!pl_has_check) return;
+    n0 = chk_np;
+    chk_target(ref);
+    if (chk_np > n0) {
+        Sym *p[CHK_MAX];
+        int n;
+        int i;
+        n = chk_np - n0;
+        memcpy(p, chk_pend + n0, sizeof(Sym *) * (size_t)n);
+        chk_np = n0;
+        for (i = 0; i < n; i++) chk_raise(p[i], line);
+    }
+}
+
+/* a DO's control variable stored: CHECK at each value a DO group's
+ * takes; a data list's repetitive specification's once, after the
+ * statement, with its last value, as PL/I (F) does */
+static void chk_cv(Ast *d, int line) {
+    int i;
+    int n0;
+    if (!pl_has_check || !d->cv) return;
+    if (d->k != E_DOLIST) { chk_now_ref(d->cv, line); return; }
+    for (i = 0; i < chk_np; i++)
+        if (chk_dosrc[i] == d) return;
+    n0 = chk_np;
+    chk_target(d->cv);
+    for (i = n0; i < chk_np; i++) chk_dosrc[i] = d;
+}
+
+/* ON, SIGNAL, REVERT CHECK(name): the words of what name covers */
+static int chk_units(Ast *c, Sym **u, int max) {
+    Sym *s;
+    int n;
+    char m[200];
+    s = chk_sym(c->x);
+    if (!s || (s->kind != SK_VAR && s->kind != SK_LABEL && s->kind != SK_PROC)) {
+        sprintf(m, "%s, in CHECK, is no variable, label or entry known here", c->x ? c->x->s : "?");
+        w_error(m);
+        return 0;
+    }
+    n = 0;
+    if (s->kind == SK_VAR && s->ty.k == TK_STRUCT) {
+        /* its members, depth first */
+        Sym *st[64];
+        int sp;
+        sp = 0;
+        st[sp++] = s;
+        while (sp > 0) {
+            Sym *x;
+            Sym *rev[64];
+            int k;
+            s = st[--sp];
+            if (s->ty.k != TK_STRUCT) { if (n < max) u[n++] = s; continue; }
+            k = 0;
+            for (x = s->members; x && k < 64; x = x->sib) rev[k++] = x;
+            while (k > 0 && sp < 64) st[sp++] = rev[--k];
+        }
+        return n;
+    }
+    u[0] = s;
+    return 1;
 }
 
 static void w_put(Ast *s) {
@@ -5922,7 +6323,38 @@ static void w_stmt(Ast *s) {
     off = st_off;
     if (s->k == S_PROC || s->k == S_BEGIN || s->k == S_PACKAGE) st_on = st_off = 0;
     else { st_on = s->cpon; st_off = s->cpoff; }
+    chk_flush(s->line);           /* what the statement around it changed: an IF's test */
     w_stmt2(s);
+    if (pl_has_check && cur_live) {
+        /* CHECK for what the statement changed (GC28-8201-4 Section H) */
+        Ast *a;
+        switch (s->k) {
+        case S_ASSIGN:
+            chk_target(s->x);
+            for (a = s->args; a; a = a->next) chk_target(a);
+            break;
+        case S_GET:
+            if (s->hasargs != 3) chk_items(s->args);    /* GET DATA's: get_data */
+            break;
+        case S_PUT:
+            if (s->cv) chk_target(s->cv);
+            break;
+        case S_DISPLAY:
+            if (s->y) chk_target(s->y);
+            break;
+        case S_READ:
+            if (s->y) chk_target(s->y);
+            if (s->cv) chk_target(s->cv);
+            if (s->z) chk_target(s->z);
+            break;
+        case S_LOCATE: case S_ALLOC:
+            for (a = s->args; a; a = a->next) if (a->y) chk_target(a->y);
+            break;
+        default:
+            break;
+        }
+    }
+    chk_flush(s->line);
 #ifdef PLI_REF_HOOK
     ref_stmt(s);
 #endif
@@ -5948,6 +6380,14 @@ static void w_labels(Ast *s) {
                 begin_blk(b);
             }
         }
+        /* CHECK for a label: before its statement, not a DECLARE's or
+         * a FORMAT's (GC28-8201-4 Section H) */
+        if (pl_has_check && s->k != S_DECL && s->k != S_FORMAT)
+            for (i = 0; i < s->nlbl; i++) {
+                Sym *l;
+                l = blk_find(cur_env, s->lbl[i]);
+                if (l && l->kind == SK_LABEL && check_on(l)) chk_raise(l, s->line);
+            }
     }
 #ifdef PLI_HW_CONDITIONS
     /* the statement's line in the frame, for a program interrupt's
@@ -7177,9 +7617,11 @@ static void lower_proc(Node *fn, Ast *proc) {
         Blk *b;
         Sym *l;
         for (b = blk_all; b; b = b->allnext)
-            if (b->proc == proc)
+            if (b->proc == proc) {
                 for (l = b->syms; l; l = l->next)
                     if (l->sc == SC_DEFINED && !l->parent) defined_check(l);
+                if (b->chk || b->nochk) chk_validate(b);
+            }
     }
     fn->nparams = proc_params(proc);
     assign_params(fn->nparams);

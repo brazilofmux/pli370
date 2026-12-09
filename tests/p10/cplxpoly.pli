@@ -1,0 +1,10 @@
+ CPLXPOLY: PROC OPTIONS(MAIN);
+   /* POLY with a COMPLEX array or x: a complex sum (GC28-8201-4). */
+   DCL ZA(0:2) COMPLEX FLOAT DEC(6), RA(3) FLOAT DEC(6);
+   DCL Z COMPLEX FLOAT DEC(6);
+   ZA(0) = 1;  ZA(1) = 2I;  ZA(2) = 1 - 1I;
+   RA(1) = 1;  RA(2) = 2;  RA(3) = 3;
+   Z = 1 + 1I;
+   PUT SKIP LIST(POLY(ZA, 2), POLY(ZA, Z));
+   PUT SKIP LIST(POLY(RA, Z), POLY(RA, 2));
+ END CPLXPOLY;

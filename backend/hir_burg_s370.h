@@ -692,6 +692,11 @@ static void bg_label_one(int start) {
             if (bg_pnt[pat] == BG_RADDR) {
                 if (!bg_raddr_ok(i)) { pi = pi + 1; continue; }
             }
+            /* pli370: REG: ADDI(FADDR) is emitted as LA of the ADDI's
+             * own address (s370_faddr_text(i)), which must parse as a
+             * static one too: an ADDI on an ALLOCA-plus-index ADD of
+             * another block does not (the ADD is in a register there) */
+            if (k == HI_ADDI && lnt == BG_FADDR && !bg_faddr_ok(i)) { pi = pi + 1; continue; }
             if (lnt == BG_MEM && !bg_mem_ok(i, s1)) { pi = pi + 1; continue; }
             if (rnt == BG_MEM && !bg_mem_ok(i, s2)) { pi = pi + 1; continue; }
             if (lnt >= 0) {

@@ -1,0 +1,15 @@
+ CPLXCHAR: PROC OPTIONS(MAIN);
+   /* COMPLEX to characters: the two parts' lengths and one, the
+      blanks of the imaginary part after the I, as F has it. */
+   DCL S CHAR(60) VAR, B COMPLEX FIXED BIN(31);
+   DCL C COMPLEX FIXED DEC(5,2);
+   DCL F COMPLEX FLOAT DEC(6), R FIXED BIN(31);
+   B = 3 + 4I;  S = B;  PUT SKIP LIST(LENGTH(S));
+   PUT SKIP EDIT('<', S, '>') (A, A, A);
+   C = -1.5 - 2I;  S = C;  PUT SKIP LIST(LENGTH(S));
+   PUT SKIP EDIT('<', S, '>') (A, A, A);
+   F = 1 + 2I;  S = F;  PUT SKIP LIST(LENGTH(S));
+   PUT SKIP EDIT('<', S, '>') (A, A, A);
+   R = 3;  S = R;  PUT SKIP LIST(LENGTH(S));
+   S = '<' || B || '>';  PUT SKIP EDIT(S) (A);
+ END CPLXCHAR;

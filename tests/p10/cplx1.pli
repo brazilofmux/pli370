@@ -1,0 +1,42 @@
+ CPLX1: PROC OPTIONS(MAIN);
+   /* COMPLEX (IBM's, GC28-8201-4 Chapter 3): FIXED and FLOAT, BINARY
+      and DECIMAL; imaginary constants; + - * / and prefix -; = and
+      ^=; REAL, IMAG, CONJG, COMPLEX and ABS, the first three as
+      pseudo-variables; conversion to and from real values and to
+      characters (Section F); arrays, structures, parameters. */
+   DCL Z COMPLEX FLOAT DEC(6), W COMPLEX FLOAT BIN(21);
+   DCL A COMPLEX FIXED DEC(5,2), B COMPLEX FIXED BIN(15);
+   DCL R FLOAT DEC(6), X FLOAT DEC(6), C CHAR(40) VAR;
+   DCL ZA(2) COMPLEX FLOAT DEC(6) INIT(1I, 2+3I);
+   DCL 1 S, 2 SZ COMPLEX FIXED DEC(3), 2 SN FIXED BIN(15);
+   Z = 1.5 + 2I;  PUT SKIP LIST(Z);
+   A = 3.25 - 1.5I;  PUT SKIP LIST(A);
+   B = 3 + 4I;  PUT SKIP LIST(B);
+   PUT SKIP LIST(Z + A, Z - A);
+   PUT SKIP LIST(Z * A, Z / A);
+   PUT SKIP LIST(A + B, A - B);
+   PUT SKIP LIST(A * B);
+   PUT SKIP LIST(-Z, +A);
+   PUT SKIP LIST(REAL(Z), IMAG(Z), CONJG(Z));
+   PUT SKIP LIST(ABS(B), ABS(Z));
+   R = 7;  PUT SKIP LIST(COMPLEX(R, 2));
+   R = Z;  PUT SKIP LIST(R);
+   REAL(Z) = 9;  IMAG(Z) = -1;  PUT SKIP LIST(Z);
+   COMPLEX(R, X) = A;  PUT SKIP LIST(R, X);
+   C = Z;  PUT SKIP LIST(C);
+   C = A;  PUT SKIP LIST(C);
+   C = B;  PUT SKIP LIST(C);
+   PUT SKIP LIST(Z = CONJG(CONJG(Z)), Z ^= A, B = 3+4I);
+   PUT SKIP LIST(ZA);
+   W = 2I * 2I;  PUT SKIP LIST(W);
+   S.SZ = 12 - 5I;  S.SN = 1;  PUT SKIP LIST(S);
+   CALL P(Z);  PUT SKIP LIST(Z);
+   Z = A;  PUT SKIP LIST(Z);
+   A = 1;  PUT SKIP LIST(A);
+   W = Z;  PUT SKIP LIST(W);
+   B = 2.7 - 3.9I;  PUT SKIP LIST(B);
+ P: PROC(V);
+   DCL V COMPLEX FLOAT DEC(6);
+   V = V * 1I;
+ END P;
+ END CPLX1;

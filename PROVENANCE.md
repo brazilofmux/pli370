@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `20e6b37d` on 2026-12-08: its milestones P2
+the SLOW-32 tree's commit `3661fd26` on 2026-12-08: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -301,8 +301,20 @@ and IHEREST/N, and the later PLIDUMP, PLICKPT, PLIREST and PLICANC
 (`dumps`, `ckptf`, `restart`).
 At `20e6b37d`: the CHECK condition and prefix, ON, SIGNAL and REVERT
 CHECK (`check1`, `check2`).
-`ref/slow32/libpli.c`, the run time's reference, is at `20e6b37d`
-(CHECK); before it at `1cfcd8d5` (dumps and checkpoints, each dump
+At `e03a9092`, `66254921`, `b83aec76`, `0a9b2841`, `cfba7bb2`,
+`255bc2c8` and `3661fd26`: EVENT on record I/O and DISPLAY, WAIT's
+input/output events, COMPLETION and STATUS, BUFFERED and UNBUFFERED
+(`evio`, `evbuf`, `evuse`, `evkey`, and `evwait`, split from evio
+at `82646b53`, pli's tests alone); EXCLUSIVE files, READ NOLOCK and
+UNLOCK (`excl`); COMPLEX data, its arithmetic, built-ins, input and
+output and the C format item, pictures and STATIC INITIAL (`cplx1` to
+`cplx3`, `cplxabs`, `cplxbif`, `cplxchar`, `cplxcnv`, `cplxerr`,
+`cplxget`, `cplxini`, `cplxio`, `cplxmath`, `cplxpic`, `cplxpoly`,
+`cplxret`); PUT LIST of a pictured element (`picput`); DELAY
+(`delay`).
+`ref/slow32/libpli.c`, the run time's reference, is at `3661fd26`
+(DELAY; PLIRT's sleeps by libc370's usleep; COMPLEX's hypot is
+PLIRT's); before it at `20e6b37d` (CHECK); before it at `1cfcd8d5` (dumps and checkpoints, each dump
 closed when written); before it at `79990d2f` (a scale past the precision); before it at `ade0ff9f` (the sort; PLIRT's SORTIN and SORTOUT are MVS records); before it at
 `c9e4e9cf` (negative scales); before it at `49b3d073` (F's pictures; PLIRT converts their decimals to FLOAT exactly);
 before it at `da70967d`
@@ -386,12 +398,16 @@ Changed here, each change marked `pli370:` in the file:
   them; `HI_LINE`.
 - `backend/hir_opt.h`: a divide whose value is unused is kept (its
   ZERODIVIDE).
+- `backend/hir_burg_s370.h`: `REG: ADDI(FADDR)` only when the ADDI
+  itself is a static address (`bg_faddr_ok`), as its LA is emitted
+  from the ADDI's own chain; an ADDI on an ALLOCA-plus-index ADD of
+  another block is not (fort370 has the same code).
 - `backend/hir_licm.h`: a loop's body the union of every latch's, as
   SLOW-32's `fortran/src` has it since `1719cdfb` (selfhost ISSUES-122;
   fort370 has the per-latch code still).
 
 The others are byte-identical to fort370's at `96cb407`; their
-SHA-256 at the copy (and of the three above before their changes):
+SHA-256 at the copy (and of the four above before their changes):
 
 ```
 0ebda56e79db1f766a646c2fb88658d27ce0091a739ea1963cc6615de1c94ad4  backend/f77_arena.h
@@ -417,7 +433,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `20e6b37d`,
+The copied front end is byte-identical to its original at `3661fd26`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -425,16 +441,16 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 
 ```
 6b19dd191f31ae0bd26198d5dccc77aad26793817e55ee5b9136781dc297a8be  src/gen_lexer.sh
-79a5ec124c058da06c2208ada247c96dd60ccc350f7548a4ecd3064e50381cc2  src/pli_lexer_gen.c
-da3ec874f18812acafd2a3cadceb063a6f4284d08d6e6f87a5c8d53b0cc763c5  src/pli_lexer.rl
+613a96b314a3496210e701b0b80dce68b5ad843a27ea767cf19af4a64b5249df  src/pli_lexer_gen.c
+94c551bc4da1d0c2fdf0219732dbfa0a582f2e6d1d00f82c54e0d82440128158  src/pli_lexer.rl
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
-8c40c29958e1e62af7971e1bf67cbc41030a7261463d9470c34e4518c82acfa9  src/pli_float.h
+276f9542e5b17ac9f0068611c3dc946714a3cb1edf7e8d49228a7136c5e76885  src/pli_float.h
 a47ac17d8df881a1df2a55d634418e132ec65d49cc8b8625e6b74c6dd3aedadd  src/pli_pic.h
-c9dff5c7a0db9276fa8e4a3656d39340cc72417d958fba17b606c646d5021e28  src/pli_lower.h
-17c0496f85020fff5c2ad8c0a6990578ab747d20f05f8716cc56b5a444a06790  src/pli_parse.h
+9699fbb54bdf32d1f34276528b7c60c72242e8ce825d82e037dc156e2d30e2fa  src/pli_lower.h
+59d928f4fa141f605025400231bc6ddcbc87e821f63cfe6ea22120ab664fafd1  src/pli_parse.h
 cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
-e0f527caa055ba7e16a62235ec10acc69e16e1e6b7b35a774f434d6d48a512a3  src/pli_stmt.h
-6168cfc34005047b78cdffadad1377886b3f7ce6daacf400a9df49441876abfb  src/pli_walk.h
+44a18b8c7834972311eb3e3c2c8e3fd8d458bcca0d845a830e923e274c45db3b  src/pli_stmt.h
+fcbf95ae09c291d274a4111fcd56c96fe8f7f878148f199553fad172d1eb102a  src/pli_walk.h
 4047e9c68ea8d8f73485fbd9e23d7b8946cf498e3861d47a1349e8b2115f34e3  src/pli.c
 ```
 

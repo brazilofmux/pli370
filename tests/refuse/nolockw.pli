@@ -1,0 +1,5 @@
+ /* EXPECT: an option this record statement does not take */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL X FILE RECORD EXCLUSIVE, C CHAR(4);
+    WRITE FILE(X) FROM(C) KEYFROM('1') NOLOCK;
+ END R;

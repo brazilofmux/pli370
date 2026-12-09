@@ -1,0 +1,16 @@
+ CPLXCNV: PROC OPTIONS(MAIN);
+   /* CONVERSION in a C item's input: once, ONSOURCE both fields, the
+      replacement taken as a complex constant; GET DATA of COMPLEX;
+      C in a FORMAT statement. */
+   DCL Z COMPLEX FLOAT DEC(6), A COMPLEX FIXED DEC(5,2);
+   DCL ONCODE BUILTIN, ONSOURCE BUILTIN;
+ FMT: FORMAT(C(F(6,2), F(5,1)));
+   ON CONVERSION BEGIN;
+     PUT SKIP LIST('CONVERSION', ONCODE, ONSOURCE);
+     ONSOURCE = '0';
+   END;
+   GET SKIP EDIT(Z) (C(F(4)));  PUT SKIP LIST(Z);
+   GET SKIP DATA(Z, A);  PUT SKIP LIST(Z, A);
+   A = 12.5 - 3I;
+   PUT SKIP EDIT(A) (R(FMT));
+ END CPLXCNV;

@@ -1,0 +1,15 @@
+ CPLXINI: PROC OPTIONS(MAIN);
+   /* STATIC INITIAL of COMPLEX variables: a real constant, an
+      imaginary one and the two joined by a sign, each part written
+      as a real variable's (FLOAT, FIXED DECIMAL, FIXED BINARY);
+      AUTOMATIC beside them. */
+   DCL F(4) COMPLEX FLOAT DEC(16) STATIC
+          INIT(1, 2.5I, -1.5-2.5I, -3I);
+   DCL D(3) COMPLEX FIXED DEC(5,2) STATIC INIT(1.25, -2+0.5I, 3I);
+   DCL B(2) COMPLEX FIXED BIN(15) STATIC INIT(7-3I, -4);
+   DCL S COMPLEX FLOAT DEC(6) STATIC INIT(+2I);
+   DCL A(3) COMPLEX FIXED DEC(5,2) INIT(1.25, -2+0.5I, 3I);
+   PUT SKIP LIST(F);
+   PUT SKIP LIST(D, B);
+   PUT SKIP LIST(S, A);
+ END CPLXINI;

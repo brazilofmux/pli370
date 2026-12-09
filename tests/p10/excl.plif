@@ -1,0 +1,17 @@
+
+
+A                       REC2
+B                       REC1
+C                       NEW2
+D
+
+IHE029I FILE R - UNSUPPORTED FILE OPERATION AT OFFSET +002AE FROM ENTRY POINT EXCL
+
+ERROR                        1009
+F
+
+IHE029I FILE R - UNSUPPORTED FILE OPERATION AT OFFSET +00324 FROM ENTRY POINT EXCL
+
+ERROR2                       1009
+END
+

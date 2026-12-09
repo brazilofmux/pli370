@@ -1,0 +1,5 @@
+DISPLAY ... REPLY ... EVENT on MVS is a WTOR: the step waits for the
+operator's R nn,text at the console, which a batch of tests cannot
+give.  Run by hand on TK5 with the reply SUE (DDs in evkey.dd): G's
+answer, but that NAME? is on the console, not SYSPRINT (as
+display.exp370).

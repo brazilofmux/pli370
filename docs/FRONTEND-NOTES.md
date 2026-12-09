@@ -385,3 +385,34 @@ REVERT CHECK use pli_on and pli_revert as they are, and the back end
 needs nothing new; PLIRT's six new entries are only names
 (PLICHECK, PLICHKNO, PLICHKTK, PLICHKNM, PLICHKDA, PLICHKDE).  check1
 and check2 give F's answers on MVS, compiled here and by CLG.
+
+At `e03a9092` to `3661fd26`: EVENT on record I/O and DISPLAY,
+EXCLUSIVE files, COMPLEX, and DELAY.  The event word suits MVS as it
+is: completion is EV_DONE, X'40000000', the POST bit, and pli_wait_io
+completes the input/output events before PLIWAIT's MVS WAIT, which
+then finds them posted.  A WAIT on an event nothing completes is
+ERROR 3900 on SLOW-32 (one task, as F diagnoses it), but on MVS it is
+MVS's WAIT, which an assembler routine or a system service may end
+by its POST: the program waits.  So evwait (split from evio at `82646b53`) is not run on MVS;
+evkey's DISPLAY ... REPLY ... EVENT is a WTOR (evkey.no370).
+
+COMPLEX needed two things here.  libc370 has no hypot: PLIRT has its
+own, scaled (max * sqrt(1 + (min/max)**2)).  And a whole-array GET
+into COMPLEX FIXED DECIMAL (cplxio's `GET EDIT(ZA) (C(F(3)))`) stopped
+the back end, "not a static address": the labeller took `REG:
+ADDI(FADDR)` because the ADDI's operand, an ALLOCA-plus-index ADD, is
+a static address, while the ADDI's LA is emitted from its own chain,
+which bg_addr_parse cuts at that ADD, computed in another block and
+so in a register.  The rule now asks bg_faddr_ok of the ADDI itself
+(backend/hir_burg_s370.h, `pli370:`); no other program's assembler
+changed.  fort370's copy has the same code.
+
+DELAY sleeps through libc370's usleep (an STIMER WAIT) a second at a
+time, where libpli has nanosleep; libc370 has no struct timespec.
+
+TIME's thousandths were 000 on MVS (port.py made TIME from time(),
+libc370 having no gettimeofday), so delay's check that 300 ms passed
+held only when the delay crossed a second: it failed once in the CLG
+run.  PLIRT now reads the TOD clock once (__getclk), takes the seconds
+from it as time() does (__todsec), and the thousandths from the
+microseconds past them, in a double; delay measures 318 and 320 ms.

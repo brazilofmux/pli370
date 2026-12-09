@@ -1,0 +1,12 @@
+ CPLXABS: PROC OPTIONS(MAIN);
+   /* ABS of a fixed COMPLEX value: rounded to its scale, as F has
+      it -- SQRT(13) is 4, 999 times SQRT(2) is 1413. */
+   DCL A COMPLEX FIXED DEC(5,2), B COMPLEX FIXED BIN(15);
+   DCL C COMPLEX FIXED DEC(3);
+   A = 2 + 2I;  PUT SKIP LIST(ABS(A));
+   A = 1 + 2I;  PUT SKIP LIST(ABS(A));
+   A = 0.07 + 0.07I;  PUT SKIP LIST(ABS(A));
+   B = 1 + 1I;  PUT SKIP LIST(ABS(B));
+   B = 2 + 3I;  PUT SKIP LIST(ABS(B));
+   C = 999 + 999I;  PUT SKIP LIST(ABS(C));
+ END CPLXABS;

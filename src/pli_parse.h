@@ -73,6 +73,9 @@
 #define FA_DIRECT 128
 #define FA_KEYED 256
 #define FA_NONPRINT 512
+#define FA_BUFFERED 1024     /* IBM's (GC28-8201-4): SEQUENTIAL RECORD files */
+#define FA_UNBUFFERED 2048
+#define FA_EXCLUSIVE 4096    /* IBM's: RECORD KEYED DIRECT UPDATE, its records locked */
 
 /* the I/O conditions: op of their condition name, C_IO + libpli's IO_* */
 #define C_IO 20
@@ -154,6 +157,7 @@ struct Ast {
     int   cpon, cpoff;   /* PROCEDURE, BEGIN: the computational conditions its
                           * prefix enables and disables, bit 1<<C_*; cpoff's
                           * CHK_ALL a NOCHECK with no names */
+    Ast  *evt;           /* READ, WRITE, REWRITE, DELETE, DISPLAY: EVENT(e) (IBM's) */
     Ast  *chk, *nochk;   /* PROCEDURE, BEGIN: the names of its CHECK and
                           * NOCHECK prefixes (PL/I (F)'s), E_REFs */
     Dft  *dft;           /* DEFAULT: its rules */
@@ -250,6 +254,7 @@ struct Attr {
     int   s370opts;      /* ENTRY OPTIONS(ASM, INTER, RETCODE ...): pli370's, 0 on SLOW-32 */
     int   ctl;           /* CONTROLLED (beyond G): sc is SC_BASED, the locator the run time's */
     int   event;         /* EVENT (IBM's, beyond G): an MVS ECB, a word */
+    int   cplx;          /* 1 COMPLEX, 2 REAL written (IBM's mode attributes) */
     char *like;          /* LIKE s (beyond G): the structure whose members it copies, A.B qualified */
     int   likeline;
     int   likegen;       /* 1: LIKE written here; 2: a member LIKE made */
@@ -274,8 +279,10 @@ struct Decl {
 #define E_PAIR    29   /* an EDIT pair: args the data list, y the format list */
 #define E_ISUB    31   /* iSUB, a defined array's i-th subscript in its DEFINED
                         * base's subscripts (IBM's): op i */
+#define E_IMAG    32   /* an imaginary constant, 27I (IBM's): x the real constant */
 #define E_HV      30   /* a value already computed: len its HIR value, FIXED BIN(31);
-                        * op 1, CHARACTER: len its address, eidx its length */
+                        * op 1, CHARACTER: len its address, eidx its length;
+                        * op 2, any value: len its index in hv_pool */
 #define S_FORMAT  46   /* label: FORMAT(list); args the format list */
 #define S_READ    47   /* record I/O (G CH104-CH114): x FILE, y INTO or FROM,
                         * z SET, rep KEY or KEYFROM, cv KEYTO, wh SIZETO */
@@ -286,6 +293,8 @@ struct Decl {
 #define S_DEFAULT 52   /* dft: its rules (beyond G) */
 #define S_WAIT    54   /* WAIT(events) [(n)] (IBM's): args the events, x n or NULL */
 #define S_DISPLAY 55   /* x the message, y REPLY's target (IBM's) */
+#define S_DELAY   58   /* DELAY(n) (IBM's): x n, milliseconds */
+#define S_UNLOCK  57   /* UNLOCK FILE(f) KEY(k) (IBM's): x FILE, rep KEY */
 #define S_LOCATE  56   /* LOCATE v (IBM's): args v (y its SET), x FILE,
                         * rep KEYFROM */
 #define S_ENTRY   53   /* a secondary entry point (IBM's): args, ret, flags
@@ -316,6 +325,7 @@ struct Dft {
 #define FK_A 4
 #define FK_B 5
 #define FK_L 6
+#define FK_C 7      /* C(r[, r]): args the real items, IBM's */
 #define FC_X 11
 #define FC_SKIP 12
 #define FC_LINE 13
@@ -718,6 +728,20 @@ static Ast *p_primary(void) {
         e->op = atoi(tk_s[tp]);
         adv();
         adv();
+        return e;
+    }
+    if (tk() == T_NUM && (tk_s[tp][strlen(tk_s[tp]) - 1] == 'I' || tk_s[tp][strlen(tk_s[tp]) - 1] == 'i')) {
+        /* an imaginary constant, a real one and I (GC28-8201-4 Chapter
+         * 3): its real constant parsed as one, then wrapped */
+        Ast *im;
+        char *t;
+        p_beyond("an imaginary constant (27I) is IBM's COMPLEX, not Subset G (G App. D.5.3)");
+        t = tk_s[tp];
+        tk_s[tp] = pl_save(t, (int)strlen(t) - 1);
+        im = p_primary();
+        if (!im) return NULL;
+        e = new_ast(E_IMAG, line);
+        e->x = im;
         return e;
     }
     if (tk() == T_NUM) {
@@ -1186,6 +1210,9 @@ static void p_attrs(Attr *a) {
         else if (is_kw("DIRECT")) { adv(); a->fattrs |= FA_DIRECT; }
         else if (is_kw2("SEQUENTIAL", "SEQL")) { adv(); a->fattrs |= FA_SEQUENTIAL; }
         else if (is_kw("NONPRINT")) { adv(); a->fattrs |= FA_NONPRINT; }
+        else if (is_kw2("BUFFERED", "BUF")) { p_beyond("BUFFERED is IBM's, not Subset G"); adv(); a->fattrs |= FA_BUFFERED; }
+        else if (is_kw2("UNBUFFERED", "UNBUF")) { p_beyond("UNBUFFERED is IBM's, not Subset G"); adv(); a->fattrs |= FA_UNBUFFERED; }
+        else if (is_kw2("EXCLUSIVE", "EXCL")) { p_beyond("EXCLUSIVE is IBM's, not Subset G"); adv(); a->fattrs |= FA_EXCLUSIVE; }
         else if (is_kw2("ENVIRONMENT", "ENV")) {
             /* the implementation's (G 8.6.1.2 Step 2.5): none, taken and ignored */
             adv();
@@ -1245,7 +1272,14 @@ static void p_attrs(Attr *a) {
             a->sc = SC_BASED;
             a->ctl = 1;
         }
-        else if (is_kw("COMPLEX") || is_kw("CPLX")) { at_bad(a, "COMPLEX (not Subset G: G App. D.5.3)", NULL); adv(); }
+        else if (is_kw("COMPLEX") || is_kw("CPLX")) {
+            /* IBM's mode attribute (GC28-8201-4 Chapter 3): a precision may follow */
+            p_beyond("COMPLEX is IBM's, not Subset G (G App. D.5.3)");
+            adv();
+            if (a->cplx == 2) p_error("REAL and COMPLEX together");
+            a->cplx = 1;
+            p_precision(a);
+        }
         else if (is_kw("LIKE")) {
             /* IBM's LIKE s: the members of the structure s (beyond G) */
             p_beyond("LIKE (not Subset G: G App. D.5.3)");
@@ -1265,7 +1299,12 @@ static void p_attrs(Attr *a) {
                 if (tk() == T_LP) p_error("LIKE names a structure, not an element of an array of them (IBM's rule)");
             } else p_error("expected the structure LIKE copies");
         }
-        else if (is_kw("REAL")) { adv(); }
+        else if (is_kw("REAL")) {
+            adv();
+            if (a->cplx == 1) p_error("REAL and COMPLEX together");
+            a->cplx = 2;
+            p_precision(a);
+        }
         else if (is_kw("UNION")) { adv(); a->has |= AT_UNION; }
         else if (is_kw("AREA")) {
             /* AREA[(size | *)] (G CH38-CH39) */
@@ -1353,6 +1392,7 @@ static void merge_attr(Attr *into, Attr *from) {
     if (from->bad && !into->bad) { into->bad = from->bad; into->badwhen = from->badwhen; }
     if (from->s370opts) into->s370opts = from->s370opts;
     if (from->event) into->event = 1;
+    if (from->cplx) into->cplx = from->cplx;
     if (from->like) { into->like = from->like; into->likeline = from->likeline; into->likegen = from->likegen; }
 }
 
@@ -1761,6 +1801,18 @@ static Ast *p_fmt_item(void) {
         f->s = pl_save(buf, k < 0 ? 0 : k);
         f->len = k < 0 ? 0 : k;
         adv();
+    } else if (!strcmp(n, "C")) {
+        /* C(real-item[, real-item]) (GC28-8201-4 Chapter 9): F, E or P
+         * each, the second the first's when omitted */
+        Ast *r;
+        f->op = FK_C;
+        expect(T_LP, "(");
+        f->args = p_fmt_item();
+        if (accept(T_COMMA)) { if (f->args) f->args->next = p_fmt_item(); }
+        expect(T_RP, ")");
+        for (r = f->args; r; r = r->next)
+            if (r->op != FK_F && r->op != FK_E && r->op != FK_P) p_error("C's format items are F, E or P");
+        if (!f->args) return NULL;
     } else if (!strcmp(n, "A")) {
         f->op = FK_A;
         if (tk() == T_LP) f->x = p_fmt_paren_expr();
@@ -2598,6 +2650,9 @@ static Ast *p_stmt1(void) {
                 else if (isopen && is_kw("UPDATE")) { adv(); o->flags |= FA_UPDATE; }
                 else if (isopen && is_kw2("SEQUENTIAL", "SEQL")) { adv(); o->flags |= FA_SEQUENTIAL; }
                 else if (isopen && is_kw("DIRECT")) { adv(); o->flags |= FA_DIRECT; }
+                else if (isopen && is_kw2("BUFFERED", "BUF")) { p_beyond("BUFFERED is IBM's, not Subset G"); adv(); o->flags |= FA_BUFFERED; }
+                else if (isopen && is_kw2("UNBUFFERED", "UNBUF")) { p_beyond("UNBUFFERED is IBM's, not Subset G"); adv(); o->flags |= FA_UNBUFFERED; }
+                else if (isopen && is_kw2("EXCLUSIVE", "EXCL")) { p_beyond("EXCLUSIVE is IBM's, not Subset G"); adv(); o->flags |= FA_EXCLUSIVE; }
                 else if (isopen && is_kw("PRINT")) { adv(); o->flags |= FA_PRINT; }
                 else if (isopen && is_kw("NONPRINT")) { adv(); o->flags |= FA_NONPRINT; }
                 else if (isopen && is_kw("KEYED")) { adv(); o->flags |= FA_KEYED; }
@@ -2609,6 +2664,18 @@ static Ast *p_stmt1(void) {
             if (!accept(T_COMMA)) break;
         }
         if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("UNLOCK") && (tk_at(tp + 1) == T_ID)) {
+        /* UNLOCK FILE(f) KEY(k): IBM's, an EXCLUSIVE file's record let go */
+        p_beyond("UNLOCK is IBM's, not Subset G");
+        adv();
+        s = new_ast(S_UNLOCK, line);
+        while (tk() == T_ID) {
+            if (is_kw("FILE") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->x = p_ref(); expect(T_RP, ")"); }
+            else if (is_kw("KEY") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->rep = p_expr(); expect(T_RP, ")"); }
+            else { p_error("UNLOCK takes FILE and KEY"); skip_stmt(); return s; }
+        }
+        if (!expect(T_SEMI, ";")) skip_stmt();
+        if (!s->x || !s->rep) pl_error_at(line, "UNLOCK needs FILE(f) and KEY(k) (GC28-8201-4 Section J)");
     } else if (is_kw("READ") || is_kw("WRITE") || is_kw("REWRITE") || is_kw("DELETE")) {
         /* the record statements, their options in any order */
         char *w;
@@ -2631,6 +2698,18 @@ static Ast *p_stmt1(void) {
             else if (s->k != S_WRITE && is_kw("KEY") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->rep = p_expr(); expect(T_RP, ")"); }
             else if (s->k == S_WRITE && is_kw("KEYFROM") && tk_at(tp + 1) == T_LP) { adv(); adv(); s->rep = p_expr(); expect(T_RP, ")"); }
             else if (is_kw2("ENVIRONMENT", "ENV")) { adv(); if (tk() == T_LP) tp = match_paren(tp); }
+            else if (isread && is_kw("NOLOCK")) {
+                /* IBM's: an EXCLUSIVE file's record read, not locked */
+                p_beyond("NOLOCK is IBM's, not Subset G");
+                adv();
+                s->flags |= 1;
+            }
+            else if (is_kw("EVENT") && tk_at(tp + 1) == T_LP) {
+                /* IBM's (GC28-8201-4 Chapter 10): its conditions at the WAIT */
+                p_beyond("EVENT is IBM's, not Subset G (G App. D.5.3)");
+                if (s->evt) p_error("a record statement has one EVENT");
+                adv(); adv(); s->evt = p_ref(); expect(T_RP, ")");
+            }
             else { p_error("an option this record statement does not take"); skip_stmt(); return s; }
         }
         if (!expect(T_SEMI, ";")) skip_stmt();
@@ -2831,9 +2910,12 @@ static Ast *p_stmt1(void) {
         if (!expect(T_RP, ")")) { skip_stmt(); return s; }
         while (is_kw("REPLY") || is_kw("EVENT")) {
             if (is_kw("EVENT")) {
-                p_error("DISPLAY's EVENT is IBM's multitasking: not taken");
-                skip_stmt();
-                return s;
+                adv();
+                if (s->evt) p_error("DISPLAY has one EVENT");
+                if (!expect(T_LP, "( after EVENT")) { skip_stmt(); return s; }
+                s->evt = p_ref();
+                if (!expect(T_RP, ")")) { skip_stmt(); return s; }
+                continue;
             }
             adv();
             if (s->y) p_error("DISPLAY has one REPLY");
@@ -2841,6 +2923,16 @@ static Ast *p_stmt1(void) {
             s->y = p_ref();
             if (!expect(T_RP, ")")) { skip_stmt(); return s; }
         }
+        if (s->evt && !s->y) pl_error_at(line, "DISPLAY's EVENT goes with REPLY (GC28-8201-4 Section J)");
+        if (!expect(T_SEMI, ";")) skip_stmt();
+    } else if (is_kw("DELAY") && tk_at(tp + 1) == T_LP) {
+        /* DELAY(n): IBM's, its task suspended n milliseconds (beyond G) */
+        p_beyond("DELAY is IBM's, not Subset G (G App. D.3.3)");
+        adv();
+        s = new_ast(S_DELAY, line);
+        adv();
+        s->x = p_expr();
+        if (!expect(T_RP, ")")) { skip_stmt(); return s; }
         if (!expect(T_SEMI, ";")) skip_stmt();
     } else if (is_kw("WAIT") && tk_at(tp + 1) == T_LP) {
         /* WAIT(e, ...) [(n)]: IBM's, for its tasks (beyond G) */

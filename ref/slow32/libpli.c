@@ -120,6 +120,9 @@ struct pli_recds {
 #define F_DIRECT 128
 #define F_KEYED 256
 #define F_NONPRINT 512
+#define F_BUFFERED 1024
+#define F_UNBUFFERED 2048
+#define F_EXCLUSIVE 4096
 
 /* the I/O conditions, by their place in cond[] */
 #define IO_ENDFILE 0
@@ -267,14 +270,20 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
     if (f->open) return 1;
     a = a | f->attrs;
     /* Step 2: implied */
+    if (a & F_EXCLUSIVE) a = a | F_RECORD | F_KEYED | F_DIRECT | F_UPDATE;    /* GC28-8201-4 */
     if (a & F_DIRECT) a = a | F_RECORD | F_KEYED;
-    if (a & (F_KEYED | F_SEQUENTIAL | F_UPDATE)) a = a | F_RECORD;
+    if (a & (F_KEYED | F_SEQUENTIAL | F_UPDATE | F_BUFFERED | F_UNBUFFERED)) a = a | F_RECORD;
+    if ((a & (F_BUFFERED | F_UNBUFFERED)) && !(a & F_DIRECT)) a = a | F_SEQUENTIAL;
     if (a & (F_PRINT | F_NONPRINT)) a = a | F_STREAM | F_OUTPUT;
     /* Step 3: defaults */
     if (!(a & (F_STREAM | F_RECORD))) a = a | F_STREAM;
     if (!(a & (F_INPUT | F_OUTPUT | F_UPDATE))) a = a | F_INPUT;
     /* Step 4 */
     if ((a & F_RECORD) && !(a & (F_SEQUENTIAL | F_DIRECT))) a = a | F_SEQUENTIAL;
+    if ((a & F_SEQUENTIAL) && !(a & F_UNBUFFERED)) a = a | F_BUFFERED;     /* F's default */
+    /* BUFFERED and UNBUFFERED: SEQUENTIAL RECORD files' (GC28-8201-4) */
+    if ((a & F_BUFFERED) && (a & F_UNBUFFERED)) return 0;
+    if ((a & (F_BUFFERED | F_UNBUFFERED)) && (a & F_DIRECT)) return 0;
     /* Step 5: SYSPRINT is PRINT */
     if (f == &pli_sysprint && (a & F_STREAM) && (a & F_OUTPUT) && !(a & F_NONPRINT)) a = a | F_PRINT;
     /* Step 6 */
@@ -346,8 +355,11 @@ static void rec_save(struct pli_file *f);
 static void rec_free(struct pli_file *f);
 static void loc_flush(struct pli_file *f);
 
+static void evio_close(struct pli_file *f);
+
 static void file_close(struct pli_file *f) {
     if (!f->open) return;
+    evio_close(f);
     if (f->oattrs & F_RECORD) {
         loc_flush(f);
         if (f->rdirty) rec_save(f);
@@ -905,6 +917,12 @@ void pli_put_data_name(struct pli_file *f, const char *name, int nsub, const int
 
 /* a numeric character (PICTURE) value: its characters, not quoted */
 void pli_put_data_pic(struct pli_file *f, const char *s, int n) {
+    put_item(f, s, n);
+}
+
+/* a COMPLEX value's string, written as a number is -- in PUT LIST and
+ * PUT DATA alike, never quoted */
+void pli_put_text(struct pli_file *f, const char *s, int n) {
     put_item(f, s, n);
 }
 
@@ -1616,6 +1634,134 @@ void pli_put_flt(struct pli_file *f, int p, double x) {
 
 static const double pli_pi = 3.14159265358979323846;
 
+/* --- COMPLEX mathematics (GC28-8201-4 Section G, Figure G-1) ------
+ * z[0] + z[1]i the argument (x), z[2] + z[3]i the exponent of **; the
+ * value into z[0], z[1].  Each function as the manual defines it,
+ * from the real ones, principal values throughout. */
+static void cx_div(double a, double b, double c, double d, double *re, double *im) {
+    double den;
+    den = c * c + d * d;
+    *re = (a * c + b * d) / den;
+    *im = (b * c - a * d) / den;
+}
+
+static void cx_log(double a, double b, double *re, double *im) {
+    *re = log(hypot(a, b));
+    *im = atan2(b == 0 ? 0.0 : b, a);     /* -pi < v <= pi */
+}
+
+/* ATANH(x) = LOG((1+x)/(1-x))/2 */
+static void cx_atanh(double a, double b, double *re, double *im, int line) {
+    double p;
+    double q;
+    if (b == 0 && (a == 1 || a == -1)) pli_raise(C_ERROR, 1559, line, NULL, "complex ATANH of 1 or -1, ATAN of 1I or -1I");
+    cx_div(1 + a, b, 1 - a, -b, &p, &q);
+    cx_log(p, q, re, im);
+    *re = *re / 2;
+    *im = *im / 2;
+}
+
+/* x ** n, n an integer: by squaring, the reciprocal for n < 0 */
+static void cx_powi(double a, double b, long long n, double *re, double *im) {
+    double rr;
+    double ri;
+    double t;
+    unsigned long long k;
+    rr = 1;
+    ri = 0;
+    k = n < 0 ? 0ull - (unsigned long long)n : (unsigned long long)n;
+    while (k) {
+        if (k & 1) { t = rr * a - ri * b; ri = rr * b + ri * a; rr = t; }
+        t = a * a - b * b; b = 2 * a * b; a = t;
+        k = k >> 1;
+    }
+    if (n < 0) cx_div(1, 0, rr, ri, &rr, &ri);
+    *re = rr;
+    *im = ri;
+}
+
+void pli_cmath(int fn, double *z, int line) {
+    double a;
+    double b;
+    double re;
+    double im;
+    a = z[0];
+    b = z[1];
+    switch (fn) {
+    case MF_SQRT: {
+        /* w = u+vi with u > 0, or u = 0 and v >= 0 */
+        double r;
+        double u;
+        r = hypot(a, b);
+        if (r == 0) { re = 0; im = 0; break; }
+        u = sqrt((r + fabs(a)) / 2);
+        if (a >= 0) { re = u; im = b / (2 * u); }
+        else { re = fabs(b) / (2 * u); im = b < 0 ? -u : u; }
+        break;
+    }
+    case MF_EXP:  re = exp(a) * cos(b); im = exp(a) * sin(b); break;
+    case MF_LOG:
+        if (a == 0 && b == 0) pli_raise(C_ERROR, 1505, line, NULL, "LOG of 0+0I");
+        cx_log(a, b, &re, &im);
+        break;
+    case MF_SIN:  re = sin(a) * cosh(b); im = cos(a) * sinh(b); break;
+    case MF_COS:  re = cos(a) * cosh(b); im = -sin(a) * sinh(b); break;
+    case MF_TAN:  cx_div(sin(a) * cosh(b), cos(a) * sinh(b), cos(a) * cosh(b), -sin(a) * sinh(b), &re, &im); break;
+    case MF_SINH: re = sinh(a) * cos(b); im = cosh(a) * sin(b); break;
+    case MF_COSH: re = cosh(a) * cos(b); im = sinh(a) * sin(b); break;
+    case MF_TANH: cx_div(sinh(a) * cos(b), cosh(a) * sin(b), cosh(a) * cos(b), sinh(a) * sin(b), &re, &im); break;
+    case MF_ATANH: cx_atanh(a, b, &re, &im, line); break;
+    case MF_ATAN: {
+        /* -i * ATANH(i*x) */
+        double p;
+        double q;
+        cx_atanh(-b, a, &p, &q, line);
+        re = q;
+        im = -p;
+        break;
+    }
+    case MF_POWI: {
+        /* the exponent an integer, z[2] */
+        long long n;
+        n = (long long)z[2];
+        if (a == 0 && b == 0) {
+            if (n <= 0) pli_raise(C_ERROR, 1555, line, NULL, "complex zero to a power not positive");
+            re = 0; im = 0;
+            break;
+        }
+        cx_powi(a, b, n, &re, &im);
+        break;
+    }
+    case MF_POW: {
+        /* EXP(y * LOG(x)); 0 ** y is 0 for y real and positive, else
+         * ERROR */
+        double c;
+        double d;
+        double p;
+        double q;
+        c = z[2];
+        d = z[3];
+        if (a == 0 && b == 0) {
+            if (!(c > 0 && d == 0)) pli_raise(C_ERROR, 1557, line, NULL, "complex zero to a power whose real part is not positive or with an imaginary part");
+            re = 0; im = 0;
+            break;
+        }
+        cx_log(a, b, &p, &q);
+        a = c * p - d * q;
+        b = c * q + d * p;
+        re = exp(a) * cos(b);
+        im = exp(a) * sin(b);
+        break;
+    }
+    default:
+        re = a;
+        im = b;
+        break;
+    }
+    z[0] = re;
+    z[1] = im;
+}
+
 double pli_math(int fn, double x, double y, int line) {
     double r;
     switch (fn) {
@@ -1773,8 +1919,25 @@ static int num_parse1(const char *s, int n, Dec *x, double *fv, int *isflt, int 
 /* CONVERSION (G 9.6.1.7 Case 3.1.2): raised with ONSOURCE the string;
  * on the ON-unit's normal return, tried again with ONSOURCE as it left
  * it */
+void pli_cx_split(const char *s, int n, int *part);
+
+/* a complex constant's real part, its imaginary part a number too
+ * (GC28-8201-4 Section F: characters to a real target, by way of
+ * COMPLEX); 1 if so */
+static int cx_real_part(const char *s, int n, Dec *x, double *fv, int *isflt) {
+    int part[4];
+    Dec y;
+    double g;
+    int isg;
+    pli_cx_split(s, n, part);
+    if (part[3] == 0) return 0;
+    if (!num_parse(s + part[2], part[3], &y, &g, &isg)) return 0;
+    if (part[1] == 0) { num_parse("0", 1, x, fv, isflt); return 1; }
+    return num_parse(s + part[0], part[1], x, fv, isflt);
+}
+
 static void char_num(const char *s, int n, Dec *x, double *fv, int *isflt, int line) {
-    while (!num_parse(s, n, x, fv, isflt))
+    while (!num_parse(s, n, x, fv, isflt) && !cx_real_part(s, n, x, fv, isflt))
         conv_retry(&s, &n, 612, line);
 }
 
@@ -2535,8 +2698,202 @@ void pli_raise(int cond, int oncode, int line, const char *name, const char *det
 
 /* SIGNAL (G 6.5.1.3): enablement is the compiler's to decide */
 /* an I/O condition, of file f (8.4.1) */
+static void evio_note(struct pli_file *f, int k, int oncode, int line, const char *detail);
+static int evio_defers(struct pli_file *f, int k);
+
 static void raise_io(struct pli_file *f, int k, int oncode, int line, const char *detail) {
+    if (evio_defers(f, k)) { evio_note(f, k, oncode, line, detail); return; }
     pli_raise((int)(size_t)&f->cond[k], oncode, line, f->name, detail);
+}
+
+/* --- events (IBM's: GC28-8201-4 Chapters 10 and 15) ----------------
+ * An event is a word, an MVS ECB: EV_DONE its completion value, the
+ * low 16 bits its status (FIXED BINARY(15)); EV_ACTIVE marks one an
+ * input/output statement's EVENT option has named and no WAIT has
+ * completed yet -- the run time's own bit, which MVS's POST, writing
+ * the whole word, clears.  0 is incomplete and normal.
+ *
+ * SLOW-32 does each input/output statement at once.  With EVENT, the
+ * conditions it raises -- ENDFILE, KEY, RECORD, TRANSMIT -- are kept,
+ * not raised: the WAIT for the event raises them (F: "no I/O
+ * interrupt ... will take place until the WAIT statement is
+ * executed"), the event complete with status 0 while their ON-units
+ * run and 1 after, as PL/I (F) does on TK5. */
+#define EV_DONE 0x40000000
+#define EV_ACTIVE 0x20000000
+
+struct pli_evcond {
+    int k;
+    int oncode;
+    int line;
+    char *detail;
+    char *key;
+    int klen;
+};
+
+struct pli_evio {
+    int *e;                     /* its event */
+    int mark;                   /* named by the WAIT running */
+    struct pli_file *f;
+    struct pli_evcond c[8];
+    int n;
+    struct pli_evio *next;
+};
+
+static struct pli_evio *evio_all;     /* those no WAIT has taken */
+static struct pli_evio *evio_cur;     /* the statement running's */
+
+static int evio_defers(struct pli_file *f, int k) {
+    return evio_cur && evio_cur->f == f &&
+           (k == IO_ENDFILE || k == IO_KEY || k == IO_RECORD || k == IO_TRANSMIT);
+}
+
+static char *evio_dup(const char *s, int n) {
+    char *r;
+    r = malloc((size_t)n + 1);
+    if (!r) { fprintf(stderr, "pli: no storage for an EVENT\n"); exit(1); }
+    memcpy(r, s, (size_t)n);
+    r[n] = 0;
+    return r;
+}
+
+static void evio_note(struct pli_file *f, int k, int oncode, int line, const char *detail) {
+    struct pli_evcond *c;
+    (void)f;
+    if (evio_cur->n >= 8) return;
+    c = &evio_cur->c[evio_cur->n++];
+    c->k = k;
+    c->oncode = oncode;
+    c->line = line;
+    c->detail = detail ? evio_dup(detail, (int)strlen(detail)) : NULL;
+    c->key = onkey_s ? evio_dup(onkey_s, onkey_n) : NULL;
+    c->klen = onkey_s ? onkey_n : 0;
+}
+
+/* READ, WRITE, REWRITE, DELETE ... EVENT(e), after the implicit
+ * opening: an UNBUFFERED or DIRECT file's (else ERROR, ONCODE 1009, as
+ * F has it); e not active (else ERROR, 1015) */
+void pli_io_event(struct pli_file *f, int *e, int line) {
+    struct pli_evio *v;
+    evio_cur = NULL;
+    if (!f->open || !(f->oattrs & (F_UNBUFFERED | F_DIRECT))) {
+        pli_raise(C_ERROR, 1009, line, NULL, "EVENT on a file neither UNBUFFERED nor DIRECT");
+        return;
+    }
+    if (*e & EV_ACTIVE) {
+        pli_raise(C_ERROR, 1015, line, NULL, "the EVENT variable is already in use");
+        return;
+    }
+    v = calloc(1, sizeof(*v));
+    if (!v) { fprintf(stderr, "pli: no storage for an EVENT\n"); exit(1); }
+    v->e = e;
+    v->f = f;
+    v->next = evio_all;
+    evio_all = v;
+    *e = EV_ACTIVE;
+    evio_cur = v;
+}
+
+void pli_io_event_end(void) {
+    evio_cur = NULL;
+}
+
+/* WAIT: the input/output events among those it names completed, the
+ * conditions their statements raised raised now -- in the order the
+ * statements ran, not the order the WAIT names them (F: "does not
+ * depend on the order in which the event names appear").  The WAIT
+ * marks each (pli_wait_mark), then takes them (pli_wait_io) */
+void pli_wait_mark(int *e) {
+    struct pli_evio *v;
+    if (!(*e & EV_ACTIVE)) return;
+    for (v = evio_all; v; v = v->next)
+        if (v->e == e) v->mark = 1;
+}
+
+void pli_wait_io(void) {
+    for (;;) {
+        struct pli_evio **pp;
+        struct pli_evio **old;
+        struct pli_evio *v;
+        int i;
+        old = NULL;
+        for (pp = &evio_all; *pp; pp = &(*pp)->next)      /* newest first: the last marked is the oldest */
+            if ((*pp)->mark) old = pp;
+        if (!old) return;
+        v = *old;
+        *old = v->next;
+        *v->e = EV_DONE;
+        for (i = 0; i < v->n; i++) {
+            struct pli_evcond *c;
+            c = &v->c[i];
+            onkey_s = c->key;
+            onkey_n = c->klen;
+            pli_raise((int)(size_t)&v->f->cond[c->k], c->oncode, c->line, v->f->name, c->detail);
+            onkey_s = NULL;
+        }
+        if (v->n) *v->e = (*v->e & ~0xFFFF) | 1;      /* abnormal, after the ON-units */
+        for (i = 0; i < v->n; i++) { free(v->c[i].detail); free(v->c[i].key); }
+        free(v);
+    }
+}
+
+/* the file closes: its events with it (F's rule g), complete */
+static void evio_close(struct pli_file *f) {
+    struct pli_evio **pp;
+    pp = &evio_all;
+    while (*pp) {
+        struct pli_evio *v;
+        v = *pp;
+        if (v->f == f) {
+            int i;
+            *pp = v->next;
+            *v->e = EV_DONE | (v->n ? 1 : 0);
+            for (i = 0; i < v->n; i++) { free(v->c[i].detail); free(v->c[i].key); }
+            free(v);
+        } else pp = &v->next;
+    }
+}
+
+/* WAIT on SLOW-32, which runs one task: after the input/output events
+ * have been taken, done of the n events are complete; fewer than need
+ * (n when need < 0 or more than n), and nothing will complete the rest
+ * -- F's ERROR, ONCODE 3900, an attempt to wait on an inactive and
+ * incomplete event */
+void pli_wait_check(int done, int need, int n, int line) {
+    if (need < 0 || need > n) need = n;
+    if (done < need)
+        pli_raise(C_ERROR, 3900, line, NULL, "WAIT on an inactive and incomplete event: nothing will complete it");
+}
+
+int pli_ev_completion(int *e) { return (*e & EV_DONE) != 0; }
+int pli_ev_status(int *e) { return (short)(*e & 0xFFFF); }
+
+/* COMPLETION(e) = b: not of an active event (ERROR, 3904) */
+void pli_ev_set_completion(int *e, int b, int line) {
+    if (*e & EV_ACTIVE) { pli_raise(C_ERROR, 3904, line, NULL, "COMPLETION of an active EVENT"); return; }
+    *e = (*e & ~EV_DONE) | (b ? EV_DONE : 0);
+}
+
+void pli_ev_set_status(int *e, int v) {
+    *e = (*e & ~0xFFFF) | (v & 0xFFFF);
+}
+
+/* e = x: both values; not to an active event (ERROR, 3906) */
+void pli_ev_assign(int *e, int *x, int line) {
+    if (*e & EV_ACTIVE) { pli_raise(C_ERROR, 3906, line, NULL, "assignment to an active EVENT"); return; }
+    *e = *x & (EV_DONE | 0xFFFF);
+}
+
+/* DISPLAY ... REPLY(c) EVENT(e): the reply read at once here, so the
+ * event complete when the statement ends; e not active (1015) */
+int pli_display_event(int *e, int line) {
+    if (*e & EV_ACTIVE) { pli_raise(C_ERROR, 1015, line, NULL, "the EVENT variable is already in use"); return 0; }
+    *e = 0;
+    return 1;
+}
+
+void pli_display_event_end(int *e) {
+    *e = EV_DONE;
 }
 
 /* the condition of ENDFILE(F) and the rest, for ON, SIGNAL, REVERT */
@@ -2555,6 +2912,53 @@ char *pli_onfile(int *len) {
         }
     *len = 0;
     return "";
+}
+
+/* characters to COMPLEX (GC28-8201-4 Section F): a real constant, an
+ * imaginary one, or the two joined by a sign, blanks around it --
+ * 1.5, 2I, -1.5E+2-2.0I.  The real and imaginary parts' strings into
+ * part[0..3] (each an offset and a length: none for a missing part,
+ * which is 0); their conversion raises CONVERSION if either is not a
+ * number.  The split is at the last sign that neither begins the
+ * string nor follows an exponent's E, the imaginary part's I gone. */
+void pli_cx_split(const char *s, int n, int *part) {
+    int a;
+    int b;
+    int i;
+    int k;
+    a = 0;
+    b = n;
+    while (a < b && s[a] == ' ') a++;
+    while (b > a && s[b - 1] == ' ') b--;
+    if (b > a && (s[b - 1] == 'I' || s[b - 1] == 'i')) {
+        k = a;
+        for (i = b - 2; i > a; i--)
+            if ((s[i] == '+' || s[i] == '-') && s[i - 1] != 'E' && s[i - 1] != 'e') { k = i; break; }
+        part[0] = a; part[1] = k - a;
+        part[2] = k; part[3] = b - 1 - k;
+        return;
+    }
+    part[0] = a; part[1] = b - a;
+    part[2] = 0; part[3] = 0;
+}
+
+/* COMPLEX to characters (GC28-8201-4 Section F): the real part's
+ * string as it is, the imaginary part's without its blanks and always
+ * signed, and I, then the blanks taken from the imaginary part -- the
+ * two parts' lengths and one, as F has it; the length */
+int pli_cx_char(char *buf, const char *a, int na, const char *b, int nb) {
+    int n;
+    int full;
+    full = na + nb + 1;
+    memcpy(buf, a, (size_t)na);
+    n = na;
+    while (nb > 0 && *b == ' ') { b++; nb--; }
+    if (nb > 0 && *b != '-' && *b != '+') buf[n++] = '+';
+    memcpy(buf + n, b, (size_t)nb);
+    n = n + nb;
+    buf[n++] = 'I';
+    while (n < full) buf[n++] = ' ';
+    return n;
 }
 
 /* DISPLAY (GC28-8201-4 Section J): the message to the operator, F's
@@ -3706,6 +4110,78 @@ static int val_num(const char *s, int n, int d, int ise, char *out) {
 /* one data item's input by its format item: as pli_get_item's kinds */
 static int ein(struct pli_file *f, int *fmv, char **s, int *n);
 
+/* pli_ein_cx's: ein returns -2 at a field it cannot convert, CONVERSION
+ * not raised, its ONCODE in ein_code; each field's text in ein_raw */
+static int ein_noretry;
+static int ein_code;
+static char *ein_raw;
+static int ein_rawn;
+
+static char *ein_keep(char *b, const char *s, int n) {
+    b = realloc(b, (size_t)n + 1);
+    if (!b) { fprintf(stderr, "pli: no storage for input\n"); exit(1); }
+    memcpy(b, s, (size_t)n);
+    b[n] = 0;
+    return b;
+}
+
+/* a C format item's input (GC28-8201-4 Chapter 9): the real and the
+ * imaginary part from adjacent fields, fmv and fmv + 7 their formats.
+ * Either not a number is CONVERSION once, ONSOURCE the two fields
+ * together, as F has it; on a normal return the new ONSOURCE is taken
+ * as a complex constant.  The parts' texts into *s, *n and *s2, *n2;
+ * 3, or -1 at the end of the data. */
+int pli_ein_cx(struct pli_file *f, int *fmv, char **s, int *n, char **s2, int *n2) {
+    static char *v1;
+    static char *v2;
+    static char *r1;
+    static char *src;
+    int k1;
+    int k2;
+    int c1;
+    int n1;
+    int m1;
+    char *t;
+    int tn;
+    ein_noretry = 1;
+    k1 = ein(f, fmv, &t, &tn);
+    if (k1 == -1) { ein_noretry = 0; return -1; }
+    c1 = ein_code;
+    r1 = ein_keep(r1, ein_raw, ein_rawn);
+    n1 = ein_rawn;
+    m1 = 0;
+    if (k1 > 0) { v1 = ein_keep(v1, t, tn); m1 = tn; }
+    k2 = ein(f, fmv + 7, &t, &tn);
+    ein_noretry = 0;
+    if (k2 == -1) return -1;
+    if (k1 > 0 && k2 > 0) {
+        v2 = ein_keep(v2, t, tn);
+        *s = v1; *n = m1;
+        *s2 = v2; *n2 = tn;
+        f->count++;
+        return 3;
+    }
+    {
+        const char *ns;
+        int nn;
+        int part[4];
+        src = realloc(src, (size_t)(n1 + ein_rawn) + 1);
+        if (!src) { fprintf(stderr, "pli: no storage for input\n"); exit(1); }
+        memcpy(src, r1, (size_t)n1);
+        memcpy(src + n1, ein_raw, (size_t)ein_rawn);
+        ns = src;
+        nn = n1 + ein_rawn;
+        if (!conv_retry(&ns, &nn, k1 < 0 ? c1 : ein_code, io_line)) return -1;
+        pli_cx_split(ns, nn, part);
+        v1 = ein_keep(v1, ns + part[0], part[1]);
+        v2 = ein_keep(v2, ns + part[2], part[3]);
+        *s = v1; *n = part[1];
+        *s2 = v2; *n2 = part[3];
+        f->count++;
+        return 3;
+    }
+}
+
 int pli_ein(struct pli_file *f, int *fmv, char **s, int *n) {
     int k;
     k = ein(f, fmv, s, n);
@@ -3772,6 +4248,7 @@ static int ein(struct pli_file *f, int *fmv, char **s, int *n) {
             memcpy(keep, tokb, (size_t)k + 1);
             src = keep;
             srcn = k;
+            if (ein_noretry) { ein_raw = ein_keep(ein_raw, keep, k); ein_rawn = k; }
             for (;;) {
                 int ok;
                 ok = 0;
@@ -3865,9 +4342,12 @@ static int ein(struct pli_file *f, int *fmv, char **s, int *n) {
                 {
                     const char *ns;
                     int nn;
+                    int code;
                     ns = src;
                     nn = srcn;
-                    if (!conv_retry(&ns, &nn, fm.kind == FK_E ? 607 : fm.kind == FK_B ? 610 : fm.kind == FK_P ? (pic_ischar(fm.pic, (int)strlen(fm.pic)) ? 625 : 622) : 604, io_line)) {
+                    code = fm.kind == FK_E ? 607 : fm.kind == FK_B ? 610 : fm.kind == FK_P ? (pic_ischar(fm.pic, (int)strlen(fm.pic)) ? 625 : 622) : 604;
+                    if (ein_noretry) { ein_code = code; free(keep); return -2; }
+                    if (!conv_retry(&ns, &nn, code, io_line)) {
                         free(keep);
                         return -1;
                     }
@@ -4715,8 +5195,9 @@ void pli_rec_begin(struct pli_file *f, int which, int line) {
     int a;
     io_line = line;
     a = F_RECORD;
-    if (!(f->attrs & F_UPDATE)) a = a | (which == 0 ? F_INPUT : which == 1 ? F_OUTPUT : 0);
+    if (!(f->attrs & (F_UPDATE | F_EXCLUSIVE))) a = a | (which == 0 ? F_INPUT : which == 1 ? F_OUTPUT : 0);
     if (which >= 2) a = a | F_UPDATE;
+    if (which == 4) a = a | F_EXCLUSIVE;          /* UNLOCK's implicit opening */
     if (!f->open && !file_open(f, a, NULL, 0, -1, -1)) {
         raise_io(f, IO_UNDEFINEDFILE, 84, line, "the file cannot be opened");
         if (!f->open) pli_raise(C_ERROR, 84, line, NULL, "the file is not open after UNDEFINEDFILE");
@@ -4724,6 +5205,33 @@ void pli_rec_begin(struct pli_file *f, int which, int line) {
     if (!(f->oattrs & F_RECORD))
         pli_raise(C_ERROR, 1009, line, NULL, "a record statement on a file not open for RECORD");
     io_cur = f;
+}
+
+/* EXCLUSIVE files (IBM's, GC28-8201-4 Chapter 15): SLOW-32 runs one
+ * task, so a record a READ locks is its own and no statement waits;
+ * NOLOCK and UNLOCK change nothing.  Both want an EXCLUSIVE file, as
+ * PL/I (F) has it: else ERROR, ONCODE 1009 */
+void pli_nolock(struct pli_file *f, int line) {
+    if (f->open && !(f->oattrs & F_EXCLUSIVE))
+        pli_raise(C_ERROR, 1009, line, NULL, "READ NOLOCK on a file not EXCLUSIVE");
+}
+
+/* DELAY(n) (GC28-8201-4 Section J): n milliseconds, none for n <= 0
+ * (on SLOW-32 the emulator's sleep service, by the C library's
+ * nanosleep; on MVS pli370's STIMER) */
+void pli_delay(int ms, int line) {
+    struct timespec t;
+    (void)line;
+    if (ms <= 0) return;
+    fflush(stdout);
+    t.tv_sec = ms / 1000;
+    t.tv_nsec = (long)(ms % 1000) * 1000000L;
+    nanosleep(&t, NULL);
+}
+
+void pli_unlock(struct pli_file *f, int line) {
+    if (f->open && !(f->oattrs & F_EXCLUSIVE))
+        pli_raise(C_ERROR, 1009, line, NULL, "UNLOCK on a file not EXCLUSIVE");
 }
 
 /* READ (8.7.1.2): to the record, the next or the key's; -1 when ENDFILE

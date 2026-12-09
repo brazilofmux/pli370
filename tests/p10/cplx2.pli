@@ -1,0 +1,23 @@
+ CPLX2: PROC OPTIONS(MAIN);
+   /* COMPLEX: FIXED DECIMAL division, COMPLEX alone (FLOAT DECIMAL
+      (6)), array assignment and expressions, a binary imaginary
+      constant, conversion to FIXED and FLOAT, ABS of fixed values
+      (rounded, as F has it). */
+   DCL A COMPLEX FIXED DEC(5,2), B COMPLEX FIXED DEC(3);
+   DCL Z COMPLEX, ZA(3) COMPLEX FLOAT DEC(6), K FIXED BIN(15);
+   DCL Q COMPLEX FIXED BIN(15,3), F FLOAT DEC(6);
+   A = 3.25 - 1.5I;  B = 3 + 4I;
+   PUT SKIP LIST(A / B);
+   B = 1 - 1I;  PUT SKIP LIST(A / B);
+   Z = 2.5 + 1I;  PUT SKIP LIST(Z);
+   ZA = 1I;  PUT SKIP LIST(ZA);
+   ZA = ZA * 2 + Z;  PUT SKIP LIST(ZA);
+   ZA(2) = 7;  PUT SKIP LIST(ZA(2) = 7, ZA(1) ^= 7);
+   Q = 1.1BI;  PUT SKIP LIST(Q);
+   K = A;  PUT SKIP LIST(K);
+   F = A * A;  PUT SKIP LIST(F);
+   PUT SKIP LIST(ABS(A), ABS(3+4I));
+   PUT SKIP LIST(CONJG(A) * A);
+   PUT SKIP LIST(-(1I));
+   PUT SKIP LIST(1I * 1I, 2E0I / 1E0I);
+ END CPLX2;

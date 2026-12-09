@@ -1,0 +1,24 @@
+ CPLXIO: PROC OPTIONS(MAIN);
+   /* The C format item (GC28-8201-4 Chapter 9): C(r) and C(r, r),
+      F, E and P inside; a COMPLEX value by a real item (its real
+      part) and a real one by C (imaginary part 0), on output and
+      input. */
+   DCL Z COMPLEX FLOAT DEC(6), A COMPLEX FIXED DEC(5,2);
+   DCL X FIXED DEC(5,2), W FIXED BIN(15), Y FIXED BIN(15);
+   DCL ZA(2) COMPLEX FIXED DEC(3);
+   Z = 1.5 - 2.25I;  A = -3.5 + 4I;  X = 7.25;  W = 9;
+   PUT SKIP EDIT(Z) (C(F(8,2)));
+   PUT SKIP EDIT(Z, 'I') (C(F(8,2), E(12,3)), A);
+   PUT SKIP EDIT(A, A) (C(F(7,1)), C(P'S999V.99'));
+   PUT SKIP EDIT(Z) (F(8,2));
+   PUT SKIP EDIT(X, '/') (C(F(8,2)), A);
+   PUT SKIP EDIT(Z, W, A) (C(F(6,1)), F(4));
+   PUT SKIP EDIT(W, Z, X) (F(3), C(F(W,1)), F(7,2));
+   GET SKIP EDIT(Z) (C(F(5), F(5)));  PUT SKIP LIST(Z);
+   GET SKIP EDIT(A) (C(F(5,1)));  PUT SKIP LIST(A);
+   GET SKIP EDIT(Z) (F(5));  PUT SKIP LIST(Z);
+   GET SKIP EDIT(X, Y) (C(F(4)), F(3));  PUT SKIP LIST(X, Y);
+   GET SKIP EDIT(ZA) (C(F(3)));  PUT SKIP LIST(ZA);
+   GET SKIP EDIT(Z, Y) (C(E(10,2), F(3)), F(2));
+   PUT SKIP LIST(Z, Y);
+ END CPLXIO;

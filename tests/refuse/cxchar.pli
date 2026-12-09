@@ -1,0 +1,4 @@
+ /* EXPECT: COMPLEX is for arithmetic data */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL C CHAR(4) COMPLEX;
+ END R;

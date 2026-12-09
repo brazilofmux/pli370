@@ -151,6 +151,8 @@ static int flt_wide(Val x, int *hi);
 static Val to_flt(Val x, PTy t) {
     int lo;
     int hi;
+    if (x.t.cx) x = cx_re(x);
+    t.cx = 0;
     if (ty_float(x.t)) {
         if (flt_long(x.t) == flt_long(t)) { x.t = t; return x; }
         if (flt_long(t)) {
@@ -219,6 +221,8 @@ static int flt_to_int(Val x) {
 static Val flt_to_dec(Val x, PTy rt) {
     Val r;
     int args[4];
+    if (x.t.cx) x = cx_re(x);
+    rt.cx = 0;
     int tags[4];
     int hi;
     memset(&r, 0, sizeof(r));
@@ -542,6 +546,25 @@ static Val flt_math(int fn, Val x, Val *y, PTy rt) {
     return flt_check(to_flt(v_flt(lo, hi, ty_flt(TK_FLTBIN, N_FLTBIN)), rt), fn == MF_EXP ? iconst(1) : -1);
 }
 
+/* a mathematical function of a COMPLEX value, or x ** y, by the run
+ * time's pli_cmath (GC28-8201-4 Figure G-1): x and y, COMPLEX FLOAT
+ * BINARY(53), in a buffer of the frame's, the value back in it; rt
+ * the value's type */
+static Val cx_math(int fn, Val x, Val *y, PTy rt) {
+    PTy f;
+    int buf;
+    Val v;
+    f = ty_flt(TK_FLTBIN, N_FLTBIN);
+    f.cx = 1;
+    buf = frame_alloc(32, 8);
+    store_at(buf, f, x, NULL);
+    if (y) store_at(addi(buf, 16), f, *y, NULL);
+    call3("pli_cmath", iconst(fn), buf, iconst(hw_cond_line()));
+    v = load_at(buf, f, NULL);
+    rt.cx = 0;
+    return cx_make(flt_check(to_flt(cx_re(v), rt), -1), flt_check(to_flt(cx_im(v), rt), -1));
+}
+
 static struct { char *name; int fn; int nargs; } math_bifs[] = {
     { "SQRT", MF_SQRT, 1 }, { "EXP", MF_EXP, 1 }, { "LOG", MF_LOG, 1 }, { "LOG2", MF_LOG2, 1 },
     { "LOG10", MF_LOG10, 1 }, { "SIN", MF_SIN, 1 }, { "COS", MF_COS, 1 }, { "TAN", MF_TAN, 1 },
@@ -554,7 +577,10 @@ static struct { char *name; int fn; int nargs; } math_bifs[] = {
 static Val fix_to(Val x, PTy rt);
 
 /* x ** y (G 9.4.2.15) */
+static Val cx_power(Val x, Val y);
+
 static Val ex_power(Val x, Val y) {
+    if (x.t.cx || y.t.cx) return cx_power(x, y);
     int yk;
     /* Case 1: x fixed, y a positive integer constant, and the result's
      * precision within N: fixed, by repeated multiplication */
@@ -589,4 +615,42 @@ static Val ex_power(Val x, Val y) {
     }
     /* Case 3: float of the common base */
     return flt_math(MF_POW, x, &y, flt_common(x.t, y.t));
+}
+
+/* x ** y, x or y COMPLEX (GC28-8201-4 Chapter 3; Figure G-1's
+ * exponentiation): y a positive integer constant and x fixed, fixed by
+ * repeated multiplication as a real x is (the result's precision
+ * ((p+1)*n-1, q*n)); y real and an integer, float of x's base by
+ * repeated multiplication at run time; else EXP(y*LOG(x)), float of
+ * the common base -- 0 ** y ERROR unless y is real and positive */
+static Val cx_power(Val x, Val y) {
+    int yk;
+    PTy rt;
+    yk = 0;
+    if (!y.t.cx) {
+        if (y.t.k == TK_FIXDEC && y.isk && y.t.q == 0 && y.kv > 0 && y.kv < 64) yk = (int)y.kv;
+        if (y.t.k == TK_FIXBIN && h_kind[y.v] == HI_ICONST && h_val[y.v] > 0 && h_val[y.v] < 64) yk = h_val[y.v];
+    }
+    if (ty_fixed(x.t) && yk > 0 && (x.t.p + 1) * yk - 1 <= nmax(x.t.k) &&
+        !(x.t.k == TK_FIXBIN && x.t.q * yk > N_FIXBIN)) {
+        Val r;
+        int i;
+        rt = ty_fixed_k(x.t.k, (x.t.p + 1) * yk - 1, x.t.q * yk);
+        r = x;
+        for (i = 1; i < yk; i++) r = cx_arith2(T_STAR, r, x);
+        return cx_make(cx_fit(cx_re(r), rt), cx_fit(cx_im(r), rt));
+    }
+    if (!y.t.cx && ty_fixed(y.t) && y.t.q == 0) {
+        rt = ty_conv_flt(x.t, ty_bin(x.t));
+        return cx_math(MF_POWI, x, &y, rt);
+    }
+    {
+        PTy xt;
+        PTy yt;
+        xt = ty_float(x.t) ? x.t : ty_conv_flt(x.t, ty_bin(x.t));
+        yt = ty_float(y.t) ? y.t : ty_conv_flt(y.t, ty_bin(y.t));
+        xt.cx = yt.cx = 0;
+        rt = flt_common(xt, yt);
+    }
+    return cx_math(MF_POW, x, &y, rt);
 }

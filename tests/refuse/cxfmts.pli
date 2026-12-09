@@ -1,0 +1,6 @@
+ /* STRICT EXPECT: the C format item is IBM's */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL X FLOAT DEC(6);
+    X = 1;
+    PUT EDIT(X) (C(F(5)));
+ END R;

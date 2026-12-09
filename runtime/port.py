@@ -44,8 +44,8 @@ What differs:
   its declaration stays, so the run time's C calls it too.
 - The C stack is 512K, not libc370's 256K: the PL/I stack is its
   first 256K (S1).
-- DATE and TIME from time(): libc370 has no gettimeofday, so the
-  milliseconds are 000.
+- DATE and TIME from the TOD clock (__getclk, __todsec): libc370 has
+  no gettimeofday.
 - 64-bit arithmetic stays: fix_chars takes a long long, which a
   FIXED DECIMAL(15) needs (fort370 found cc370's long long unreliable
   in one conversion of its own; tests/p2/decimal.pli holds these).
@@ -491,8 +491,12 @@ rep('''    x->n = k < p ? k : p;
     for (i = 0; i < x->n; i++) if (x->d[i] > 9) x->d[i] = 0;
 ''')
 
-# DATE and TIME: seconds from time()
-rep('#include <sys/time.h>\n', '')
+# DATE and TIME from one reading of the TOD clock (libc370 has no
+# gettimeofday): the seconds as time() gives them (__todsec), and the
+# thousandths the microseconds past them, TOD bit 51 being one
+# microsecond, counted in a double (exact to 2**56 in HFP's long form;
+# cc370's long long is not trusted here).  2208988800 is 1900 to 1970.
+rep('#include <sys/time.h>\n', '#include <mvs/clock.h>\n')
 rep('''    struct timeval tv;
     struct tm *t;
     time_t now;
@@ -502,10 +506,19 @@ rep('''    struct timeval tv;
     t = localtime(&now);''', '''    struct tm *t;
     time_t now;
     char b[32];
-    now = time(NULL);
+    unsigned int tod[2];
+    double us;
+    int ms;
+    __getclk(tod);
+    now = (time_t)__todsec(tod);
+    us = (double)tod[0] * 1048576.0 + (double)(tod[1] >> 12)
+         - ((double)(unsigned int)now + 2208988800.0) * 1000000.0;
+    ms = (int)(us / 1000.0);
+    if (ms < 0) ms = 0;
+    if (ms > 999) ms = 999;
     t = localtime(&now);''')
 rep('''t->tm_hour, t->tm_min, t->tm_sec, (int)(tv.tv_usec / 1000));''',
-    '''t->tm_hour, t->tm_min, t->tm_sec, 0);''')
+    '''t->tm_hour, t->tm_min, t->tm_sec, ms);''')
 
 # Record files are MVS's (docs/PLAN.md, S4).  A RECORD file that is not
 # KEYED is its DD's data set through libc370's record mode, one fread
@@ -1869,6 +1882,49 @@ rep("""    if (n > 72) n = 72;
 rep("""#include <string.h>
 """, """#include <string.h>
 #include <mvs/wto.h>
+""")
+
+# COMPLEX (pli 0a9b2841): libc370 has no hypot.  |x+yI| as
+# max * sqrt(1 + (min/max)**2), which neither overflows nor underflows
+# where the answer does not; with HFP's range (7.2E+75) that matters.
+rep("""static void cx_div(double a, double b, double c, double d, double *re, double *im) {
+""", """static double pli_hypot(double x, double y) {      /* pli370 */
+    double t;
+    if (x < 0) x = -x;
+    if (y < 0) y = -y;
+    if (x < y) { t = x; x = y; y = t; }
+    if (x == 0) return 0;
+    t = y / x;
+    return x * sqrt(1 + t * t);
+}
+#define hypot pli_hypot
+
+static void cx_div(double a, double b, double c, double d, double *re, double *im) {
+""")
+
+# DELAY(n) (pli 3661fd26): libc370's usleep, an STIMER WAIT, where
+# libpli has nanosleep; a second at a time, so that no count of
+# microseconds passes 32 bits.
+rep("""void pli_delay(int ms, int line) {
+    struct timespec t;
+    (void)line;
+    if (ms <= 0) return;
+    fflush(stdout);
+    t.tv_sec = ms / 1000;
+    t.tv_nsec = (long)(ms % 1000) * 1000000L;
+    nanosleep(&t, NULL);
+}""", """void pli_delay(int ms, int line) {
+    (void)line;
+    if (ms <= 0) return;
+    fflush(stdout);
+    while (ms > 1000) { usleep(1000000u); ms -= 1000; }
+    usleep((unsigned)ms * 1000u);
+}""")
+rep("""#include <string.h>
+#include <mvs/wto.h>
+""", """#include <string.h>
+#include <mvs/wto.h>
+#include <unistd.h>
 """)
 
 # READ IGNORE(n) (pli da70967d): n sequential READs, the record

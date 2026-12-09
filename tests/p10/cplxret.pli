@@ -1,0 +1,25 @@
+ CPLXRET: PROC OPTIONS(MAIN);
+   /* RETURNS(COMPLEX ...), FIXED and FLOAT: the value through the
+      hidden result.  F types a function's value by its name's
+      default attributes (IEM0567I), so it has no .plif. */
+   DCL Z COMPLEX FLOAT DEC(6) INIT(1+2I), A COMPLEX FIXED DEC(5,2);
+   DCL ZA(2) COMPLEX FIXED BIN(15), B COMPLEX FIXED DEC(3);
+   DCL W COMPLEX FIXED DEC(4,1);
+ FB: PROC(X) RETURNS(COMPLEX FIXED DEC(3));
+   DCL X COMPLEX FIXED DEC(5,2);
+   RETURN(X * 2);
+ END FB;
+ FZ: PROC(X) RETURNS(COMPLEX FLOAT DEC(6));
+   DCL X COMPLEX FLOAT DEC(6);
+   RETURN(X * 2);
+ END FZ;
+ FW: PROC(X) RETURNS(COMPLEX FIXED DEC(4,1));
+   DCL X COMPLEX FIXED DEC(5,2);
+   RETURN(CONJG(X));
+ END FW;
+   A = -3.25 + 1.5I;  ZA(1) = 1I;  ZA(2) = 2 - 3I;
+   PUT DATA(Z, A, ZA);
+   PUT SKIP LIST(SUM(ZA), PROD(ZA));
+   B = FB(A);  PUT SKIP LIST(B, FZ(Z));
+   W = FW(A);  PUT SKIP LIST(W);
+ END CPLXRET;

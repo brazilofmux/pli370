@@ -155,12 +155,13 @@ static int lx_count_nl(char *ts, char *te) {
         '\n'          => { line = line + 1; };
         cmt           => { line = line + lx_count_nl((char *)ts, (char *)te); };
         ident         => { lx_ident(line, (char *)ts, (char *)te); };
-        num           => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
-        [01]+ [bB]    => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
+        # an I after any of them: IBM's imaginary constant (27I, 1.1BI)
+        num [iI]?     => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
+        [01]+ [bB] [iI]? => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
         # PL/I (F)'s binary constants with a point or an exponent
-        ( [01]+ '.' [01]* | '.' [01]+ ) ( [eE] [+\-]? digit+ )? [bB]
+        ( [01]+ '.' [01]* | '.' [01]+ ) ( [eE] [+\-]? digit+ )? [bB] [iI]?
                       => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
-        [01]+ [eE] [+\-]? digit+ [bB]
+        [01]+ [eE] [+\-]? digit+ [bB] [iI]?
                       => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
         str [bB]      => { lx_string(T_BSTR, line, (char *)ts, (char *)te - 1);
                            line = line + lx_count_nl((char *)ts, (char *)te); };

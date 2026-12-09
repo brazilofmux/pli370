@@ -18,6 +18,8 @@ it is used:
 | `SEQUENTIAL` | records in order (the default) |
 | `DIRECT` | records by key, in any order |
 | `KEYED` | records have keys: KEY, KEYFROM and KEYTO may be used |
+| `BUFFERED`, `UNBUFFERED` | SEQUENTIAL only; BUFFERED is the default.  The EVENT option needs UNBUFFERED (or DIRECT) |
+| `EXCLUSIVE` | DIRECT UPDATE KEYED, its records locked for the task that reads them |
 | `ENVIRONMENT(...)` | PL/I (F)'s options: CONSECUTIVE, INDEXED, REGIONAL(1), F(n), V(n), and the like are accepted and ignored |
 
 INPUT, OUTPUT, UPDATE, SEQUENTIAL and DIRECT may be given on OPEN
@@ -38,11 +40,26 @@ The statements:
 | `REWRITE FILE(f) FROM(v);` | v over the record last read |
 | `REWRITE FILE(f) FROM(v) KEY(k);` | v over the record with key k |
 | `DELETE FILE(f) KEY(k);` | the record with key k, or the one last read |
+| `UNLOCK FILE(f) KEY(k);` | an EXCLUSIVE file's record k unlocked |
 | `LOCATE b FILE(f);` | a new record for the BASED variable b to be built in |
 | `READ FILE(f) IGNORE(n);` | the next n records passed over |
 
-`READ FILE(f);` alone is `IGNORE(1)`, as in PL/I (F).  The EVENT
-option of the record statements is not taken (section 1.6).
+`READ FILE(f);` alone is `IGNORE(1)`, as in PL/I (F).
+
+READ, WRITE, REWRITE and DELETE take an `EVENT(e)` option on an
+UNBUFFERED or DIRECT file.  PLIRT does the statement at once; a WAIT
+for e then raises the ENDFILE, KEY, RECORD or TRANSMIT the statement
+met, in the order the statements ran, as F does: e is complete with
+STATUS 0 while the ON-unit runs, and 1 after.  CLOSE completes an
+event still active on its file.  EVENT on a BUFFERED file (a
+SEQUENTIAL file is BUFFERED unless declared UNBUFFERED) is ERROR,
+ONCODE 1009, and on an event still active, ONCODE 1015.
+
+An **EXCLUSIVE** file is a DIRECT UPDATE KEYED one whose records a
+program may lock against other tasks.  PLIRT runs one task, so every
+lock is granted at once: `READ ... NOLOCK` and `UNLOCK FILE(f)
+KEY(k);` are taken and do nothing further.  Either on a file that is
+not EXCLUSIVE is ERROR, ONCODE 1009.
 
 A record is its variable's storage, byte for byte.  A structure's
 layout therefore matters when the data set is shared with other

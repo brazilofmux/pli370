@@ -1,0 +1,38 @@
+ EVKEY: PROC OPTIONS(MAIN);
+   /* EVENT on a DIRECT file: KEY and RECORD kept for the WAIT, in the
+      order raised; DISPLAY ... REPLY ... EVENT complete at once (the
+      reply read then); CLOSE completing an active event; WAIT(...)(0)
+      and (1) with one event incomplete.  F's DIRECT files are REGIONAL
+      or INDEXED data sets, so it has no .plif. */
+   DCL ONKEY BUILTIN;
+   DCL D FILE RECORD KEYED DIRECT, R CHAR(4), K CHAR(2);
+   DCL U FILE RECORD UNBUFFERED, C CHAR(6) VARYING;
+   DCL (E, EA(2)) EVENT, 1 S, 2 SE EVENT, 2 N FIXED BIN(15);
+   ON KEY(D) PUT SKIP LIST('KEY', ONKEY, COMPLETION(E), STATUS(E));
+   ON RECORD(D) PUT SKIP LIST('RECORD', ONKEY);
+   OPEN FILE(D) OUTPUT;
+   R = 'AAAA'; WRITE FILE(D) FROM(R) KEYFROM('A1') EVENT(E);
+   WAIT(E);
+   CLOSE FILE(D);
+   OPEN FILE(D) INPUT;
+   READ FILE(D) INTO(R) KEY('ZZ') EVENT(E);
+   PUT SKIP LIST('AFTER READ', COMPLETION(E));
+   READ FILE(D) INTO(K) KEY('A1') EVENT(EA(2));
+   PUT SKIP LIST('BEFORE WAIT');
+   WAIT(EA(2), E);
+   PUT SKIP LIST('WAITED', STATUS(E), STATUS(EA(2)));
+   DISPLAY('NAME?') REPLY(C) EVENT(S.SE);
+   PUT SKIP LIST('REPLY', C, COMPLETION(S.SE), STATUS(S.SE));
+   EA(1) = S.SE;
+   PUT SKIP LIST(COMPLETION(EA(1)));
+   OPEN FILE(U) OUTPUT;
+   WRITE FILE(U) FROM(R) EVENT(E);
+   CLOSE FILE(U);
+   PUT SKIP LIST('CLOSED', COMPLETION(E), STATUS(E));
+   STATUS(E) = -3;
+   COMPLETION(E) = '';
+   PUT SKIP LIST(COMPLETION(E), STATUS(E));
+   WAIT(E, EA(1)) (0);
+   WAIT(E, EA(1)) (1);
+   PUT SKIP LIST('DONE');
+ END EVKEY;

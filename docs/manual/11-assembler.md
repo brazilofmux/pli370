@@ -140,8 +140,9 @@ later steps of the job can test with COND (section 2.7).
 ## Events
 
 An EVENT variable is a fullword, an MVS event control block, 0 when
-its storage is allocated.  A program passes it to an assembler
-routine or system service that will post it, and waits:
+its storage is allocated: incomplete, status 0.  A record statement's
+EVENT option (section 10.1) or DISPLAY's (section 9.7) completes it,
+and so can an assembler routine or system service that posts it:
 
 ```{.pli .compile}
 TIMER: PROCEDURE OPTIONS(MAIN);
@@ -154,14 +155,23 @@ END TIMER;
 ```
 
 `WAIT(e1, e2, ...) (n)` waits until n of the events are complete, or
-all of them without n.  It issues MVS's WAIT on the ECBs.  An EVENT
-cannot be assigned or given INITIAL; nothing in PL/I posts it.
+all of them without n.  It issues MVS's WAIT on the ECBs.  The
+built-ins COMPLETION(e) (`'1'B` when complete) and STATUS(e) (a FIXED
+BINARY(15) value) read an event, and as pseudo-variables set it:
+`COMPLETION(E) = '1'B;` posts it.  An event can be assigned another
+event, both values; neither is allowed while it is active, waiting on
+a statement's EVENT option (ERROR, ONCODE 3904 and 3906).  An event
+completed by MVS's POST has the status the post code gives, its low
+16 bits.
 
 MVS's POST needs an ECB on a fullword boundary.  An EVENT is always
 on one, in a structure too: PLI370 places a structure in storage as
 PL/I (F) does, so that each member is on its own boundary.
-PL/I (F)'s tasking, which completes events by itself, is not taken
-(section 1.6).
+`DELAY(n);` suspends the program for n milliseconds (none when n is 0
+or less), by MVS's STIMER, whose unit is 26 microseconds.
+
+PL/I (F)'s tasking (`CALL ... TASK`, PRIORITY) is not taken (section
+1.6).
 
 ## Calling PL/I from assembler
 

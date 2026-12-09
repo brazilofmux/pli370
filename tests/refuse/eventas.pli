@@ -1,5 +1,5 @@
- /* EXPECT: an EVENT is not assigned */
+ /* EXPECT: an EVENT is assigned an event */
  R: PROCEDURE OPTIONS(MAIN);
-    DCL (E, F) EVENT;
-    E = F;
+    DCL E EVENT;
+    E = 1;
  END R;

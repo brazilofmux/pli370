@@ -1,0 +1,43 @@
+ EVIO: PROC OPTIONS(MAIN);
+   /* EVENT on an UNBUFFERED file's WRITE and READ (IBM's,
+      GC28-8201-4 Chapter 10): the statement done, the event
+      incomplete and active until a WAIT; ENDFILE raised at the WAIT,
+      the event complete with status 0 in its ON-unit and 1 after.
+      COMPLETION, STATUS, their pseudo-variables, event assignment,
+      WAIT(...)(n).  A WAIT nothing completes is evwait's. */
+   DCL F FILE RECORD UNBUFFERED, R CHAR(8), (E1, E2) EVENT;
+   DCL N FIXED BIN(15) INIT(0);
+   ON ENDFILE(F) BEGIN;
+     PUT SKIP LIST('ENDFILE', N, COMPLETION(E1), STATUS(E1));
+   END;
+   OPEN FILE(F) OUTPUT;
+   R = 'ONE'; WRITE FILE(F) FROM(R) EVENT(E1);
+   PUT SKIP LIST('W', COMPLETION(E1), STATUS(E1));
+   WAIT(E1);
+   PUT SKIP LIST('WW', COMPLETION(E1), STATUS(E1));
+   R = 'TWO'; WRITE FILE(F) FROM(R) EVENT(E2);
+   WAIT(E2);
+   CLOSE FILE(F);
+   OPEN FILE(F) INPUT;
+   R = '';
+   READ FILE(F) INTO(R) EVENT(E1);
+   PUT SKIP LIST('R', COMPLETION(E1), STATUS(E1));
+   WAIT(E1);
+   PUT SKIP LIST('RR', R, COMPLETION(E1), STATUS(E1));
+   READ FILE(F) INTO(R) EVENT(E1);
+   WAIT(E1);
+   PUT SKIP LIST('R2', R);
+   N = 1;
+   READ FILE(F) INTO(R) EVENT(E2);
+   N = 2;
+   PUT SKIP LIST('R3', COMPLETION(E2));
+   WAIT(E2);
+   PUT SKIP LIST('R4', COMPLETION(E2), STATUS(E2));
+   COMPLETION(E1) = '0'B;
+   STATUS(E1) = 5;
+   E2 = E1;
+   PUT SKIP LIST('A', COMPLETION(E2), STATUS(E2));
+   COMPLETION(E2) = '1'B;
+   WAIT(E1, E2) (1);
+   PUT SKIP LIST('B');
+ END EVIO;

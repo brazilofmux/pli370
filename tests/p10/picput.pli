@@ -1,0 +1,12 @@
+ PICPUT: PROC OPTIONS(MAIN);
+   /* PUT LIST and EDIT's A of pictured array elements and
+      structure members: their characters (G 8.8.2.4 Step 5), as
+      a pictured variable's. */
+   DCL PA(2) PICTURE '9V.99', R PICTURE 'S99V.9';
+   DCL 1 ST, 2 M PICTURE '$99', 2 N(2) PICTURE 'Z9';
+   PA(1) = 1.25;  PA(2) = 3;  R = -4.5;  M = 7;  N = 5;
+   PUT SKIP LIST(PA);
+   PUT SKIP LIST(PA(1), R);
+   PUT SKIP LIST(ST);
+   PUT SKIP EDIT(PA, ST) (A, X(1));
+ END PICPUT;

@@ -1,0 +1,17 @@
+ DELAY: PROC OPTIONS(MAIN);
+   /* DELAY(n) (IBM's, GC28-8201-4 Section J): n converted to an
+      integer, execution suspended n milliseconds; none for n <= 0.
+      Only the lower bound is held, the machine's load setting the
+      rest. */
+   DCL (T1, T2) CHAR(9), N FIXED BIN(31), F FLOAT DEC(6);
+   DCL TIME BUILTIN;
+   PUT SKIP LIST('BEFORE');
+   T1 = TIME;  DELAY(250);  F = 0.5E1;  DELAY(F * 10);  T2 = TIME;
+   N = (SUBSTR(T2,1,2)*3600000 + SUBSTR(T2,3,2)*60000
+      + SUBSTR(T2,5,5)) - (SUBSTR(T1,1,2)*3600000
+      + SUBSTR(T1,3,2)*60000 + SUBSTR(T1,5,5));
+   IF N < 0 THEN N = N + 86400000;
+   PUT SKIP LIST(N >= 300);
+   N = 0;  DELAY(N);  DELAY(-5);
+   PUT SKIP LIST('AFTER');
+ END DELAY;

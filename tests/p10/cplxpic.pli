@@ -1,0 +1,20 @@
+ CPLXPIC: PROC OPTIONS(MAIN);
+   /* COMPLEX pictures (GC28-8201-4): two pictured fields; their
+      characters both images, in PUT LIST, A, PUT DATA and
+      assignment, as F has them; REAL and IMAG the values. */
+   DCL P PICTURE 'S99V.9' COMPLEX, Z COMPLEX FIXED DEC(3,1);
+   DCL PA(2) PICTURE '9V.99' COMPLEX;
+   DCL Q PICTURE 'ZZ9' COMPLEX STATIC INIT(5+7I);
+   DCL S CHAR(20) VAR;
+   Z = 12.5 - 3.5I;  P = Z;
+   PUT SKIP LIST(P, Q);
+   PUT SKIP EDIT(P, Q) (A, X(1), A);
+   Z = P * 2;  PUT SKIP LIST(Z);
+   PA(1) = 1.25 + 2.5I;  PA(2) = 3I;
+   PUT SKIP LIST(PA);
+   PUT SKIP LIST(PA(1) + PA(2));
+   S = P;  PUT SKIP LIST(LENGTH(S), S);
+   PUT SKIP DATA(P);
+   PUT SKIP EDIT(P) (C(F(6,2)));
+   PUT SKIP LIST(REAL(P), IMAG(Q));
+ END CPLXPIC;

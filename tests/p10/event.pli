@@ -1,7 +1,7 @@
  /* WITH: evchk.pli */
  /* EVENT (IBM's; beyond G): declared on both targets, an MVS ECB, one
     word, incomplete (0) when its storage is allocated.  Passed by
-    reference.  WAIT is MVS's alone (refuse/eventwt) */
+    reference.  WAIT and the EVENT option: evio, evkey */
  EVENT: PROCEDURE OPTIONS(MAIN);
     DCL E EVENT, EA(3) EVENT, ES EVENT STATIC;
     DCL 1 S, 2 K FIXED BINARY(15), 2 SE EVENT, 2 L FIXED BINARY(15);

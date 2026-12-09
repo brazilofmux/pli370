@@ -1,0 +1,2 @@
+//F        DD  DSN=&&EVF,DISP=(NEW,DELETE),UNIT=SYSDA,
+//             SPACE=(TRK,(5,5)),DCB=(RECFM=F,LRECL=8,BLKSIZE=8)

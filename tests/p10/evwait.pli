@@ -1,0 +1,18 @@
+ EVWAIT: PROC OPTIONS(MAIN);
+   /* A WAIT on an event nothing will complete, inactive and
+      incomplete (IBM's, GC28-8201-4 Section J): ERROR, ONCODE 3900.
+      One task here; on MVS an assembler routine or a system service
+      may POST the ECB, so the WAIT is a real one there and this test
+      is SLOW-32's. */
+   DCL ONCODE BUILTIN;
+   DCL E1 EVENT;
+   COMPLETION(E1) = '0'B;
+   ON ERROR BEGIN;
+     PUT SKIP LIST('ERROR', ONCODE);
+     GO TO OUT;
+   END;
+   WAIT(E1);
+   PUT SKIP LIST('NOT HERE');
+ OUT:
+   PUT SKIP LIST('END');
+ END EVWAIT;

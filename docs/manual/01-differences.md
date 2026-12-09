@@ -7,7 +7,8 @@ the same under both.  The differences fall into five groups:
 1. Where PL/I (F) departs from the standard, PLI370 follows the
    standard.  The most important case is the defaults a declaration
    gets (section 1.1).
-2. Some of PL/I (F)'s language is not in PLI370 yet (section 1.6).
+2. A little of PL/I (F)'s language, its multitasking above all, is not
+   in PLI370 (section 1.6).
 3. PLI370 takes language that PL/I (F) does not have: Subset G's own
    additions from 1987, and much of the Optimizer's (section 1.7).
 4. The run time reports conditions in its own words (section 1.5).
@@ -266,28 +267,36 @@ printed and in a few of the actions:
 
 ## What PL/I (F) has that PLI370 does not
 
-These parts of PL/I (F) are refused, or are not yet built-in.  A
-program that uses them needs changes before PLI370 compiles it.
+These parts of PL/I (F) are refused.  A program that uses them needs
+changes before PLI370 compiles it.
 
 | PL/I (F) | In PLI370 |
 |---|---|
-| COMPLEX data | refused |
-| Multitasking: `CALL ... TASK`, PRIORITY, DELAY | refused (EVENT and WAIT are taken) |
-| Record I/O with EVENT; EXCLUSIVE files, UNLOCK, NOLOCK | refused |
-| The C format item | refused |
-| The built-ins ONLOC, ONCOUNT, COMPLETION, STATUS, PRIORITY, REAL, IMAG and CONJG | refused by name: declare an ENTRY if the name is a procedure of yours |
+| Multitasking: `CALL ... TASK`, PRIORITY | refused (EVENT, WAIT and DELAY are taken) |
+| The built-ins ONLOC, ONCOUNT and PRIORITY | refused by name: declare an ENTRY if the name is a procedure of yours |
 
 For example:
 
-```{.pli .stmts .refuse expect="COMPLEX"}
-   DECLARE Z COMPLEX FLOAT DECIMAL(6);
+```{.pli .stmts .refuse expect="ONLOC"}
+   PUT SKIP LIST(ONLOC());
 ```
 
-DISPLAY is taken, without EVENT (section 9.7).  PLI370 follows F's
-manual for it where F itself departs from it: a message is cut to 72
-characters, and an empty one raises ERROR, ONCODE 1005.  PL/I (F) on
-MVS 3.8j showed a 76-character message whole, and passed over an empty
-one.
+Some of PL/I (F)'s facilities are taken, but work differently, since
+a PLI370 program is one task:
+
+- DISPLAY (section 9.7) follows F's manual where F itself departs
+  from it: a message is cut to 72 characters, and an empty one raises
+  ERROR, ONCODE 1005.  PL/I (F) on MVS 3.8j showed a 76-character
+  message whole, and passed over an empty one.
+- A record statement's EVENT option does the input or output at once;
+  the conditions it meets are raised at the WAIT, as F raises them
+  (section 10.1).  A WAIT on an event that nothing will complete is
+  ERROR, ONCODE 3900, under F; PLI370 waits for a POST, which an
+  assembler routine or a system service may give (section 11.6).
+- An EXCLUSIVE file's records are always granted to the one task, so
+  NOLOCK and UNLOCK do nothing further (section 10.1).
+- A dump (IHEDUMP, PLIDUMP) is what the run time knows, not storage;
+  no checkpoint is taken, and IHEREST ends the program (section 8.7).
 
 ## What PLI370 takes that PL/I (F) does not
 

@@ -1,0 +1,4 @@
+ /* STRICT EXPECT: DELAY is IBM's, not Subset G */
+ R: PROCEDURE OPTIONS(MAIN);
+    DELAY(10);
+ END R;

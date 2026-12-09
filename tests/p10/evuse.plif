@@ -1,0 +1,10 @@
+
+
+W                       '0'B                                 0
+WW                      '1'B                                 0
+
+IHE035I FILE F - EVENT VARIABLE ALREADY IN USE AT OFFSET +001C4 FROM ENTRY POINT EVUSE
+
+ERROR                        1015
+END
+

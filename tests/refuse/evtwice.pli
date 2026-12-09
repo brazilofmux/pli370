@@ -1,0 +1,5 @@
+ /* EXPECT: a record statement has one EVENT */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL F FILE RECORD UNBUFFERED, (E, G) EVENT, C CHAR(4);
+    READ FILE(F) INTO(C) EVENT(E) EVENT(G);
+ END R;

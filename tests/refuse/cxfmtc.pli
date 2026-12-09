@@ -1,0 +1,6 @@
+ /* EXPECT: C's format items are F, E or P */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL Z COMPLEX FLOAT DEC(6);
+    Z = 1I;
+    PUT EDIT(Z) (C(A(5)));
+ END R;

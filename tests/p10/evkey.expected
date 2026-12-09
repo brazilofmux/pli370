@@ -1,0 +1,12 @@
+
+AFTER READ              '0'B 
+BEFORE WAIT 
+KEY                     ZZ                      '1'B                            0 
+RECORD                  A1 
+WAITED                          1                       1 NAME?
+
+REPLY                   SUE                     '1'B                            0 
+'1'B 
+CLOSED                  '1'B                            0 
+'0'B                           -3 
+DONE 

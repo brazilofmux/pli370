@@ -1,0 +1,21 @@
+ CPLXERR: PROC OPTIONS(MAIN);
+   /* COMPLEX mathematics' ERROR conditions and their ONCODEs: LOG of
+      0, ATANH of 1, ATAN of 1I, 0 ** an integer not positive, 0 ** y
+      not real and positive. */
+   DCL (Z, R) COMPLEX FLOAT DEC(16), K FIXED BIN(15);
+   DCL ONCODE BUILTIN, LV LABEL;
+   ON ERROR BEGIN;
+     PUT SKIP LIST('ERROR', ONCODE);
+     GO TO LV;
+   END;
+   LV = L1;  Z = 0;  R = LOG(Z);
+ L1: LV = L2;  Z = 1;  R = ATANH(Z);
+ L2: LV = L3;  Z = 1I;  R = ATAN(Z);
+ L3: LV = L4;  Z = 0;  K = -1;  R = Z ** K;
+ L4: LV = L5;  Z = 0;  R = Z ** (1I);
+ L5: LV = L6;  R = Z ** (-1.5E0+0I);
+ L6: LV = L7;  R = Z ** (2.5E0+0I);
+   PUT SKIP LIST(REAL(R), IMAG(R));
+   K = 0;  R = Z ** K;
+ L7: PUT SKIP LIST('END');
+ END CPLXERR;

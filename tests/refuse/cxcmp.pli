@@ -1,0 +1,6 @@
+ /* EXPECT: COMPLEX values are compared by = and ^= alone */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL Z COMPLEX FLOAT DEC(6);
+    Z = 1I;
+    IF Z < 2 THEN Z = 0;
+ END R;

@@ -62,6 +62,7 @@ typedef struct {
     int len;       /* string: maximum length; -1 for (*) */
     int var;       /* string: VARYING */
     char *pic;     /* PICTURE: the expanded picture (p, q its digits, len its characters) */
+    int cx;        /* arithmetic: COMPLEX (IBM's), two parts of the type, real then imaginary */
 } PTy;
 
 /* a floating-point picture (PL/I (F)'s) */
@@ -124,6 +125,7 @@ static int dec_bytes(PTy t) { return t.p / 2 + 1; }
 
 /* storage of a scalar of type t: size and alignment */
 static int ty_bytes(PTy t) {
+    if (t.cx) { t.cx = 0; return 2 * ty_bytes(t); }
     if (t.k == TK_FIXBIN) return t.p <= 15 ? 2 : 4;
     if (t.k == TK_FIXDEC) return dec_bytes(t);
     if (t.k == TK_PTR) return 4;
@@ -168,6 +170,7 @@ static void ty_name(PTy t, char *b) {
     case TK_STRUCT: strcpy(b, "a structure"); break;
     default: strcpy(b, "(no type)"); break;
     }
+    if (t.cx && (t.k >= TK_FIXBIN && t.k <= TK_FLTDEC)) strcat(b, " COMPLEX");
 }
 
 /* --- Symbols and blocks (the inherited attribute) ------------------- */
@@ -395,7 +398,27 @@ static int const_int(Ast *e, int *v) {
 
 /* The declared attributes, completed with the defaults (G 4.5.5) and
  * checked against what G allows and P1 takes. */
+static void sym_type1(Sym *s, Attr *a, int line);
+
+/* COMPLEX (IBM's, GC28-8201-4 Chapter 3): an arithmetic type's two
+ * parts; COMPLEX with no base or scale is IBM's FLOAT DECIMAL(6) (G,
+ * which has no COMPLEX, gives no default for it) */
 static void sym_type(Sym *s, Attr *a, int line) {
+    char m[200];
+    if (a->cplx == 1 && !(a->has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL)) && !a->pic &&
+        !(a->has & (AT_CHAR | AT_BIT | AT_POINTER | AT_LABEL | AT_ENTRY | AT_FILE | AT_AREA | AT_OFFSET)) && !a->event)
+        a->has |= AT_FLOAT | AT_DECIMAL;
+    sym_type1(s, a, line);
+    if (a->cplx != 1) return;
+    if (((s->ty.k >= TK_FIXBIN && s->ty.k <= TK_FLTDEC) || s->ty.k == TK_PIC) && !(a->has & AT_FILE) && !a->event) {
+        s->ty.cx = 1;
+        return;
+    }
+    sprintf(m, "%s: COMPLEX is for arithmetic data (GC28-8201-4 Chapter 3)", s->name);
+    pl_error_at(line, m);
+}
+
+static void sym_type1(Sym *s, Attr *a, int line) {
     char m[200];
     int scale;
     int base;
@@ -2211,7 +2234,7 @@ static void imp_declare(char *nm, int ctx, int line) {
     } else {
         dft_apply(imp_outer, nm, &d->a, DM_VAR);
         if ((d->a.has & (AT_FIXED | AT_FLOAT | AT_BINARY | AT_DECIMAL | AT_CHAR | AT_BIT | AT_POINTER | AT_FILE |
-                         AT_LABEL | AT_ENTRY | AT_AREA | AT_OFFSET | AT_BUILTIN | AT_CONDITION)) || d->a.pic || d->a.event)
+                         AT_LABEL | AT_ENTRY | AT_AREA | AT_OFFSET | AT_BUILTIN | AT_CONDITION)) || d->a.pic || d->a.event || d->a.cplx == 1)
             what = "what the DEFAULT statements give it";
         else if (nm[0] >= 'I' && nm[0] <= 'N') {
             d->a.has |= AT_FIXED | AT_BINARY | AT_PREC;
@@ -2322,7 +2345,7 @@ static void imp_one(Ast *n, Blk *b, int ctx) {
         imp_one(n->args, b, IMP_VAR);
         if (n->args->y) imp_one(n->args->y, b, IMP_PTR);
         return;
-    case S_PUT: case S_GET: case S_READ: case S_WRITE: case S_REWRITE: case S_DELETE:
+    case S_PUT: case S_GET: case S_READ: case S_WRITE: case S_REWRITE: case S_DELETE: case S_UNLOCK:
         if (n->x) imp_one(n->x, b, IMP_FILE);
         if (n->y) imp_one(n->y, b, IMP_VAR);
         if (n->z) imp_one(n->z, b, (n->k == S_READ) ? IMP_PTR : IMP_VAR);

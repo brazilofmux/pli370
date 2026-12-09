@@ -1,0 +1,6 @@
+ /* EXPECT: REAL takes a COMPLEX value */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL X FLOAT DEC(6);
+    X = 1;
+    PUT LIST(REAL(X));
+ END R;

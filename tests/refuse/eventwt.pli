@@ -1,5 +1,5 @@
- /* EXPECT: WAIT is MVS's: SLOW-32 runs one task */
+ /* EXPECT: WAIT names an EVENT variable */
  R: PROCEDURE OPTIONS(MAIN);
-    DCL E EVENT;
-    WAIT (E);
+    DCL N FIXED BIN(31);
+    WAIT (N);
  END R;

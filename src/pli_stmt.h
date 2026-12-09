@@ -36,6 +36,29 @@ static int bif_args(Ast *e, int lo, int hi, Val *v) {
     n = 0;
     for (a = e->args; a; a = a->next) { v[n] = ex(a); n = n + 1; }
     wl_line = e->line;
+    {
+        /* COMPLEX arguments: the built-ins that take them (GC28-8201-4
+         * Section G), the rest not yet */
+        static const char *cxok[] = { "ABS", "REAL", "IMAG", "CONJG", "COMPLEX", "SQRT", "EXP", "LOG",
+                                      "SIN", "COS", "TAN", "SINH", "COSH", "TANH", "ATAN", "ATANH", NULL };
+        int i;
+        int j;
+        for (i = 0; i < n; i++)
+            if (v[i].t.cx) {
+                for (j = 0; cxok[j] && strcmp(cxok[j], e->s) != 0; j++) ;
+                if (!cxok[j]) {
+                    /* those whose argument must be real (Section G) */
+                    static const char *realonly[] = { "CEIL", "FLOOR", "TRUNC", "SIGN", "MOD", "MAX", "MIN",
+                                                      "LOG2", "LOG10", "ASIN", "ACOS", "SIND", "COSD", "TAND",
+                                                      "ATAND", "ERF", "ERFC", NULL };
+                    for (j = 0; realonly[j] && strcmp(realonly[j], e->s) != 0; j++) ;
+                    if (realonly[j]) sprintf(m, "%s takes a real value, not a COMPLEX one (GC28-8201-4 Section G)", e->s);
+                    else sprintf(m, "%s of a COMPLEX value is not yet taken", e->s);
+                    w_error(m);
+                    return 0;
+                }
+            }
+    }
     return 1;
 }
 
@@ -250,6 +273,7 @@ static int aggregate_bif(Ast *e, Val *r) {
         et = s->ty;
         if (n[0] == 'S') c.rt = ty_fixed(et) ? ty_fixed_k(et.k, nmax(et.k), et.q) : et;
         else c.rt = (ty_fixed(et) && et.q == 0) ? ty_fixed_k(et.k, nmax(et.k), 0) : ty_conv_flt(et, ty_bin(et));
+        c.rt.cx = et.cx;          /* COMPLEX: a complex sum */
         c.s = s;
         c.op = n[0] == 'S' ? T_PLUS : T_STAR;
         c.acc = frame_alloc(ty_bytes(c.rt), 4);
@@ -276,10 +300,12 @@ static int aggregate_bif(Ast *e, Val *r) {
         if (!need_arith(&x, "POLY")) { *r = v_bad(); return 1; }
         c.rt = flt_common(ty_float(s->ty) ? s->ty : ty_conv_flt(s->ty, ty_bin(s->ty)),
                           ty_float(x.t) ? x.t : ty_conv_flt(x.t, ty_bin(x.t)));
+        c.rt.cx = 0;
         c.s = s;
+        c.x = x.t.cx ? cx_make(to_flt(cx_re(x), c.rt), to_flt(cx_im(x), c.rt)) : to_flt(x, c.rt);
+        c.rt.cx = x.t.cx || s->ty.cx;     /* COMPLEX: a complex sum */
         c.acc = frame_alloc(ty_bytes(c.rt), 8);
         c.pw = frame_alloc(ty_bytes(c.rt), 8);
-        c.x = to_flt(x, c.rt);
         store_at(c.acc, c.rt, v_deck(0, ty_fixdec(1, 0)), NULL);
         store_at(c.pw, c.rt, v_deck(1, ty_fixdec(1, 0)), NULL);
         agg_begin(s);
@@ -336,6 +362,9 @@ static int bif_prec(Val v, int *out) {
 /* x converted to the fixed type rt (G 9.6.1.2): binary to a word,
  * decimal by the run time; a fraction going to binary is truncated */
 static Val fix_to(Val x, PTy rt) {
+    if (x.t.cx) x = cx_re(x);
+    rt.cx = 0;
+    if (ty_float(x.t) && rt.k == TK_FIXDEC) return flt_to_dec(x, rt);
     if (rt.k == TK_FIXBIN) return v_arith(bin_at(x, rt.q), rt);
     x = to_dec(x);
     if (x.isk && x.t.q <= rt.q && x.kv > -pow10ll(rt.p - rt.q + x.t.q) && x.kv < pow10ll(rt.p - rt.q + x.t.q))
@@ -666,21 +695,130 @@ static int identical(Ast *xa, Ast *ya, Val *r) {
 }
 
 static void strg_revise(int *i, int *n, int k, int hasj);
+static int ev_addr(Ast *r, const char *what);
+
+/* 1 of a real type */
+static Val one_of(PTy t) {
+    t.cx = 0;
+    if (ty_float(t)) return flt_const(1.0, t);
+    if (t.k == TK_FIXDEC) return v_deck(t.q > 0 && t.q < 18 ? pow10ll(t.q) : 1, t);
+    return v_arith(iconst(t.q > 0 && t.q < 31 ? 1 << t.q : 1), t);
+}
+
+/* e with its first argument, or its first two, the values given */
+static Ast *bif_with(Ast *e, Val x, Val *y) {
+    Ast *c;
+    Ast *a;
+    c = new_ast(E_REF, e->line);
+    *c = *e;
+    a = hv_ast(x, e->line);
+    a->next = e->args->next;
+    if (y) {
+        Ast *b;
+        b = hv_ast(*y, e->line);
+        b->next = e->args->next->next;
+        a->next = b;
+    }
+    c->args = a;
+    return c;
+}
+
+/* the built-ins that take a COMPLEX value part by part (GC28-8201-4
+ * Section G): FLOAT, FIXED, BINARY, DECIMAL, PRECISION and ROUND
+ * each part, their other arguments the same; ADD, SUBTRACT, MULTIPLY
+ * and DIVIDE the complex operation fitted to the type the real one
+ * gives; CHAR the value's string, BIT its real part's */
+static int cx_bif(Ast *e, Val *r) {
+    static const char *each[] = { "FLOAT", "FIXED", "BINARY", "BIN", "DECIMAL", "DEC", "PRECISION", "PREC",
+                                  "ROUND", NULL };
+    static const char *ops[] = { "ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", NULL };
+    int i;
+    int d;
+    int kind;
+    Val x;
+    Val y;
+    Ast *a;
+    if (!e->hasargs || !e->args || e->z) return 0;
+    if (e->args->k == E_HV && e->args->op == 2) return 0;     /* bif_with's: evaluated */
+    kind = 0;
+    for (i = 0; each[i]; i++) if (strcmp(e->s, each[i]) == 0) kind = 1;
+    for (i = 0; ops[i]; i++) if (strcmp(e->s, ops[i]) == 0) kind = 2;
+    if (strcmp(e->s, "CHAR") == 0 || strcmp(e->s, "CHARACTER") == 0 || strcmp(e->s, "BIT") == 0) kind = 3;
+    if (!kind || (kind == 2 && !e->args->next)) return 0;
+    if (whole_array(e->args) || (kind == 2 && whole_array(e->args->next))) return 0;
+    x = ex(e->args);
+    y = x;
+    if (kind == 2) y = ex(e->args->next);
+    wl_line = e->line;
+    if (!x.t.cx && !(kind == 2 && y.t.cx)) {
+        /* real: the built-in itself, its arguments evaluated already */
+        a = bif_with(e, x, kind == 2 ? &y : NULL);
+        *r = builtin(a, &d);
+        return 1;
+    }
+    if (pl_strict) { w_error("COMPLEX is IBM's, not Subset G's"); *r = v_bad(); return 1; }
+    if (kind == 1) {
+        Val re;
+        Val im;
+        re = builtin(bif_with(e, cx_re(x), NULL), &d);
+        im = builtin(bif_with(e, cx_im(x), NULL), &d);
+        if (re.t.k == 0 || im.t.k == 0) { *r = v_bad(); return 1; }
+        *r = cx_make(re, cx_fit(im, re.t));
+        return 1;
+    }
+    if (kind == 3) {
+        a = bif_with(e, e->s[0] == 'B' ? cx_re(x) : to_char_val(x), NULL);
+        *r = builtin(a, &d);
+        return 1;
+    }
+    {
+        /* the real built-in on constants of the parts' types gives
+         * the type (1s: DIVIDE's divisor not 0) */
+        Val t;
+        Val v;
+        int op;
+        Val zx;
+        Val zy;
+        zx = one_of(x.t);
+        zy = one_of(y.t);
+        t = builtin(bif_with(e, zx, &zy), &d);
+        if (t.t.k == 0) { *r = v_bad(); return 1; }
+        op = e->s[0] == 'A' ? T_PLUS : e->s[0] == 'S' ? T_MINUS : e->s[0] == 'M' ? T_STAR : T_SLASH;
+        v = cx_arith2(op, x, y);
+        if (v.t.k == 0) { *r = v_bad(); return 1; }
+        *r = cx_make(cx_fit(cx_re(v), t.t), cx_fit(cx_im(v), t.t));
+        return 1;
+    }
+}
+
 static Val builtin(Ast *e, int *done) {
     Val a[4];
     char *n;
     int i;
+    char m_cx[120];
     n = e->s;
     *done = 1;
     {
         Val r;
         if (aggregate_bif(e, &r)) return r;
+        if (cx_bif(e, &r)) return r;
     }
     if (strcmp(n, "PLIRETV") == 0) {
         /* IBM's, beyond G: the return code PLIRETC set */
         if (pl_strict) { w_error("PLIRETV is IBM's, not Subset G's"); return v_bad(); }
         if (e->hasargs && nargs_of(e) != 0) { w_error("PLIRETV takes no argument"); return v_bad(); }
         return v_arith(call0("pli_retv"), ty_fixbin(INT_P));
+    }
+    if ((strcmp(n, "COMPLETION") == 0 || strcmp(n, "STATUS") == 0) && e->hasargs) {
+        /* IBM's: an event's completion value, BIT(1), and its status,
+         * FIXED BINARY(15) (GC28-8201-4 Section G) */
+        int ev;
+        if (pl_strict) { w_error("COMPLETION and STATUS are IBM's, not Subset G's"); return v_bad(); }
+        if (nargs_of(e) != 1) { w_error("COMPLETION and STATUS take one argument, an EVENT"); return v_bad(); }
+        ev = ev_addr(e->args, n);
+        if (ev < 0) return v_bad();
+        if (n[0] == 'C') return v_bit(call1("pli_ev_completion", ev));
+        return v_arith(call1("pli_ev_status", ev), ty_fixbin(15));
     }
     if (strcmp(n, "STRING") == 0) {
         Val r;
@@ -706,6 +844,13 @@ static Val builtin(Ast *e, int *done) {
             }
             if (!bif_args(e, 1, math_bifs[i].nargs, a) || !need_arith(&a[0], n)) return v_bad();
             na = nargs_of(e);
+            if (a[0].t.cx || (na == 2 && a[1].t.cx)) {
+                /* of a COMPLEX value: float, its mode, base and
+                 * precision (GC28-8201-4 Figure G-1) */
+                if (na == 2) { w_error("ATAN of two arguments takes real values (GC28-8201-4 Section G)"); return v_bad(); }
+                rt = ty_conv_flt(a[0].t, ty_bin(a[0].t));
+                return cx_math(math_bifs[i].fn, a[0], NULL, rt);
+            }
             if (na == 2) {
                 /* ATAN(y,x), ATAND(y,x): the common base (G 9.5.4.6) */
                 if (!need_arith(&a[1], n)) return v_bad();
@@ -814,9 +959,59 @@ static Val builtin(Ast *e, int *done) {
             return v_arith(bin(HI_OR, bin(HI_AND, u, m), bin(HI_AND, w, bin(HI_XOR, m, iconst(-1)))), r);
         }
     }
+    if ((strcmp(n, "REAL") == 0 || strcmp(n, "IMAG") == 0 || strcmp(n, "CONJG") == 0) && e->hasargs) {
+        /* COMPLEX's parts, and the conjugate (GC28-8201-4 Section G) */
+        if (pl_strict) { sprintf(m_cx, "%s is IBM's COMPLEX, not Subset G's", n); w_error(m_cx); return v_bad(); }
+        if (!bif_args(e, 1, 1, a)) return v_bad();
+        if (!a[0].t.cx) { sprintf(m_cx, "%s takes a COMPLEX value", n); w_error(m_cx); return v_bad(); }
+        if (n[0] == 'R') return cx_re(a[0]);
+        if (n[0] == 'I') return cx_im(a[0]);
+        return cx_make(cx_re(a[0]), ex_neg(cx_im(a[0])));
+    }
+    if (strcmp(n, "COMPLEX") == 0 && e->hasargs) {
+        /* COMPLEX(a, b): a + bI, both of their common type -- the base
+         * and scale arithmetic would give, the precision the larger
+         * (GC28-8201-4 Section G) */
+        PTy r;
+        if (pl_strict) { w_error("COMPLEX is IBM's, not Subset G's"); return v_bad(); }
+        if (!bif_args(e, 2, 2, a) || !need_arith(&a[0], "COMPLEX") || !need_arith(&a[1], "COMPLEX")) return v_bad();
+        if (a[0].t.cx || a[1].t.cx) { w_error("COMPLEX takes two real values"); return v_bad(); }
+        if (ty_float(a[0].t) || ty_float(a[1].t)) r = flt_common(a[0].t, a[1].t);
+        else {
+            int k;
+            PTy x;
+            PTy y;
+            k = common_k(a[0].t, a[1].t);
+            x = ty_conv_fixed(a[0].t, k);
+            y = ty_conv_fixed(a[1].t, k);
+            r = ty_fixed_k(k, 0, 0);
+            r.q = imax(x.q, y.q);
+            r.p = imin(nmax(k), imax(x.p - x.q, y.p - y.q) + r.q);
+        }
+        return cx_make(cx_fit(a[0], r), cx_fit(a[1], r));
+    }
     if (strcmp(n, "ABS") == 0) {
         int m;
         if (!bif_args(e, 1, 1, a) || !need_arith(&a[0], "ABS")) return v_bad();
+        if (a[0].t.cx) {
+            /* |a+bi|, real: in floating point, a fixed argument's
+             * fitted to its type a digit longer */
+            Val re;
+            Val im;
+            PTy f;
+            PTy r;
+            r = ty_re(a[0].t);
+            f = ty_float(r) ? r : ty_flt(TK_FLTBIN, N_FLTBIN);
+            re = to_flt(cx_re(a[0]), f);
+            im = to_flt(cx_im(a[0]), f);
+            re = bif_flt(MF_SQRT, f, flt_arith2(T_PLUS, flt_arith2(T_STAR, re, re, f), flt_arith2(T_STAR, im, im, f), f), NULL);
+            if (ty_float(r)) return re;
+            /* fixed: rounded to its scale, as PL/I (F) has it (ABS(2+3I)
+             * of FIXED BINARY(15) is 4, ABS(999+999I) 1413) */
+            r.p = imin(nmax(r.k), r.p + 1);
+            re = flt_arith2(T_PLUS, re, flt_const(r.k == TK_FIXDEC ? 0.5 * pow(10.0, -r.q) : ldexp(0.5, -r.q), f), f);
+            return fix_to(re, r);
+        }
         if (ty_float(a[0].t)) return bif_flt(MF_ABS, a[0].t, a[0], NULL);
         if (a[0].t.k == TK_FIXDEC) {
             if (a[0].isk) return v_deck(a[0].kv < 0 ? -a[0].kv : a[0].kv, a[0].t);
@@ -1774,7 +1969,7 @@ static Sym *arg_var(Ast *a) {
 }
 
 static int same_type(PTy a, PTy b) {
-    if (a.k != b.k) return 0;
+    if (a.k != b.k || a.cx != b.cx) return 0;
     if (a.k == TK_FIXBIN) return a.p == b.p && a.q == b.q;
     if (a.k == TK_FIXDEC) return a.p == b.p && a.q == b.q;
     if (a.k == TK_CHAR) return a.var == b.var && (a.len == b.len || b.len < 0);
@@ -2121,7 +2316,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         for (i = 0; i < ncb; i++)
             store_at(cbaddr[i], cbs[i]->ty, v_bitmem(cbtmp[i], iconst(cbs[i]->ty.len), cbs[i]->ty.len), cbs[i]);
         if (!ret_hidden(callee)) r.v = c;
-        if (callee->ret && ty_float(r.t)) {
+        if (callee->ret && ty_float(r.t) && !r.t.cx) {
             r.vhi = -1;
 #ifdef PLI_NATIVE_F64
             h_ty[c] = flt_long(r.t) ? TY_DOUBLE : TY_FLOAT;
@@ -2156,7 +2351,7 @@ static Val call_proc(Sym *p, Ast *ref, int want_value) {
         r.t = ty_char(ty_bytes(r.t), 0);
         return r;
     }
-    if (callee->ret && ret_hidden(callee) && r.t.k != TK_FIXDEC) {
+    if (callee->ret && ret_hidden(callee) && (r.t.k != TK_FIXDEC || r.t.cx)) {
         /* the value is in the temporary, read as a variable of the
          * declared type would be */
         return load_at(r.v, r.t, NULL);
@@ -2452,12 +2647,31 @@ static void w_on(Ast *s) {
  * CHARACTER element, gets the operator's answer -- blank-padded, or a
  * VARYING one's length what was typed.  On SLOW-32 the operator is
  * stderr and the answer stdin's next line; on S/370, WTO and WTOR. */
+/* an EVENT element's address: what EVENT(e), WAIT, COMPLETION and
+ * STATUS name; -1 and an error for anything else */
+static int ev_addr(Ast *r, const char *what) {
+    int addr;
+    PTy t;
+    Sym *es;
+    char m[200];
+    if (r && r->k == E_REF && ref_addr(r, &addr, &t, &es) && t.k == TK_EVENT) return addr;
+    sprintf(m, "%s names an EVENT variable, an element (IBM's)", what);
+    w_error(m);
+    return -1;
+}
+
 static void w_display(Ast *s) {
     Val x;
     int a[5];
     int addr;
     PTy t;
     Sym *ts;
+    int ev;
+    ev = -1;
+    if (s->evt) {
+        ev = ev_addr(s->evt, "DISPLAY's EVENT");
+        if (ev < 0) return;
+    }
     x = ex(s->x);
     wl_line = s->line;
     if (x.t.k == 0) return;
@@ -2478,11 +2692,13 @@ static void w_display(Ast *s) {
     a[2] = t.var ? addi(addr, 2) : addr;
     a[3] = t.len >= 0 ? iconst(t.len) : ts->lenv;
     a[4] = iconst(pl_rtline(s->line));
+    if (ev >= 0) call2("pli_display_event", ev, a[4]);
     {
         int n;
         n = call_n("pli_display_reply", 5, a);
         if (t.var) hi_emit(HI_STORE, TY_SHORT, addr, n, 0, NULL);
     }
+    if (ev >= 0) call1("pli_display_event_end", ev);     /* the reply is in: complete */
 }
 
 static void w_revert(Ast *s) {
@@ -3341,9 +3557,11 @@ typedef struct {
     FEnt prog[MAX_FE];
     int n;
     int pos;        /* the frame word: the position */
-    int fm;         /* the six words */
+    int fm;         /* the six words; a seventh, 1 for C, and six more:
+                     * its imaginary part's format, at fm + 28 */
     int f;
     int isget;
+    int hasc;       /* a C item in the list */
 } EditCx;
 static EditCx *ecx;
 static int get_end;
@@ -3390,6 +3608,22 @@ static int fmt_int(Ast *e, int dflt) {
     return to_int(x);
 }
 
+/* a real data format item's six words at base */
+static void fmt_words(int base, Ast *nd) {
+    int w;
+    int d;
+    w = fmt_int(nd->x, -1);
+    d = fmt_int(nd->y, -1);
+    hi_emit(HI_STORE, TY_INT, base, iconst(nd->op), 0, NULL);
+    hi_emit(HI_STORE, TY_INT, addi(base, 4), w, 0, NULL);
+    hi_emit(HI_STORE, TY_INT, addi(base, 8), d, 0, NULL);
+    hi_emit(HI_STORE, TY_INT, addi(base, 12),
+            nd->op == FK_P ? hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(nd->s, nd->len + 1), NULL) : iconst(0),
+            0, NULL);
+    hi_emit(HI_STORE, TY_INT, addi(base, 16), iconst(nd->len), 0, NULL);
+    hi_emit(HI_STORE, TY_INT, addi(base, 20), iconst(cond_enabled(C_SIZE)), 0, NULL);
+}
+
 /* the next data format item into ecx->fm (ESTABLISH-NEXT-FORMAT-ITEM) */
 static void edit_next(void) {
     EditCx *c;
@@ -3430,18 +3664,11 @@ static void edit_next(void) {
         wl_line = nd->line;
         switch (e->type) {
         case FE_DATA: {
-            int w;
-            int d;
-            w = fmt_int(nd->x, -1);
-            d = fmt_int(nd->y, -1);
-            hi_emit(HI_STORE, TY_INT, c->fm, iconst(nd->op), 0, NULL);
-            hi_emit(HI_STORE, TY_INT, addi(c->fm, 4), w, 0, NULL);
-            hi_emit(HI_STORE, TY_INT, addi(c->fm, 8), d, 0, NULL);
-            hi_emit(HI_STORE, TY_INT, addi(c->fm, 12),
-                    nd->op == FK_P ? hi_emit(HI_SADDR, TY_INT, -1, -1, f77_intern_str(nd->s, nd->len + 1), NULL) : iconst(0),
-                    0, NULL);
-            hi_emit(HI_STORE, TY_INT, addi(c->fm, 16), iconst(nd->len), 0, NULL);
-            hi_emit(HI_STORE, TY_INT, addi(c->fm, 20), iconst(cond_enabled(C_SIZE)), 0, NULL);
+            if (nd->op == FK_C) {
+                fmt_words(c->fm, nd->args);
+                fmt_words(addi(c->fm, 28), nd->args->next ? nd->args->next : nd->args);
+            } else fmt_words(c->fm, nd);
+            if (c->hasc) hi_emit(HI_STORE, TY_INT, addi(c->fm, 24), iconst(nd->op == FK_C), 0, NULL);
             hi_emit(HI_STORE, TY_INT, c->pos, iconst(i + 1), 0, NULL);
             goto_blk(bdone);
             break;
@@ -3512,10 +3739,19 @@ static void edit_begin(EditCx *c, Ast *pair, int f, int isget, int line) {
     c->isget = isget;
     fmt_flatten(c, pair->y, 0);
     has = 0;
+    c->hasc = 0;
     for (i = 0; i < c->n; i++) {
         Ast *nd;
         nd = c->prog[i].node;
         if (c->prog[i].type == FE_DATA) has = 1;
+        if (c->prog[i].type == FE_DATA && nd->op == FK_C) {
+            Ast *r;
+            if (pl_strict) pl_error_at(nd->line, "the C format item is IBM's, not Subset G's");
+            c->hasc = 1;
+            for (r = nd->args; r; r = r->next)
+                if (!isget && r->op != FK_P && !r->x) pl_error_at(nd->line, "F and E have a width (G CH139-CH140)");
+            continue;
+        }
         if (c->prog[i].type == FE_CTRL && isget && (nd->op == FC_LINE || nd->op == FC_PAGE || nd->op == FC_TAB))
             pl_error_at(nd->line, "PAGE, LINE and TAB are output's format items (G 8.8.1.5.1 Step 1.1)");
         if (c->prog[i].type == FE_DATA && !isget && nd->op != FK_A && nd->op != FK_B && nd->op != FK_L && !nd->x && nd->op != FK_P)
@@ -3523,20 +3759,55 @@ static void edit_begin(EditCx *c, Ast *pair, int f, int isget, int line) {
     }
     if (!has) pl_error_at(line, "a format list needs a data format item (G 8.8.3.5)");
     c->pos = frame_alloc(4, 4);
-    c->fm = frame_alloc(24, 4);
+    c->fm = frame_alloc(52, 4);
     hi_emit(HI_STORE, TY_INT, c->pos, iconst(0), 0, NULL);
 }
 
-/* a data item's output by its format item */
+static void edit_put1(int f, int fm, Val x);
+
+/* a COMPLEX value's real part by a real format item; a COMPLEX
+ * picture's images stay with it, both parts' (A writes them, as F
+ * does) */
+static Val cx_re_pic(Val x) {
+    Val r;
+    r = cx_re(x);
+    r.pica = x.pica;
+    r.picn = x.picn;
+    return r;
+}
+
+/* a data item's output by its format item: a COMPLEX value's real
+ * part by a real item (as F has it), both parts by C, a real value's
+ * imaginary part 0 there (GC28-8201-4 Chapter 9) */
 static void edit_put_value(int f, Val x) {
+    int bc;
+    int br;
+    int bj;
     edit_next();
+    if (!ecx->hasc) { edit_put1(f, ecx->fm, x.t.cx ? cx_re_pic(x) : x); return; }
+    bc = hir_new_block();
+    br = hir_new_block();
+    bj = hir_new_block();
+    hi_emit(HI_BRC, TY_VOID, hi_emit(HI_LOAD, TY_INT, addi(ecx->fm, 24), -1, 0, NULL), bc, br, NULL);
+    begin_blk(bc);
+    edit_put1(f, ecx->fm, x.t.cx ? cx_re(x) : x);
+    if (ty_arith(x.t)) edit_put1(f, addi(ecx->fm, 28), cx_im(x));
+    goto_blk(bj);
+    begin_blk(br);
+    edit_put1(f, ecx->fm, x.t.cx ? cx_re_pic(x) : x);
+    goto_blk(bj);
+    begin_blk(bj);
+}
+
+/* one value's output by the format item at fm */
+static void edit_put1(int f, int fm, Val x) {
     if (ty_float(x.t)) {
         int args[8];
         int tags[8];
         int hi;
         int na;
         int lo;
-        args[0] = f; args[1] = ecx->fm;
+        args[0] = f; args[1] = fm;
         tags[0] = tags[1] = 0;
         na = 2;
         lo = flt_wide(x, &hi);
@@ -3550,25 +3821,25 @@ static void edit_put_value(int f, Val x) {
         } else call_t("pli_eout_flt", na, args, tags, NULL);
     } else if (x.t.k == TK_FIXDEC && x.picn > 0) {
         int a[6];
-        a[0] = f; a[1] = ecx->fm; a[2] = dec_addr(&x); a[3] = ddesc(x.t);
+        a[0] = f; a[1] = fm; a[2] = dec_addr(&x); a[3] = ddesc(x.t);
         a[4] = x.pica; a[5] = iconst(x.picn);
         call_n("pli_eout_pic", 6, a);
     } else if (x.t.k == TK_FIXDEC || (x.t.k == TK_FIXBIN && x.t.q)) {
         x = to_dec(x);
-        call4("pli_eout_dec", f, ecx->fm, dec_addr(&x), ddesc(x.t));
+        call4("pli_eout_dec", f, fm, dec_addr(&x), ddesc(x.t));
     } else if (ty_fixed(x.t)) {
         int a[5];
-        a[0] = f; a[1] = ecx->fm; a[2] = to_int(x);
+        a[0] = f; a[1] = fm; a[2] = to_int(x);
         a[3] = iconst(ty_conv_fixed(x.t, TK_FIXDEC).p);
         a[4] = iconst(x.t.p);
         call_n("pli_eout_int", 5, a);
     } else if (x.t.k == TK_CHAR) {
         int a[5];
-        a[0] = f; a[1] = ecx->fm; a[2] = x.v; a[3] = x.len; a[4] = iconst(pl_rtline(wl_line));
+        a[0] = f; a[1] = fm; a[2] = x.v; a[3] = x.len; a[4] = iconst(pl_rtline(wl_line));
         call_n("pli_eout_char", 5, a);
     } else if (x.t.k == TK_BIT) {
         x = bit_mem(x);
-        call4("pli_eout_bits", f, ecx->fm, x.v, x.len);
+        call4("pli_eout_bits", f, fm, x.v, x.len);
     } else w_error("this EDIT item has no conversion to a stream");
 }
 
@@ -3947,6 +4218,7 @@ static void ax_sum_el(Val v, void *p) {
         et = v.t;
         if (c->op == T_PLUS) c->rt = ty_fixed(et) ? ty_fixed_k(et.k, nmax(et.k), et.q) : et;
         else c->rt = (ty_fixed(et) && et.q == 0) ? ty_fixed_k(et.k, nmax(et.k), 0) : ty_conv_flt(et, ty_bin(et));
+        c->rt.cx = et.cx;
         c->acc = frame_alloc(ty_bytes(c->rt), 8);
         c->set = 1;
     }
@@ -4142,8 +4414,63 @@ static void get_target(int f, Ast *t) {
     get_at(f, addr, ty, ts);
 }
 
-/* an element at addr of type t: as a target */
+static void get_field(int f, int fm, int addr, PTy ty, Sym *ts);
+
+/* an element at addr of type t: as a target -- by C, a COMPLEX one's
+ * parts from two fields, a real one's from the first, the second
+ * read past (GC28-8201-4 Chapter 9) */
 static void get_at(int f, int addr, PTy ty, Sym *ts) {
+    int bc;
+    int br;
+    int bj;
+    if (!ecx) { get_field(f, -1, addr, ty, ts); return; }
+    edit_next();
+    if (!ecx->hasc) { get_field(f, ecx->fm, addr, ty, ts); return; }
+    bc = hir_new_block();
+    br = hir_new_block();
+    bj = hir_new_block();
+    hi_emit(HI_BRC, TY_VOID, hi_emit(HI_LOAD, TY_INT, addi(ecx->fm, 24), -1, 0, NULL), bc, br, NULL);
+    begin_blk(bc);
+    {
+        /* both fields at once: CONVERSION in either is one, ONSOURCE
+         * the two (pli_ein_cx) */
+        int a[6];
+        int k;
+        int sp2;
+        int np2;
+        int bok;
+        Val r;
+        Val im;
+        sp2 = frame_alloc(4, 4);
+        np2 = frame_alloc(4, 4);
+        a[0] = f; a[1] = ecx->fm; a[2] = get_sp; a[3] = get_np; a[4] = sp2; a[5] = np2;
+        k = call_n("pli_ein_cx", 6, a);
+        bok = hir_new_block();
+        hi_emit(HI_BRC, TY_VOID, bin(HI_SLT, k, iconst(0)), get_end, bok, NULL);
+        begin_blk(bok);
+        memset(&r, 0, sizeof(r));
+        r.v = hi_emit(HI_LOAD, TY_INT, get_sp, -1, 0, NULL);
+        r.len = hi_emit(HI_LOAD, TY_INT, get_np, -1, 0, NULL);
+        r.t = ty_char(-1, 0);
+        im = r;
+        im.v = hi_emit(HI_LOAD, TY_INT, sp2, -1, 0, NULL);
+        im.len = hi_emit(HI_LOAD, TY_INT, np2, -1, 0, NULL);
+        if (ty.cx) {
+            PTy u;
+            u = ty_re(ty);
+            store_at(addr, u, r, NULL);
+            store_at(addi(addr, ty_bytes(u)), u, im, NULL);
+        } else store_at(addr, ty, r, ts);
+    }
+    goto_blk(bj);
+    begin_blk(br);
+    get_field(f, ecx->fm, addr, ty, ts);
+    goto_blk(bj);
+    begin_blk(bj);
+}
+
+/* one field (fm, edit-directed) or item (fm < 0) into addr */
+static void get_field(int f, int fm, int addr, PTy ty, Sym *ts) {
     int k;
     int bnull;
     int bnext;
@@ -4151,10 +4478,8 @@ static void get_at(int f, int addr, PTy ty, Sym *ts) {
     int bbit;
     int bchar;
     Val v;
-    if (ecx) {
-        edit_next();
-        k = call4("pli_ein", f, ecx->fm, get_sp, get_np);
-    } else k = call3("pli_get_item", f, get_sp, get_np);
+    if (fm >= 0) k = call4("pli_ein", f, fm, get_sp, get_np);
+    else k = call3("pli_get_item", f, get_sp, get_np);
     bnull = hir_new_block();
     bnext = hir_new_block();
     b3 = hir_new_block();
@@ -4449,6 +4774,7 @@ static void w_get(Ast *s) {
 /* one scalar PUT LIST item (G 8.8.2.4 Steps 5-9) */
 static void put_value(int f, Val x) {
     if (ecx) { edit_put_value(f, x); return; }
+    if (x.t.cx) { x = to_char_val(x); call3("pli_put_text", f, x.v, x.len); return; }    /* its string, as F writes it */
     if (ty_float(x.t)) put_flt(f, x);
     else if (x.t.k == TK_FIXDEC || (x.t.k == TK_FIXBIN && x.t.q)) { x = to_dec(x); call3("pli_put_dec", f, dec_addr(&x), ddesc(x.t)); }
     else if (ty_fixed(x.t)) {
@@ -4463,11 +4789,22 @@ static void put_value(int f, Val x) {
 typedef struct { Sym *s; int f; } PutArr;
 static void put_struct(int f, Sym *s, int addr);
 
+/* the scalar at addr, an element or a member: a pictured one's
+ * characters in PUT LIST (G 8.8.2.4 Step 5) as a pictured variable's
+ * are, and with its value for EDIT's A (a COMPLEX one's both images) */
+static void put_at(int f, int addr, PTy ty, Sym *s) {
+    Val v;
+    if (ty.k == TK_PIC && !ecx) { call3("pli_put_char", f, addr, iconst(ty_bytes(ty))); return; }
+    v = load_at(addr, ty, s);
+    if (ty.k == TK_PIC) { v.pica = addr; v.picn = ty_bytes(ty); }
+    put_value(f, v);
+}
+
 static void put_elem(int i, void *p) {
     PutArr *c;
     c = p;
     if (c->s->ty.k == TK_STRUCT) put_struct(c->f, c->s, elem_at(c->s, i));
-    else put_value(c->f, load_at(elem_at(c->s, i), c->s->ty, c->s));
+    else put_at(c->f, elem_at(c->s, i), c->s->ty, c->s);
 }
 
 
@@ -4487,7 +4824,7 @@ static void put_str_elem(int i, void *p) {
 
 static void put_struct(int f, Sym *s, int addr) {
     Sym *m;
-    if (s->ty.k != TK_STRUCT) { put_value(f, load_at(addr, s->ty, s)); return; }
+    if (s->ty.k != TK_STRUCT) { put_at(f, addr, s->ty, s); return; }
     for (m = s->members; m; m = m->sib) {
         int a;
         a = m_at(m, addr);
@@ -4541,7 +4878,8 @@ static void put_items(int f, Ast *a) {
                 PTy t;
                 Sym *ts;
                 if (ref_addr(a, &addr, &t, &ts)) {
-                    call3("pli_put_char", f, addr, iconst(t.len));
+                    /* COMPLEX: both parts' images, as F writes them */
+                    call3("pli_put_char", f, addr, iconst(t.cx ? ty_bytes(t) : t.len));
                     continue;
                 }
             }
@@ -5170,6 +5508,13 @@ static void w_return(Ast *s) {
         rt = attr_type(cur_proc->ret, cur_proc->lbl[0], cur_proc->line);
         if (!(rt.k == TK_ENTRY && entry_ref_value(s->x, &x))) x = ex(s->x);
         wl_line = s->line;
+        if (rt.cx) {
+            /* COMPLEX: through the hidden result, as FIXED DECIMAL */
+            if (!need_arith(&x, "RETURN")) { emit_return(-1); return; }
+            store_at(ret_addr, rt, x, NULL);
+            emit_return(-1);
+            return;
+        }
         if (ty_float(rt)) {
             if (!need_arith(&x, "RETURN")) { emit_return(-1); return; }
             x = to_flt(x, rt);
@@ -6099,7 +6444,20 @@ static Val rec_key(Ast *e) {
     return k;
 }
 
+static void w_record2(Ast *s, int ev);
+
+/* a record statement; with EVENT (IBM's), its ENDFILE, KEY, RECORD
+ * and TRANSMIT kept for the WAIT (pli_io_event) */
 static void w_record(Ast *s) {
+    int ev;
+    if (!s->evt) { w_record2(s, -1); return; }
+    ev = ev_addr(s->evt, "EVENT");
+    if (ev < 0) return;
+    w_record2(s, ev);
+    if (cur_live) call0("pli_io_event_end");
+}
+
+static void w_record2(Ast *s, int ev) {
     int f;
     int a[8];
     int haskey;
@@ -6109,6 +6467,8 @@ static void w_record(Ast *s) {
     k.len = iconst(0);
     f = file_val(s->x, 0);
     call3("pli_rec_begin", f, iconst(s->k == S_READ ? 0 : s->k == S_WRITE ? 1 : s->k == S_REWRITE ? 2 : 3), iconst(pl_rtline(s->line)));
+    if (s->k == S_READ && (s->flags & 1)) call2("pli_nolock", f, iconst(pl_rtline(s->line)));    /* NOLOCK */
+    if (ev >= 0) call3("pli_io_event", f, ev, iconst(pl_rtline(s->line)));
     haskey = s->rep != NULL;
     if (haskey) k = rec_key(s->rep);
     if (s->k == S_READ) {
@@ -6404,7 +6764,7 @@ static void w_stmt2(Ast *s) {
     w_labels(s);
     switch (s->k) {
     case S_ASSIGN: case S_CALL: case S_PUT: case S_RETURN: case S_GET: case S_OPEN: case S_CLOSE:
-    case S_READ: case S_WRITE: case S_REWRITE: case S_DELETE: case S_LOCATE:
+    case S_READ: case S_WRITE: case S_REWRITE: case S_DELETE: case S_LOCATE: case S_UNLOCK: case S_DELAY:
         save = dyn_begin();
         w_stmt1(s);
         dyn_end(save);
@@ -6747,6 +7107,66 @@ static void w_stmt1(Ast *s) {
             call3(och ? "pli_onchar_set" : "pli_onsource_set", x.v, x.len, iconst(pl_rtline(s->line)));
             return;
         }
+        if (s->x->k == E_REF && (strcmp(s->x->s, "REAL") == 0 || strcmp(s->x->s, "IMAG") == 0 || strcmp(s->x->s, "COMPLEX") == 0) &&
+            s->x->hasargs && !s->x->z && !s->x->cv &&
+            (!lookup(cur_env, s->x->s) || lookup(cur_env, s->x->s)->kind == SK_BUILTIN)) {
+            /* REAL(c) = v, IMAG(c) = v: one part of c; COMPLEX(a, b) = v:
+             * v's parts to a and b (GC28-8201-4 Section G) */
+            int pa[2];
+            PTy pt[2];
+            Sym *ps;
+            int na;
+            int k;
+            Ast *ar;
+            if (pl_strict) { w_error("REAL, IMAG and COMPLEX are IBM's, not Subset G's"); return; }
+            na = s->x->s[0] == 'C' ? 2 : 1;
+            if (nargs_of(s->x) != na) { w_error(na == 2 ? "COMPLEX takes two arguments" : "REAL and IMAG take one argument"); return; }
+            for (k = 0, ar = s->x->args; ar; ar = ar->next, k++)
+                if (ar->k != E_REF || !ref_addr(ar, &pa[k], &pt[k], &ps) || !ty_arith(pt[k]) || (na == 1) != (pt[k].cx != 0)) {
+                    w_error(na == 2 ? "COMPLEX's pseudo-variable names two real arithmetic variables"
+                                    : "REAL and IMAG name a COMPLEX variable, an element");
+                    return;
+                }
+            x = ex(s->y);
+            wl_line = s->line;
+            if (!need_arith(&x, s->x->s)) return;
+            if (na == 1) {
+                PTy u;
+                u = ty_re(pt[0]);
+                store_at(s->x->s[0] == 'R' ? pa[0] : addi(pa[0], ty_bytes(u)), u, cx_re(x), NULL);
+            } else {
+                if (!x.t.cx) { w_error("COMPLEX's pseudo-variable is assigned a COMPLEX value"); return; }
+                store_at(pa[0], pt[0], cx_re(x), NULL);
+                store_at(pa[1], pt[1], cx_im(x), NULL);
+            }
+            return;
+        }
+        if (s->x->k == E_REF && (strcmp(s->x->s, "COMPLETION") == 0 || strcmp(s->x->s, "STATUS") == 0) &&
+            s->x->hasargs && !s->x->z && !s->x->cv &&
+            (!lookup(cur_env, s->x->s) || lookup(cur_env, s->x->s)->kind == SK_BUILTIN)) {
+            /* COMPLETION(e) = b, STATUS(e) = n: IBM's pseudo-variables */
+            int ev;
+            if (pl_strict) { w_error("COMPLETION and STATUS are IBM's, not Subset G's"); return; }
+            if (nargs_of(s->x) != 1) { w_error("COMPLETION and STATUS take one argument, an EVENT"); return; }
+            ev = ev_addr(s->x->args, s->x->s);
+            if (ev < 0) return;
+            x = ex(s->y);
+            wl_line = s->line;
+            if (s->x->s[0] == 'C') {
+                int b;
+                if (x.t.k != TK_BIT) {
+                    if (ty_arith(x.t) || x.t.k == TK_CHAR) x = to_bits(x);
+                    else { w_error("COMPLETION is assigned a bit string"); return; }
+                }
+                if (x.mem) b = bin(HI_AND, bit_reg(x), bin(HI_SLT, iconst(0), x.len));    /* '' is '0'B */
+                else b = x.v;
+                call3("pli_ev_set_completion", ev, b, iconst(pl_rtline(s->line)));
+            } else {
+                if (!need_arith(&x, "STATUS")) return;
+                call2("pli_ev_set_status", ev, to_int(x));
+            }
+            return;
+        }
         if (pseudo_target(s->x)) {
             if (strcmp(s->x->s, "SUBSTR") == 0) assign_substr(s);
             else if (strcmp(s->x->s, "STRING") == 0) assign_string(s);
@@ -6911,6 +7331,30 @@ static void w_stmt1(Ast *s) {
     case S_DELETE:
         w_record(s);
         return;
+    case S_DELAY: {
+        /* IBM's DELAY(n) (GC28-8201-4 Section J): n converted to an
+         * integer, execution suspended n milliseconds -- the one task
+         * here, by the run time's pli_delay */
+        Val x;
+        x = ex(s->x);
+        wl_line = s->line;
+        if (!need_arith(&x, "DELAY")) return;
+        call2("pli_delay", to_int(x), iconst(pl_rtline(s->line)));
+        return;
+    }
+    case S_UNLOCK: {
+        /* one task: no record is locked by another, so UNLOCK lets go
+         * of nothing; the file must be EXCLUSIVE (ERROR, 1009, as F
+         * has it), implicitly opened so (GC28-8201-4) */
+        int f;
+        Val k;
+        f = file_val(s->x, 0);
+        call3("pli_rec_begin", f, iconst(4), iconst(pl_rtline(s->line)));
+        k = rec_key(s->rep);
+        (void)k;
+        call2("pli_unlock", f, iconst(pl_rtline(s->line)));
+        return;
+    }
     case S_GET:
         w_get(s);
         return;
@@ -6936,26 +7380,23 @@ static void w_stmt1(Ast *s) {
         return;
     case S_WAIT: {
         /* IBM's WAIT(e, ...) [(n)]: until n of the events (all of them
-         * without n) are complete.  On MVS a WAIT on their ECBs,
-         * pli370's back end (pli_s370_wait: the ECBs' addresses, and n
-         * or -1); SLOW-32 runs one task, nothing would complete the
-         * event, and the WAIT would never end (the user's ruling,
-         * 2026-12-05: EVENT on both targets, WAIT on MVS alone) */
+         * without n) are complete.  An input/output event is completed
+         * here first, the conditions its statement raised raised now
+         * (pli_wait_mark, pli_wait_io), on both targets.  Then on MVS a WAIT on the
+         * ECBs, pli370's back end (pli_s370_wait: their addresses, and
+         * n or -1); SLOW-32 runs one task, so an event still incomplete
+         * would never be completed: ERROR, F's ONCODE 3900 */
         int ecb[64];
         int n;
         int cnt;
+        int i;
         Ast *a;
         n = 0;
         for (a = s->args; a; a = a->next) {
-            int addr;
-            PTy t;
-            Sym *es;
             if (n >= 64) { w_error("WAIT names at most 64 events here"); return; }
-            if (a->k != E_REF || !ref_addr(a, &addr, &t, &es) || t.k != TK_EVENT) {
-                w_error("WAIT waits on EVENT variables (IBM's)");
-                return;
-            }
-            ecb[n++] = addr;
+            ecb[n] = ev_addr(a, "WAIT");
+            if (ecb[n] < 0) return;
+            n++;
         }
         cnt = -1;
         if (s->x) {
@@ -6964,11 +7405,22 @@ static void w_stmt1(Ast *s) {
             if (!need_arith(&v, "WAIT's count")) return;
             cnt = to_int(v);
         }
+        for (i = 0; i < n; i++) call1("pli_wait_mark", ecb[i]);
+        call0("pli_wait_io");
 #ifdef PLI_TARGET_S370
         pli_s370_wait(n, ecb, cnt);
 #else
-        (void)cnt;
-        w_error("WAIT is MVS's: SLOW-32 runs one task, so nothing would complete the EVENT; pli370 takes it, not SLOW-32");
+        {
+            int done;
+            int b[4];
+            done = iconst(0);
+            for (i = 0; i < n; i++) done = bin(HI_ADD, done, call1("pli_ev_completion", ecb[i]));
+            b[0] = done;
+            b[1] = s->x ? cnt : iconst(-1);
+            b[2] = iconst(n);
+            b[3] = iconst(pl_rtline(s->line));
+            call_n("pli_wait_check", 4, b);
+        }
 #endif
         return;
     }
@@ -7505,7 +7957,7 @@ static int ret_star(PTy t) {
  * LABEL, ENTRY, FILE, AREA, PICTURE (any data attributes, G CH62):
  * through the hidden result, as FIXED DECIMAL */
 static int ret_other(PTy t) {
-    return t.k == TK_PTR || t.k == TK_OFFSET || t.k == TK_LABEL || t.k == TK_ENTRY ||
+    return t.cx || t.k == TK_PTR || t.k == TK_OFFSET || t.k == TK_LABEL || t.k == TK_ENTRY ||
            t.k == TK_FILE || t.k == TK_AREA || t.k == TK_PIC;
 }
 

@@ -96,6 +96,7 @@ position without transmitting data:
 | `F(w)`, `F(w,d)` | a fixed-point number, w wide, d digits after the point |
 | `E(w,d)` | a floating-point number, d digits after the point |
 | `P'picture'` | as the picture formats it |
+| `C(r)`, `C(r1, r2)` | a COMPLEX value, its parts by the real items r1 and r2 (F, E or P) |
 | `L` | (input) the rest of the line |
 | `X(n)` | n blanks written, or n characters skipped |
 | `COLUMN(n)` | to column n |
@@ -166,7 +167,13 @@ F item, a value written without a point takes d digits as its
 fraction (G 8.8.1.5.3), so JONES's `42` in F(8,2) is 0.42.  Punch the
 point.
 
-PL/I (F)'s C (complex) format item is not taken (section 1.6).
+A COMPLEX value is written and read by the **C format item**,
+`C(r)` or `C(r1, r2)`, where each r is an F, E or P item: the real
+part by the first, the imaginary part by the second (by the first
+again if there is one only).  A real format item takes a complex
+value's real part; C takes a real value with imaginary part 0.  A
+field that is not a number raises CONVERSION once for the pair, and
+ONSOURCE is both fields together.
 
 ## PUT DATA and GET DATA
 
@@ -217,6 +224,9 @@ END STRS;
 [ 7/12               ]
             42
 ```
+
+`PUT STRING(SUBSTR(s, i, j))`, as PL/I (F) takes it, puts the
+characters into part of s, as an assignment to SUBSTR would.
 
 ## Files, OPEN and CLOSE
 
@@ -281,5 +291,5 @@ variable: a CHARACTER variable is padded with blanks, and a VARYING
 one gets the reply's length.  The operator answers with `R nn,text`
 at the console.
 
-DISPLAY's EVENT option, which lets the program go on while the reply
-is awaited, is refused, as PL/I (F)'s other multitasking is.
+`DISPLAY(m) REPLY(r) EVENT(e);` is taken.  PLIRT waits for the reply
+at once and completes e; a WAIT for it then returns at once.

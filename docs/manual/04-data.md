@@ -96,8 +96,39 @@ is a power of 2, so `101E3B` is 5 times 2**3:
     5                    1.50000E+00             4.00000E+01
 ```
 
-PLI370 has no COMPLEX data (section 1.6).  REAL may be written and
-means nothing more.
+**COMPLEX** data, PL/I (F)'s, is a pair of values of one base, scale
+and precision, the real part first in storage and the imaginary part
+after it.  An imaginary constant is a real constant with `I` after it
+(`2I`, `1.5E3I`, `101BI`); `1.5 + 2I` is a complex expression.  The
+arithmetic operators, `=` and `^=` (not `<` or `>`), and the built-ins
+REAL, IMAG, CONJG, COMPLEX and ABS take complex values, the first
+four as pseudo-variables too; so do `**` and the mathematical
+built-ins SQRT, EXP, LOG, SIN, COS, TAN, SINH, COSH, TANH, ATAN and
+ATANH.  A real value assigned to a complex variable gets the
+imaginary part 0; a complex value assigned to a real variable gives
+its real part.  PUT LIST prints the two parts together:
+
+```{.pli .compile .run}
+CPLX: PROCEDURE OPTIONS(MAIN);
+   DECLARE Z COMPLEX FLOAT DECIMAL(6),
+           A COMPLEX FIXED DECIMAL(5,2);
+   Z = 1.5 + 2I;
+   A = 3.25 - 1.5I;
+   PUT SKIP LIST(Z * A);
+   PUT SKIP LIST(A, ABS(3 + 4I), CONJG(A));
+END CPLX;
+```
+
+```{.output}
+ 7.87500E+00+4.25000E+00I
+    3.25-1.50I               5                      3.25+1.50I
+```
+
+A numeric picture may be COMPLEX, `PICTURE 'S99V.9' COMPLEX`: each
+part has the picture's characters, and the variable's characters are
+the two images together, `+12.5-03.5` for 12.5-3.5I, as PL/I (F)
+prints them.  REAL may also be written as an attribute, for a value
+that is not COMPLEX.
 
 ## Pictures
 
@@ -281,12 +312,14 @@ END LOCATE;
 | `LABEL` | a statement label together with the activation of its block |
 | `ENTRY` with `VARIABLE` | a procedure or entry point, with the activation it belongs to |
 | `FILE` with `VARIABLE` | a file |
-| `EVENT` | an MVS event control block, for WAIT |
+| `EVENT` | an event: whether it is complete, and its status; an MVS event control block |
 
 A LABEL variable can be assigned a label constant and used in GO TO.
 An ENTRY variable can be assigned an entry and called through.  An
-EVENT is a fullword ECB; WAIT waits for it to be posted, typically by
-an assembler routine or a system service.  Neither ENTRY variables nor
+EVENT is a fullword ECB, completed by a record statement's or DISPLAY's
+EVENT option, by the COMPLETION pseudo-variable, or by an assembler
+routine or system service that posts it; WAIT waits for it (section
+11.6).  Neither ENTRY variables nor
 FILE variables are in PL/I (F); they are Subset G's.
 
 ```{.pli .compile .run}

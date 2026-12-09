@@ -254,6 +254,8 @@ The program's standard files on MVS:
 | SYSPRINT | the PRINT file SYSPRINT: RECFM=VBA, LRECL=125, ASA control characters, LINESIZE 120 and PAGESIZE 60 by default, as PL/I (F)'s |
 | SYSIN | the input of GET without a FILE option.  Without it, SYSIN is at its end at once |
 | SYSTERM | the run time's comments: a condition's system action, SNAP's line, why ERROR was raised |
+| PL1DUMP, PLIDUMP | the dumps of IHEDUMx and PLIDUMP, when the program takes them (section 8.7) |
+| SORTIN, SORTOUT | the sort interface's data sets, when the program sorts (section 10.7) |
 
 Any other file is the DD named by its TITLE option, or by the file's
 name when there is no TITLE.  The DD name is the title's letters,
@@ -267,6 +269,7 @@ The GO step's return code:
 - the value last given to `CALL PLIRETC(n)`, if the program set one;
 - 1 when a condition's system action ended the program (the comment on
   SYSTERM says which condition, and where);
+- 1 when IHEDUMP, IHEDUMT, PLIDUMP with S or E, or IHEREST ended it;
 - an abend, when the program does something it cannot recover from,
   such as S0C4 through a bad pointer, or S322 when its time runs out.
 

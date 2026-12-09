@@ -1,0 +1,36 @@
+ CPLXMATH: PROC OPTIONS(MAIN);
+   /* COMPLEX ** and the mathematical built-ins that take a COMPLEX
+      value (GC28-8201-4 Figure G-1): SQRT, EXP, LOG, SIN, COS, TAN,
+      SINH, COSH, TANH, ATAN, ATANH; x ** an integer, fixed by
+      repeated multiplication or float, and x ** y in general. */
+   DCL (Z, W, R) COMPLEX FLOAT DEC(16), K FIXED BIN(15);
+   DCL A COMPLEX FIXED DEC(3,1), B COMPLEX FIXED BIN(15);
+   Z = 1.5 + 2I;  W = -0.5 + 0.25I;
+   R = SQRT(Z);   CALL P('SQRT');
+   R = SQRT(-4+0I);  CALL P('SQRTC');
+   R = EXP(Z);    CALL P('EXP');
+   R = LOG(Z);    CALL P('LOG');
+   R = LOG(W);    CALL P('LOGW');
+   R = LOG(-1+0I);  CALL P('LOG-1');
+   R = SIN(Z);    CALL P('SIN');
+   R = COS(Z);    CALL P('COS');
+   R = TAN(W);    CALL P('TAN');
+   R = SINH(Z);   CALL P('SINH');
+   R = COSH(Z);   CALL P('COSH');
+   R = TANH(W);   CALL P('TANH');
+   R = ATAN(W);   CALL P('ATAN');
+   R = ATANH(W);  CALL P('ATANH');
+   R = Z ** 2;    CALL P('Z**2');
+   R = Z ** 3;    CALL P('Z**3');
+   K = -2;  R = Z ** K;  CALL P('Z**-2');
+   R = Z ** W;    CALL P('Z**W');
+   R = Z ** 0.5;  CALL P('Z**.5');
+   R = 2 ** W;    CALL P('2**W');
+   R = 1I ** 1I;  CALL P('I**I');
+   A = 1.5 + 0.5I;  PUT SKIP LIST(A ** 2, A ** 3);
+   B = 2 + 1I;  PUT SKIP LIST(B ** 2, B ** 4);
+ P: PROC(S);
+   DCL S CHAR(*);
+   PUT SKIP EDIT(S, REAL(R), IMAG(R)) (A(8), 2 F(14,6));
+ END P;
+ END CPLXMATH;

@@ -94,6 +94,25 @@ The argument is converted to FLOAT, and the result has its precision.
 An argument outside a function's domain, such as SQRT of a negative
 number, raises ERROR with PL/I (F)'s 15xx ONCODE.
 
+SQRT, EXP, LOG, SIN, COS, TAN, SINH, COSH, TANH, ATAN (one argument)
+and ATANH take a COMPLEX argument too, and give a COMPLEX result: the
+principal value, as PL/I (F) gives it.
+
+## Complex
+
+| Built-in | Gives |
+|---|---|
+| REAL(z), IMAG(z) | the real and the imaginary part. Also pseudo-variables |
+| CONJG(z) | the conjugate. Also a pseudo-variable |
+| COMPLEX(a, b) | the complex value a+bI. As a pseudo-variable, `COMPLEX(A, B) = Z;` assigns both parts |
+| ABS(z) | the modulus, the square root of the sum of the parts' squares |
+
+ADD, SUBTRACT, MULTIPLY, DIVIDE, BINARY, DECIMAL, FIXED, FLOAT,
+PRECISION and ROUND take a COMPLEX argument and work on each part, and
+POLY a COMPLEX array or x.  CEIL, FLOOR, TRUNC, SIGN, MOD, MAX, MIN,
+LOG2, LOG10, ASIN, ACOS, the degree functions, ATAN's two-argument
+form, ERF and ERFC take real values only.
+
 ## Strings
 
 | Built-in | Gives |
@@ -156,6 +175,15 @@ section 8.5.
 | COUNT(f) | how many data items the last GET or PUT on f transmitted, PL/I (F)'s |
 | FILEOPEN(f) | whether f is open |
 
+## Events
+
+| Built-in | Gives |
+|---|---|
+| COMPLETION(e) | `'1'B` if the event e is complete. Also a pseudo-variable |
+| STATUS(e) | e's status, FIXED BINARY(15). Also a pseudo-variable |
+
+See section 11.6.
+
 ## Date and time
 
 | Built-in | Gives |
@@ -166,7 +194,6 @@ section 8.5.
 
 ## Not taken
 
-PL/I (F)'s ONLOC, and its tasking built-ins COMPLETION, STATUS,
-PRIORITY and ONCOUNT, are not taken, nor REAL, IMAG and CONJG, which
-are for COMPLEX data.  PLI370 refuses each by name.  If the name is a
+PL/I (F)'s ONLOC and ONCOUNT, and its tasking built-in PRIORITY, are
+not taken.  PLI370 refuses each by name.  If the name is a
 procedure of the program's own, declare it ENTRY.

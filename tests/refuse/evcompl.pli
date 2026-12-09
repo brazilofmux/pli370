@@ -1,0 +1,5 @@
+ /* EXPECT: COMPLETION names an EVENT variable */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL B BIT(1);
+    PUT LIST(COMPLETION(B));
+ END R;

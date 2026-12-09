@@ -1,0 +1,6 @@
+ /* EXPECT: ATAN of two arguments takes real values */
+ R: PROCEDURE OPTIONS(MAIN);
+    DCL Z COMPLEX FLOAT DEC(6);
+    Z = 1I;
+    PUT LIST(ATAN(Z, 2));
+ END R;

@@ -44,7 +44,16 @@ typedef struct {
                  * (G 9.6.2, CONVERT-TO-CHARACTER Case 4).  Only a
                  * reference to the variable has it (ex_ref). */
     int picn;   /* and their number; 0: not one (a HIR value can be 0) */
+    int cxi;    /* COMPLEX (t.cx): the imaginary part, cx_pool's; the
+                 * fields above are the real part's */
 } Val;
+
+static Val cx_make(Val re, Val im);
+static Val *hv_pool;
+static Ast *hv_ast(Val v, int line);
+static Val cx_re(Val x);
+static Val cx_im(Val x);
+static PTy ty_re(PTy t) { t.cx = 0; return t; }
 
 /* pli_dec's operations (runtime/libpli.c) */
 #define DOP_ADD    0
@@ -663,12 +672,74 @@ static int init_prec(Ast *e, int *bin) {
     return 0;
 }
 
+/* a COMPLEX INITIAL constant's parts: a real constant (imaginary part
+ * 0), an imaginary one, or the two joined by + or -; 0 if not one */
+static Ast *cx_zero_ast;
+
+static int cx_init_parts(Ast *e, Ast **re, Ast **im) {
+    Ast *y;
+    int neg;
+    if (!cx_zero_ast) {
+        cx_zero_ast = new_ast(E_NUM, e->line);
+        cx_zero_ast->s = "0";
+    }
+    /* [-] I-constant */
+    y = e;
+    neg = 0;
+    while (y->k == E_UN && (y->op == T_MINUS || y->op == T_PLUS)) { if (y->op == T_MINUS) neg = !neg; y = y->x; }
+    if (y->k == E_IMAG) {
+        *re = cx_zero_ast;
+        *im = e == y ? y->x : NULL;
+        if (!*im) {
+            Ast *u;
+            u = new_ast(E_UN, e->line);
+            u->op = neg ? T_MINUS : T_PLUS;
+            u->x = y->x;
+            *im = u;
+        }
+        return 1;
+    }
+    /* real +|- I-constant */
+    if (e->k == E_BIN && (e->op == T_PLUS || e->op == T_MINUS) && e->y && e->y->k == E_IMAG) {
+        Ast *u;
+        *re = e->x;
+        u = new_ast(E_UN, e->line);
+        u->op = e->op;
+        u->x = e->y->x;
+        *im = u;
+        return 1;
+    }
+    *re = e;
+    *im = cx_zero_ast;
+    return 1;
+}
+
 static void init_static_one(Sym *s, int idx, Ast *item, void *cx) {
     int base;
     int sz;
     (void)cx;
     sz = ty_bytes(s->ty);
     base = ps_ginit_pool_len + elem_off(s, idx);
+    if (s->ty.cx) {
+        /* COMPLEX: each part as a variable of the real type there */
+        Sym part;
+        Ast *re;
+        Ast *im;
+        int save;
+        cx_init_parts(item, &re, &im);
+        part = *s;
+        part.ty.cx = 0;
+        part.ndim = 0;
+        part.parent = NULL;
+        part.size = 0;
+        save = ps_ginit_pool_len;
+        ps_ginit_pool_len = base;
+        init_static_one(&part, 0, re, cx);
+        ps_ginit_pool_len = base + ty_bytes(part.ty);
+        init_static_one(&part, 0, im, cx);
+        ps_ginit_pool_len = save;
+        return;
+    }
     if (s->ty.k == TK_FIXBIN || s->ty.k == TK_BIT) {
         int v;
         int k;
@@ -1134,6 +1205,12 @@ static int narrow(int v, PTy t) {
 
 static Val load_at(int addr, PTy t, Sym *s) {
     Val r;
+    if (t.cx) {
+        /* COMPLEX: the real part, then the imaginary beside it */
+        PTy u;
+        u = ty_re(t);
+        return cx_make(load_at(addr, u, NULL), load_at(addi(addr, ty_bytes(u)), u, NULL));
+    }
     if (s && s->packed && t.k == TK_BIT) {
         /* an UNALIGNED bit string packed to the bit: its bits from
          * the boff'th of the byte at addr, to a place of its own */
@@ -1251,6 +1328,43 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
     char m[200];
     char a[64];
     char b[64];
+    if (t.cx) {
+        /* COMPLEX: each part, a real value's imaginary part 0 (GC28-8201-4
+         * Section F, Mode Conversion) */
+        PTy u;
+        u = ty_re(t);
+        if (x.t.k == TK_CHAR) {
+            /* each part's string converted to the part's type */
+            int pt;
+            Val r;
+            Val i;
+            if (x.v < 0 || x.len < 0) x = to_char_val(x);
+            pt = frame_alloc(16, 4);
+            call3("pli_cx_split", x.v, x.len, pt);
+            r = x;
+            r.v = bin(HI_ADD, x.v, hi_emit(HI_LOAD, TY_INT, pt, -1, 0, NULL));
+            r.len = hi_emit(HI_LOAD, TY_INT, addi(pt, 4), -1, 0, NULL);
+            r.t = ty_char(-1, 0);
+            i = r;
+            i.v = bin(HI_ADD, x.v, hi_emit(HI_LOAD, TY_INT, addi(pt, 8), -1, 0, NULL));
+            i.len = hi_emit(HI_LOAD, TY_INT, addi(pt, 12), -1, 0, NULL);
+            store_at(addr, u, char_to_arith(r, u), NULL);
+            store_at(addi(addr, ty_bytes(u)), u, char_to_arith(i, u), NULL);
+            return;
+        }
+        if (x.t.k == TK_BIT) x = bit_to_fix(x);
+        if (!ty_arith(x.t)) {
+            ty_name(x.t, a); ty_name(t, b);
+            sprintf(m, "%s to %s is not possible", a, b);
+            w_error(m);
+            return;
+        }
+        store_at(addr, u, cx_re(x), NULL);
+        store_at(addi(addr, ty_bytes(u)), u, cx_im(x), NULL);
+        return;
+    }
+    if (x.t.cx && t.k == TK_CHAR) x = to_char_val(x);     /* COMPLEX to characters: both parts */
+    if (x.t.cx) x = cx_re(x);      /* COMPLEX to real: its real part */
     if (x.t.k == TK_BIT && ty_arith(t)) x = bit_to_fix(x);
     if (x.t.k == TK_CHAR && ty_arith(t)) x = char_to_arith(x, t);
     switch (t.k) {
@@ -1403,7 +1517,9 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
         hi_emit(HI_STORE, TY_INT, addr, x.v, 0, NULL);
         return;
     case TK_EVENT:
-        w_error("an EVENT is not assigned: WAIT and the tasks that complete it set it (IBM's)");
+        /* both values, completion and status (GC28-8201-4 Section I) */
+        if (x.t.k != TK_EVENT) { w_error("an EVENT is assigned an event: conversion to or from one is not possible (IBM's)"); return; }
+        call3("pli_ev_assign", addr, x.v, iconst(pl_rtline(wl_line)));
         return;
     case TK_AREA:
         if (x.t.k != TK_AREA) { w_error("an AREA is assigned an area"); return; }
@@ -1573,8 +1689,7 @@ static Val v_bit(int v) { return v_arith(v, ty_bit(1)); }
  * find */
 static int f_builtin_untaken(const char *nm) {
     static const char *bif[] = {
-        "ONLOC", "ONCOUNT", "COMPLETION", "STATUS", "PRIORITY",
-        "COMPLEX", "REAL", "IMAG", "CONJG", NULL };
+        "ONLOC", "ONCOUNT", "PRIORITY", NULL };
     int i;
     for (i = 0; bif[i]; i++)
         if (strcmp(nm, bif[i]) == 0) return 1;
@@ -1584,8 +1699,7 @@ static int f_builtin_untaken(const char *nm) {
 static void f_builtin_msg(char *m, const char *nm) {
     const char *why;
     why = strcmp(nm, "ONLOC") == 0 ? "" :
-          (strcmp(nm, "ONCOUNT") == 0 || strcmp(nm, "COMPLETION") == 0 || strcmp(nm, "STATUS") == 0 ||
-           strcmp(nm, "PRIORITY") == 0) ? " (a tasking built-in)" : " (COMPLEX data)";
+          (strcmp(nm, "ONCOUNT") == 0 || strcmp(nm, "PRIORITY") == 0) ? " (a tasking built-in)" : "";
     sprintf(m, "%s is PL/I (F)'s built-in%s, which pli does not take: declare it ENTRY if it is a procedure of yours", nm, why);
 }
 
@@ -1630,6 +1744,148 @@ static Val v_deck(long long kv, PTy t) {
     r.isk = 1;
     r.kv = kv;
     return r;
+}
+
+/* --- COMPLEX (IBM's, GC28-8201-4) ----------------------------------
+ * A complex value is two real ones of one type: the Val's own fields
+ * the real part, cx_pool[cxi] the imaginary.  Every operation is its
+ * parts' real ones; a complex value where a real one is wanted is its
+ * real part (Section F, Mode Conversion), which the conversions take
+ * themselves. */
+static Val *cx_pool;
+static int cx_n;
+static int cx_cap;
+
+/* a value already computed, as an expression (E_HV, op 2): a
+ * built-in applied to each part of a COMPLEX argument evaluates it
+ * once */
+static Val *hv_pool;
+static int hv_n;
+static int hv_cap;
+
+static Ast *hv_ast(Val v, int line) {
+    Ast *a;
+    if (hv_n == hv_cap) {
+        hv_cap = hv_cap ? hv_cap * 2 : 64;
+        hv_pool = realloc(hv_pool, (size_t)hv_cap * sizeof(Val));
+        if (!hv_pool) { fdputs("pli: out of memory\n", 2); exit(1); }
+    }
+    hv_pool[hv_n] = v;
+    a = new_ast(E_HV, line);
+    a->op = 2;
+    a->len = hv_n++;
+    return a;
+}
+
+static Val cx_make(Val re, Val im) {
+    Val r;
+    if (re.t.cx) re = cx_re(re);
+    if (im.t.cx) im = cx_re(im);
+    if (cx_n == cx_cap) {
+        cx_cap = cx_cap ? cx_cap * 2 : 256;
+        cx_pool = realloc(cx_pool, (size_t)cx_cap * sizeof(Val));
+        if (!cx_pool) { fdputs("pli: out of memory\n", 2); exit(1); }
+    }
+    cx_pool[cx_n] = im;
+    r = re;
+    r.pica = 0;
+    r.picn = 0;
+    r.t.cx = 1;
+    r.cxi = cx_n++;
+    return r;
+}
+
+static Val cx_re(Val x) {
+    x.t.cx = 0;
+    x.cxi = 0;
+    x.pica = 0;     /* a COMPLEX picture's images are both parts' */
+    x.picn = 0;
+    return x;
+}
+
+/* 0 of a real type */
+static Val zero_of(PTy t) {
+    t.cx = 0;
+    if (ty_float(t)) return flt_const(0.0, t);
+    if (t.k == TK_FIXDEC) return v_deck(0, t);
+    return v_arith(iconst(0), t);
+}
+
+static Val cx_im(Val x) {
+    if (!x.t.cx) return zero_of(x.t);
+    return cx_pool[x.cxi];
+}
+
+/* a part converted to the real type t */
+static Val cx_fit(Val v, PTy t) {
+    if (ty_float(t)) return to_flt(v, t);
+    return fix_to(v, t);
+}
+
+/* the type FIXED / of a and b gives (ex_arith2's rule), none emitted */
+static int fixdiv_type(PTy a, PTy b, PTy *r) {
+    int k;
+    k = common_k(a, b);
+    a = ty_conv_fixed(a, k);
+    b = ty_conv_fixed(b, k);
+    *r = ty_fixed_k(k, 0, 0);
+    r->p = nmax(k);
+    r->q = nmax(k) - a.p + a.q - b.q;
+    return r->q >= -128 && (k == TK_FIXBIN || r->q >= 0 || !pl_strict);
+}
+
+static Val ex_arith2(int op, Val x, Val y);
+static Val ex_neg(Val x);
+
+/* + - * / with a COMPLEX operand: (a+bi) op (c+di) */
+static Val cx_arith2(int op, Val x, Val y) {
+    Val a;
+    Val b;
+    Val c;
+    Val d;
+    PTy r;
+    a = cx_re(x); b = cx_im(x);
+    c = cx_re(y); d = cx_im(y);
+    if (op == T_PLUS || op == T_MINUS) {
+        if (!y.t.cx) return cx_make(ex_arith2(op, a, c), op == T_PLUS ? b : ex_arith2(op, b, zero_of(c.t)));
+        if (!x.t.cx) return cx_make(ex_arith2(op, a, c), op == T_PLUS ? ex_arith2(op, zero_of(a.t), d) : ex_arith2(op, zero_of(a.t), d));
+        return cx_make(ex_arith2(op, a, c), ex_arith2(op, b, d));
+    }
+    if (op == T_STAR) {
+        Val ac;
+        if (!y.t.cx) return cx_make(ex_arith2(T_STAR, a, c), ex_arith2(T_STAR, b, c));
+        if (!x.t.cx) return cx_make(ex_arith2(T_STAR, a, c), ex_arith2(T_STAR, a, d));
+        ac = ex_arith2(T_STAR, a, c);
+        r = ac.t;
+        return cx_make(cx_fit(ex_arith2(T_MINUS, ac, ex_arith2(T_STAR, b, d)), r),
+                       cx_fit(ex_arith2(T_PLUS, ex_arith2(T_STAR, a, d), ex_arith2(T_STAR, b, c)), r));
+    }
+    /* / : by a real divisor part by part; else (ac+bd + (bc-ad)i) /
+     * (c*c+d*d), in floating point -- of a fixed result, then fitted
+     * to the type FIXED / gives */
+    if (!y.t.cx) return cx_make(ex_arith2(T_SLASH, a, c), ex_arith2(T_SLASH, b, c));
+    {
+        Val den;
+        PTy f;
+        int fixed;
+        fixed = !ty_float(a.t) && !ty_float(c.t);
+        if (fixed) {
+            if (!fixdiv_type(a.t, c.t, &r)) {
+                w_error("this / would have a negative scale (G 9.4.2.5): DIVIDE gives the precision");
+                return v_bad();
+            }
+            f = ty_flt(TK_FLTBIN, N_FLTBIN);
+            a = to_flt(a, f); b = to_flt(b, f); c = to_flt(c, f); d = to_flt(d, f);
+        } else {
+            r = flt_common(a.t, c.t);
+            f = r;
+        }
+        den = flt_arith2(T_PLUS, flt_arith2(T_STAR, c, c, f), flt_arith2(T_STAR, d, d, f), f);
+        x = cx_make(flt_arith2(T_SLASH, flt_arith2(T_PLUS, flt_arith2(T_STAR, a, c, f), flt_arith2(T_STAR, b, d, f), f), den, f),
+                    flt_arith2(T_SLASH, flt_arith2(T_MINUS, flt_arith2(T_STAR, b, c, f), flt_arith2(T_STAR, a, d, f), f), den, f));
+        if (fixed) return cx_make(fix_to(cx_re(x), r), fix_to(cx_im(x), r));
+        return x;
+    }
 }
 
 /* a decimal value's address, a constant's put in the string pool */
@@ -1716,6 +1972,7 @@ static int bin_rescale(int v, int from, int to) {
 
 /* CONVERT to FIXED BINARY with scale q: the word (G 9.6.1.2) */
 static int bin_at(Val x, int q) {
+    if (x.t.cx) x = cx_re(x);
     if (x.t.k == TK_FIXBIN) return bin_rescale(x.v, x.t.q, q);
     if (ty_float(x.t)) {
         if (q) x = flt_arith2(T_STAR, x, flt_const(ldexp(1.0, q), x.t), x.t);
@@ -1736,6 +1993,7 @@ static int to_int(Val x) { return bin_at(x, 0); }
 /* CONVERT to FIXED DECIMAL at the converted precision (G 9.2.3.2) */
 static Val to_dec(Val x) {
     Val r;
+    if (x.t.cx) x = cx_re(x);
     if (x.t.k == TK_FIXDEC) return x;
     memset(&r, 0, sizeof(r));
     r.t = ty_conv_fixed(x.t, TK_FIXDEC);
@@ -2543,7 +2801,8 @@ static Val to_char_val(Val x) {
     PTy d;
     int buf;
     if (x.picn > 0) {
-        /* a pictured variable: its characters (CONVERT-TO-CHARACTER
+        /* a pictured variable (a COMPLEX one's: both images, as F
+         * has it): its characters (CONVERT-TO-CHARACTER
          * Case 4), copied -- an argument's dummy, say, is not the
          * variable.  They were its FIXED DECIMAL value's: C = K, K
          * PICTURE '9999', gave '      2', and KEYFROM(K) blanks. */
@@ -2553,6 +2812,25 @@ static Val to_char_val(Val x) {
         r.v = buf;
         r.t = ty_char(x.picn, 0);
         r.len = iconst(x.picn);
+        return r;
+    }
+    if (x.t.cx) {
+        /* COMPLEX (GC28-8201-4 Section F): the real part's string, the
+         * imaginary part's -- its blanks gone, signed -- and I, then
+         * those blanks */
+        Val a;
+        Val b;
+        int n;
+        int args[5];
+        a = to_char_val(cx_re(x));
+        b = to_char_val(cx_im(x));
+        n = a.t.len + b.t.len + 2;
+        buf = char_temp(n);
+        args[0] = buf; args[1] = a.v; args[2] = a.len; args[3] = b.v; args[4] = b.len;
+        memset(&r, 0, sizeof(r));
+        r.v = buf;
+        r.len = call_n("pli_cx_char", 5, args);
+        r.t = ty_char(n - 1, 0);      /* the parts' lengths and 1 */
         return r;
     }
     if (ty_float(x.t)) return flt_to_char(x);
@@ -2591,6 +2869,7 @@ static Val ex_arith2(int op, Val x, Val y) {
     PTy a;
     PTy b;
     PTy r;
+    if (x.t.cx || y.t.cx) return cx_arith2(op, x, y);
     if (ty_float(x.t) || ty_float(y.t)) return flt_arith2(op, x, y, flt_common(x.t, y.t));
     k = common_k(x.t, y.t);
     xt0 = x.t;
@@ -2681,6 +2960,7 @@ static Val ex_arith2(int op, Val x, Val y) {
 
 /* prefix - (G 9.3.2.1) */
 static Val ex_neg(Val x) {
+    if (x.t.cx) return cx_make(ex_neg(cx_re(x)), ex_neg(cx_im(x)));
     if (ty_float(x.t)) return flt_neg(x);
     if (x.t.k == TK_FIXBIN) return v_arith(hi_emit(HI_NEG, TY_INT, x.v, -1, 0, NULL), x.t);
     if (x.isk) return v_deck(-x.kv, x.t);
@@ -2703,6 +2983,13 @@ static Val ex_compare(int op, Val x, Val y) {
     char m[200];
     char a[64];
     char b[64];
+    if ((x.t.cx || y.t.cx) && ty_arith(x.t) && ty_arith(y.t)) {
+        /* COMPLEX: = and ^= alone, both parts (GC28-8201-4 Section F) */
+        int r;
+        if (op != T_EQ && op != T_NE) { w_error("COMPLEX values are compared by = and ^= alone (GC28-8201-4)"); return v_bad(); }
+        r = bin(HI_AND, ex_compare(T_EQ, cx_re(x), cx_re(y)).v, ex_compare(T_EQ, cx_im(x), cx_im(y)).v);
+        return v_bit(op == T_EQ ? r : bin(HI_XOR, r, iconst(1)));
+    }
     if (ty_arith(x.t) && ty_arith(y.t) && (ty_float(x.t) || ty_float(y.t)))
         return v_bit(flt_compare(op, x, y));
     if (ty_fixed(x.t) && ty_fixed(y.t)) {
@@ -2829,6 +3116,13 @@ static Val ex(Ast *e) {
     wl_line = e->line;
     switch (e->k) {
     case E_NUM: return ex_num(e);
+    case E_IMAG: {
+        /* 27I: 0 and the constant (GC28-8201-4 Chapter 3) */
+        Val im;
+        im = ex(e->x);
+        if (!ty_arith(im.t)) return v_bad();
+        return cx_make(zero_of(im.t), im);
+    }
     case E_ISUB:
         if (e->op > isub_n) {
             w_error(isub_n ? "iSUB: i is at most the defined array's dimensions (GC28-8201-4 Section I)"
@@ -2837,6 +3131,7 @@ static Val ex(Ast *e) {
         }
         return v_arith(isub_v[e->op - 1], ty_fixbin(31));
     case E_HV:
+        if (e->op == 2) return hv_pool[e->len];
         if (e->op == 1) {
             Val r;
             memset(&r, 0, sizeof(r));

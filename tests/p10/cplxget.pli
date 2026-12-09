@@ -1,0 +1,12 @@
+ CPLXGET: PROC OPTIONS(MAIN);
+   /* Characters to COMPLEX: GET LIST, assignment; a complex
+      constant's string to a real target is its real part. */
+   DCL Z COMPLEX FLOAT DEC(6), A COMPLEX FIXED DEC(5,2);
+   DCL S CHAR(20) VAR, F FLOAT DEC(6), K FIXED BIN(15);
+   GET LIST(Z, A);  PUT SKIP LIST(Z, A);
+   GET LIST(Z, A);  PUT SKIP LIST(Z, A);
+   S = ' -1.5E1+2.5E-1I ';  Z = S;  PUT SKIP LIST(Z);
+   S = '3';  Z = S;  PUT SKIP LIST(Z);
+   S = '-4I';  Z = S;  PUT SKIP LIST(Z);
+   S = '-1-2I';  A = S;  F = S;  K = S;  PUT SKIP LIST(A, F, K);
+ END CPLXGET;

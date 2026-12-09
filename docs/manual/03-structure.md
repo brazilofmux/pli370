@@ -81,15 +81,17 @@ Many keywords have abbreviations, all PL/I (F)'s:
 | ALLOCATE | ALLOC | EXTERNAL | EXT |
 | AUTOMATIC | AUTO | INITIAL | INIT |
 | BINARY | BIN | INTERNAL | INT |
-| CHARACTER | CHAR | NONVARYING | NONVAR |
-| DECIMAL | DEC | PARAMETER | PARM |
-| DECLARE | DCL | PICTURE | PIC |
-| DEFAULT | DFT | POINTER | PTR |
-| DEFINED | DEF | POSITION | POS |
-| DESCRIPTORS | DESC | PRECISION | PREC |
-| DIMENSION | DIM | PROCEDURE | PROC |
-| ENVIRONMENT | ENV | SEQUENTIAL | SEQL |
-| UNALIGNED | UNAL | VARYING | VAR |
+| BUFFERED | BUF | NONVARYING | NONVAR |
+| CHARACTER | CHAR | PARAMETER | PARM |
+| COMPLEX | CPLX | PICTURE | PIC |
+| DECIMAL | DEC | POINTER | PTR |
+| DECLARE | DCL | POSITION | POS |
+| DEFAULT | DFT | PRECISION | PREC |
+| DEFINED | DEF | PROCEDURE | PROC |
+| DESCRIPTORS | DESC | SEQUENTIAL | SEQL |
+| DIMENSION | DIM | UNALIGNED | UNAL |
+| ENVIRONMENT | ENV | UNBUFFERED | UNBUF |
+| EXCLUSIVE | EXCL | VARYING | VAR |
 
 Condition names have theirs too, listed in the chapter on conditions.
 
@@ -100,6 +102,7 @@ Condition names have theirs too, listed in the chapter on conditions.
 | decimal fixed-point | `12`, `3.14159`, `.5` | FIXED DECIMAL, of the digits written |
 | decimal floating-point | `1E0`, `6.02E+23`, `1.5E-3` | FLOAT DECIMAL, of the digits of the mantissa |
 | binary fixed-point | `101B` | FIXED BINARY, of the digits written |
+| imaginary | `2I`, `1.5E3I`, `101BI` | COMPLEX, its real part 0, the rest as without the I |
 | character string | `'ABC'`, `'IT''S'`, `''` | CHARACTER, of the length written |
 | bit string | `'1010'B`, `''B` | BIT, of the length written |
 
@@ -111,8 +114,8 @@ A string may have a repetition factor, IBM's form: `(3)'AB'` is
 constant directly before the string.
 
 PL/I (F)'s binary constants with a fraction or an exponent, `1.1B` and
-`1.1E2B`, are not taken yet.  Neither are the Optimizer's
-hexadecimal strings, `'C1'X`.
+`1.1E2B`, are taken too (section 4.1).  The Optimizer's hexadecimal
+strings, `'C1'X`, are not.
 
 ## Comments
 
@@ -216,7 +219,8 @@ END FACT;
 ```
 
 Without RECURSIVE, PLI370 refuses the call when it can see it, as
-here, citing G 6.3.1.
+here, citing G 6.3.1.  The Optimizer's REORDER and ORDER options may
+follow a procedure's parameters, and are passed over.
 
 Several external procedures may be written in one source, one after
 another.  Each is compiled as if it were alone, and each knows the
@@ -275,5 +279,7 @@ RETURN, or when any procedure executes STOP.  It also ends after the
 system action for a condition, which raises ERROR and then FINISH.
 The return code these give is described in section 2.7.
 
-PL/I (F)'s EXIT statement, which ends a task, is not taken.  STOP ends
-the program.
+PL/I (F)'s EXIT statement, which ends a task, ends the program as
+STOP does, since the program is the one task (section 7.6).  The
+Checkout compiler's `HALT;` is a null statement, as it is in batch
+under IBM's other compilers.

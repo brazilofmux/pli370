@@ -8,3 +8,22 @@
 % No widows or orphans.
 \widowpenalty=10000
 \clubpenalty=10000
+% Keep a short block, such as a table, on one page: needspace.sty's
+% \needspace, defined here since the container has no needspace.sty
+% (as cobc370's and fort370's manuals have it).
+\makeatletter
+\newcommand{\needspace}[1]{\begingroup\setlength{\dimen@}{#1}%
+  \vskip\z@\@plus\dimen@\penalty -100\vskip\z@\@plus -\dimen@
+  \vskip\dimen@\penalty 9999\vskip -\dimen@\vskip\z@skip\endgroup}
+\makeatother
+% Room in the contents for a two-digit chapter's section numbers: the
+% report class leaves 2.3em, and "10.1" and "10" ran into their titles.
+\usepackage{etoolbox}
+\makeatletter
+\patchcmd{\l@chapter}{\setlength\@tempdima{1.5em}}{\setlength\@tempdima{2em}}{}{}
+\renewcommand*\l@section{\@dottedtocline{1}{2em}{3.2em}}
+\makeatother
+% A heading with room for a few lines after it, so that a table does
+% not leave its heading alone at a page's foot.
+\pretocmd{\section}{\needspace{8\baselineskip}}{}{}
+\pretocmd{\subsection}{\needspace{6\baselineskip}}{}{}

@@ -3,8 +3,34 @@
 Releases are named for their date.  The MVS package is built by
 `make mvs` with its clock pinned, so that the SHA256s beside it
 reproduce, and `make zip` puts it, the procedures, INSTALL.txt
-(`docs/INSTALL-MVS.txt`), this file and the license in
-`pli370-mvs.zip`.
+(`docs/INSTALL-MVS.txt`), this file, the license and the reference
+manual's PDF in `pli370-mvs.zip`.
+
+## 2026-12-13
+
+The reference manual, revisited, and in the zip.  The compiler differs
+from 2026-12-08's only in what it refuses and how; the run time
+(PLIRT) does the same as before, and its members differ only in the
+build's date, so reinstalling it is optional.
+
+- **The manual's PDF is in the MVS zip,** `pli370-manual.pdf`, beside
+  INSTALL.txt, so whoever has the package has the book for its
+  compiler.
+- **Appendix A, Limits:** the compiler's tables, on MVS and on a host;
+  the largest procedure of each of six shapes that compiles, measured
+  by `tools/limits.py`; and a running program's.
+- **The manual, read through as a PDF:** two-digit chapters and
+  sections fit the contents; a heading is kept with what follows it;
+  two lines that began "(F)" are no longer taken for lettered lists.
+- **IBM's tasking refused by name.**  TASK, EVENT or PRIORITY on a
+  CALL, and the TASK attribute, are refused with a message that says
+  multitasking is not taken; they were a syntax error and an unknown
+  attribute.
+- **A procedure too large for its static area** ends the compile with
+  return code 12, a compiler limit, as a table's does; it was 16.
+- INSTALL.txt lists the PDF, says what PL/I (F) language is refused
+  now (multitasking, ONLOC, ONCOUNT), and counts PLIRT's 192 members
+  and 55 aliases.
 
 ## 2026-12-08
 

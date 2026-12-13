@@ -35,9 +35,9 @@ LDFLAGS ?=
 # deck and the module), so two builds of the same source are the same
 # bytes and a package's SHA256 reproduces; MVSDATE/MVSTIME choose it,
 # as fort370's and pasc370's Makefiles do.
-MVSDATE ?= 26336
+MVSDATE ?= 26347
 MVSTIME ?= 120000
-MVSCLOCK = ASMDATE=12/02/26 ASMTIME=12.00 LDDATE=$(MVSDATE) LDTIME=$(MVSTIME)
+MVSCLOCK = ASMDATE=12/13/26 ASMTIME=12.00 LDDATE=$(MVSDATE) LDTIME=$(MVSTIME)
 SRC     := src/pli.c $(wildcard src/*.h src/*.c backend/*.h s370/*.h)
 
 all: out/pli
@@ -132,9 +132,11 @@ out/mvs/PLI370.aws: out/mvs/PLI370.xmit out/mvs/PLIRT.upd jcl/PLICLG.jcl jcl/PLI
 	python3 -I tools/mktape.py $@
 
 # The package as one zip, pli370-mvs.zip, where fort370's and pasc370's
-# are made: ZIPDIR, ~/Downloads unless given (tools/mkzip.py)
+# are made: ZIPDIR, ~/Downloads unless given (tools/mkzip.py).  It
+# carries the manual's PDF, built again here (podman running), so that
+# whoever has the zip has the book for its compiler.
 ZIPDIR ?= $(HOME)/Downloads
-zip: mvs docs/INSTALL-MVS.txt CHANGES.md LICENSE tools/mkzip.py
+zip: mvs manual docs/INSTALL-MVS.txt CHANGES.md LICENSE tools/mkzip.py
 	python3 -I tools/mkzip.py $(ZIPDIR)/pli370-mvs.zip
 
 # the run time as a library for IEWL on MVS (jcl/PLICLG.jcl): object

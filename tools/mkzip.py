@@ -6,13 +6,15 @@ pasc370's are handed out: a folder pli370-mvs holding
   PLICLG.jcl  PLICC.jcl                             (jcl/)
   INSTALL.txt                                       (docs/INSTALL-MVS.txt)
   CHANGES.md  LICENSE
+  pli370-manual.pdf                                 (out/manual/pli370.pdf)
   SHA256       the four MVS files' SHA-256, as sha256sum writes them
 
 Every entry is dated by the package's clock (MVSDATE and MVSTIME, as the
-Makefile gives them) and stored with the same attributes, so the zip,
-like what it holds, is the same bytes from the same commit.
+Makefile gives them) and stored with the same attributes.  The PDF
+carries xelatex's own timestamp, so the zip is not the same bytes twice;
+what it holds of the package is (its SHA256 file), as fort370's is.
 
-Run from the repository root after `make mvs`."""
+Run from the repository root after `make mvs` and `make manual`."""
 import datetime, hashlib, os, sys, zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,7 +40,8 @@ def main():
               ('PLICC.jcl', os.path.join(REPO, 'jcl', 'PLICC.jcl')),
               ('INSTALL.txt', os.path.join(REPO, 'docs', 'INSTALL-MVS.txt')),
               ('CHANGES.md', os.path.join(REPO, 'CHANGES.md')),
-              ('LICENSE', os.path.join(REPO, 'LICENSE'))]
+              ('LICENSE', os.path.join(REPO, 'LICENSE')),
+              ('pli370-manual.pdf', os.path.join(REPO, 'out', 'manual', 'pli370.pdf'))]
     for n, p in files:
         if not os.path.exists(p): sys.exit(f'mkzip: no {p}')
     data = {n: open(p, 'rb').read() for n, p in files}

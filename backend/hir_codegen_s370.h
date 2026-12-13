@@ -4758,9 +4758,12 @@ static void s370_gen_unit_body(Node *fn) {
 
     if (getenv("F77_DUMP")) ra_dump_intervals(fn->name);
     /* pli370: past four bases' 16K the pool and spills are out of
-     * reach, and the assembler would say so a line at a time */
-    if (s370_area_end_sized > s370_near_limit)
-        cg_die("a procedure too big: its data, spills and constants pass the 16K four data bases reach (split it)", -1);
+     * reach, and the assembler would say so a line at a time.  A limit
+     * of the compiler's, so return code 12, as a table's (hir.h) */
+    if (s370_area_end_sized > s370_near_limit) {
+        fdputs("pli: a procedure too big: its data, spills and constants pass the 16K four data bases reach (split it)\n", 2);
+        exit(F77_RC_LIMIT);
+    }
 
     s370_emit_csect(fn, csect_name, 0);
     s370_emit_area();

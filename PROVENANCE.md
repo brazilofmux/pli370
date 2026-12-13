@@ -395,7 +395,9 @@ Changed here, each change marked `pli370:` in the file:
   compilation that names it agrees.  In-line decimal arithmetic tests
   its result against its precision before storing it, and on overflow
   makes the call, whose run time raises FIXEDOVERFLOW
-  (`s370_dec_put`).
+  (`s370_dec_put`).  A fourth data base when three do not reach a
+  procedure's static area; past the four bases' 16K the compile ends
+  with return code 12, a compiler limit (Appendix A of the manual).
 - `backend/hir.h`: `HI_GETSP` and `HI_SETSP`, as SLOW-32's HIR has
   them; `HI_LINE`.
 - `backend/hir_opt.h`: a divide whose value is unused is kept (its

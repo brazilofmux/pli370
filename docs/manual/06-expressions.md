@@ -34,7 +34,7 @@ is `-(2**2)`, and `2**3**2` is `2**(3**2)`:
 
 `2 ** 3 ** 2` is 512 printed as `5E+02`.  A FIXED value raised to a
 power that is not a constant integer is FLOAT, with the precision of
-the base, here the one digit of `2` (G 9.4.2.15).  Write `2 ** 9`,
+the base, here the one digit of `2` (G 9.4.2.15).  Write `2**9`,
 or give the base the precision wanted, as the third item does.
 
 A comparison gives a BIT(1) result, `'1'B` for true, which is what IF,

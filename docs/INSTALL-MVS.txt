@@ -18,6 +18,10 @@ into out/mvs:
   PLICLG.jcl     the compile-assemble-link-go procedure
   PLICC.jcl      compile and assemble only, into an object library: for
                  external procedures compiled apart
+  pli370-manual.pdf
+                 the PLI370 Language Reference: the language PLI370
+                 takes, how it differs from PL/I (F)'s, and its limits
+                 (Appendix A), for this release's compiler
 
 Nothing here needs a C compiler or a PL/I compiler on MVS.  PLI370 was
 cross-built on a host by mvslovers' cc370, from the same C as the host
@@ -26,9 +30,9 @@ pinned, so `make mvs` from the same commit gives the same bytes, and
 the SHA256 file beside these says which.
 
 The language is ANSI X3.74-1987, PL/I's General-Purpose Subset (Subset
-G), with a few of IBM's spellings beyond it (section 8).  It is a work
-in progress: what it takes it takes whole, and what it does not take
-it refuses by name.
+G), with nearly all of IBM's PL/I (F) beyond it (section 8).  It is
+alpha: what it takes it takes whole, and what it does not take it
+refuses by name.
 
 Tested: on TK5 (MVS 3.8j), PLI370 compiles every test program to the
 host compiler's assembler, byte for byte; `CLG=1 tests/run370.sh` runs
@@ -96,7 +100,7 @@ From TSO, or in batch under IKJEFT01:
       DATASET('HERC01.PLI370.PLIRT') NOPROMPT
 
 The first makes the load library holding PLI370; the second the
-run-time library, 182 members and 33 aliases of object decks.
+run-time library, 192 members and 55 aliases of object decks.
 
 Or, without RECEIVE, make PLIRT from PLIRT.upd (FB/80, binary as
 above) with IEBUPDTE:
@@ -363,14 +367,16 @@ with that abend.
 8.  Beyond Subset G
 -------------------
 
-PLI370 takes much of IBM's PL/I (F) and Optimizer language that
-Subset G leaves out: the preprocessor, DEFAULT, GENERIC, implicit
-declaration, the checkout conditions, PUT and GET DATA, CONTROLLED,
-LIKE, BY NAME, the ENTRY statement, EVENT and WAIT, PLIRETC, ENTRY
-OPTIONS(ASSEMBLER), and IBM's spellings such as *PROCESS, DO FOREVER
-and PUT (list).  PARM='--strict' on the PLI step refuses them all,
-each with the standard's reason.  What PL/I (F) has that PLI370
-refuses -- COMPLEX, multitasking, DISPLAY, LOCATE, the CHECK
-condition, among others -- and where the two compilers give different
-answers for the same program are in the reference manual,
-docs/manual, chapter 1.
+PLI370 takes nearly all of IBM's PL/I (F) language that Subset G
+leaves out, and some of the Optimizer's: the preprocessor, DEFAULT,
+GENERIC, implicit declaration, COMPLEX, pictures, the checkout
+conditions and CHECK, PUT and GET DATA, CONTROLLED, LIKE, BY NAME,
+the ENTRY statement, LOCATE, DISPLAY, EVENT and WAIT, EXCLUSIVE, the
+sort interface, dumps, PLIRETC, ENTRY OPTIONS(ASSEMBLER), and IBM's
+spellings such as *PROCESS, DO FOREVER and PUT (list).
+PARM='--strict' on the PLI step refuses them all, each with the
+standard's reason.  What PL/I (F) has that PLI370 refuses --
+multitasking above all, and the built-ins ONLOC and ONCOUNT -- and
+where the two compilers give different answers for the same program
+are in the reference manual, pli370-manual.pdf, chapter 1; its
+Appendix A gives the compiler's limits.

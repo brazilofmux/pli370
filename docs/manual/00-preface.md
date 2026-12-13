@@ -26,8 +26,8 @@ PL/I (F)
 :   IBM's first PL/I compiler, for OS/360 (*IBM System/360 Operating
     System PL/I (F) Language Reference Manual*, GC28-8201).  It is the
     PL/I of most programs written for MVS 3.8j, and the one installed
-    beside PLI370.  On a matter of output, PLI370 is held to what PL/I
-    (F) prints for the same program on the same system.
+    beside PLI370.  On a matter of output, PLI370 is held to what
+    PL/I (F) prints for the same program on the same system.
 
 Subset G
 :   ANSI X3.74-1987, *PL/I General-Purpose Subset*: the standard.

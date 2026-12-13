@@ -531,8 +531,8 @@ STRING or UNSPEC.
 ### Unions
 
 A UNION is a structure whose members all begin at the same place, so
-the same storage can be seen as each of them.  It is Subset G's; PL/I
-(F) has no UNION and uses DEFINED or BASED for the same purpose:
+the same storage can be seen as each of them.  It is Subset G's;
+PL/I (F) has no UNION and uses DEFINED or BASED for the same purpose:
 
 ```{.pli .compile .run}
 VIEWS: PROCEDURE OPTIONS(MAIN);

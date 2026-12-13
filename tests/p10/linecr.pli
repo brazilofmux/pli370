@@ -1,0 +1,31 @@
+ /* L input and A output a run at a time: a carriage return is the
+    line end's only before the newline, elsewhere data; one character
+    moved and compared in place, its code unsigned */
+ LINECR: PROC OPTIONS(MAIN);
+   DCL LINE CHAR(400) VARYING, EOF BIT(1) INIT('0'B);
+   DCL (CR, HI, C) CHAR(1), (I, N) FIXED BIN(31);
+   DCL OUT CHAR(150);
+   ON ENDFILE(SYSIN) EOF = '1'B;
+   UNSPEC(CR) = '00001101'B;
+   UNSPEC(HI) = '11111110'B;
+   GET EDIT(LINE) (L);
+   DO WHILE(^EOF);
+     N = 0;
+     DO I = 1 TO LENGTH(LINE);
+       C = SUBSTR(LINE, I, 1);
+       IF C = CR THEN DO;  N = N + 1;  C = '!';  END;
+       SUBSTR(LINE, I, 1) = C;
+     END;
+     PUT SKIP EDIT(LENGTH(LINE), N, '<', LINE, '>')
+         (F(4), F(3), X(1), A, A, A);
+     GET EDIT(LINE) (L);
+   END;
+   IF HI > 'A' & ^(HI < 'A') & HI ^= 'A' THEN
+     PUT SKIP LIST('unsigned');
+   /* over the line size, and from a column within it */
+   DO I = 1 TO 150;
+     SUBSTR(OUT, I, 1) = SUBSTR('0123456789', MOD(I, 10) + 1, 1);
+   END;
+   PUT SKIP EDIT('ab', OUT, OUT) (A(5), A, A(3));
+   PUT SKIP EDIT(LINENO(SYSPRINT)) (F(3));
+ END LINECR;

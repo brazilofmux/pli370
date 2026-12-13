@@ -93,6 +93,7 @@ struct pli_file {
     char tok[8];    /* unused; keeps cond aligned for the port */
     char cond[8];   /* &cond[k]: the I/O condition k of this file */
     struct pli_file *next;
+    int ulast;      /* a TYPE(U) file's last transfer: 1 read, 2 written */
 };
 
 /* a record dataset in memory: its records, in order (a keyed one in
@@ -123,6 +124,7 @@ struct pli_recds {
 #define F_BUFFERED 1024
 #define F_UNBUFFERED 2048
 #define F_EXCLUSIVE 4096
+#define F_UNFORMATTED 8192     /* ENVIRONMENT(TYPE(U)): bytes, no records */
 
 /* the I/O conditions, by their place in cond[] */
 #define IO_ENDFILE 0
@@ -205,6 +207,25 @@ static void out_symbol(struct pli_file *f, int c) {
     f->pagetop = 0;
 }
 
+/* n symbols: the first by out_symbol, which sees to the line's and the
+ * page's end, then as many as the line has room for at once */
+static void out_run(struct pli_file *f, const char *s, int n) {
+    int m;
+    while (n > 0) {
+        out_symbol(f, (unsigned char)*s);
+        s++;
+        n--;
+        if (f->sio == 2) continue;
+        m = f->linesize - f->col;
+        if (m > n) m = n;
+        if (m <= 0) continue;
+        fwrite(s, 1, (size_t)m, (FILE *)f->fp);
+        f->col = f->col + m;
+        s = s + m;
+        n = n - m;
+    }
+}
+
 /* --- files: declaring, opening, closing (G 8.3, 8.6) --- */
 
 static void file_link(struct pli_file *f) {
@@ -269,6 +290,13 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
     int n;
     if (f->open) return 1;
     a = a | f->attrs;
+    /* TYPE(U) (IBM's, SC18-9977): consecutive bytes, so none of the
+     * attributes of records by key or of pages.  STREAM or RECORD says
+     * nothing of such a file -- no statement of either may use it */
+    if (a & F_UNFORMATTED) {
+        if (a & (F_PRINT | F_KEYED | F_DIRECT | F_EXCLUSIVE | F_NONPRINT)) return 0;
+        if (!(a & F_STREAM)) a = a | F_RECORD;
+    }
     /* Step 2: implied */
     if (a & F_EXCLUSIVE) a = a | F_RECORD | F_KEYED | F_DIRECT | F_UPDATE;    /* GC28-8201-4 */
     if (a & F_DIRECT) a = a | F_RECORD | F_KEYED;
@@ -285,7 +313,7 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
     if ((a & F_BUFFERED) && (a & F_UNBUFFERED)) return 0;
     if ((a & (F_BUFFERED | F_UNBUFFERED)) && (a & F_DIRECT)) return 0;
     /* Step 5: SYSPRINT is PRINT */
-    if (f == &pli_sysprint && (a & F_STREAM) && (a & F_OUTPUT) && !(a & F_NONPRINT)) a = a | F_PRINT;
+    if (f == &pli_sysprint && (a & F_STREAM) && (a & F_OUTPUT) && !(a & (F_NONPRINT | F_UNFORMATTED))) a = a | F_PRINT;
     /* Step 6 */
     if ((a & F_PRINT) && (a & F_NONPRINT)) return 0;
     /* Step 7 */
@@ -308,12 +336,14 @@ static int file_open(struct pli_file *f, int a, const char *title, int tlen, int
     else if (f == &pli_sysin && !title) f->fp = stdin;
     else {
         if (n == 0) return 0;
-        f->fp = open_dataset(t, a);
+        f->fp = open_dataset(t, a & F_UNFORMATTED ? a | F_RECORD : a);
         if (!f->fp) return 0;
     }
     free(f->title);
     f->title = malloc(strlen(t) + 1);
     if (f->title) strcpy(f->title, t);
+    if (a & F_UNFORMATTED) a = a & (F_UNFORMATTED | F_INPUT | F_OUTPUT | F_UPDATE);
+    f->ulast = 0;
     f->oattrs = a;
     if (a & F_RECORD) {
         f->rds = calloc(1, sizeof(struct pli_recds));
@@ -393,6 +423,34 @@ static void io_begin(struct pli_file *f, int a, int line) {
 void pli_put_begin(struct pli_file *f, int line) { io_begin(f, F_STREAM | F_OUTPUT, line); io_cur = f; f->count = 0; }
 void pli_get_begin(struct pli_file *f, int line) { io_begin(f, F_STREAM | F_INPUT, line); io_cur = f; f->count = 0; }
 
+/* FILEREAD and FILEWRITE (IBM's, SC27-1460 Chapter 19): n bytes of a
+ * TYPE(U) file, where it stands, to or from the storage at p; how many
+ * were moved -- fewer at the file's end, where no condition is raised */
+static FILE *bytes_begin(struct pli_file *f, int how, int n, int line) {
+    const char *why;
+    io_line = line;
+    why = !f->open ? "FILEREAD or FILEWRITE of a file not open"
+        : !(f->oattrs & F_UNFORMATTED) ? "FILEREAD or FILEWRITE of a file not ENVIRONMENT(TYPE(U))"
+        : how == 1 && (f->oattrs & F_OUTPUT) ? "FILEREAD of a file open for OUTPUT"
+        : how == 2 && (f->oattrs & F_INPUT) ? "FILEWRITE to a file open for INPUT"
+        : n < 0 ? "FILEREAD or FILEWRITE of a negative number of bytes" : NULL;
+    if (why) { pli_raise(C_ERROR, 3, line, NULL, why); return NULL; }
+    /* UPDATE: C wants the position set between a read and a write */
+    if (f->ulast && f->ulast != how) fseek((FILE *)f->fp, 0, SEEK_CUR);
+    f->ulast = how;
+    return (FILE *)f->fp;
+}
+
+int pli_fileread(struct pli_file *f, char *p, int n, int line) {
+    FILE *fp = bytes_begin(f, 1, n, line);
+    return fp ? (int)fread(p, 1, (size_t)n, fp) : 0;
+}
+
+int pli_filewrite(struct pli_file *f, const char *p, int n, int line) {
+    FILE *fp = bytes_begin(f, 2, n, line);
+    return fp ? (int)fwrite(p, 1, (size_t)n, fp) : 0;
+}
+
 /* COUNT(file) (PL/I (F), GC28-8201-4): the data items the last GET or
  * PUT on it transmitted -- a PUT DATA item its name and value, one */
 int pli_count(struct pli_file *f) { return f->count; }
@@ -422,19 +480,20 @@ void pli_io_end(void) {
 /* the one place a line is read: 0 at the dataset's end.  pli370's
  * port reads a record here */
 static int get_line(struct pli_file *f) {
-    int c;
+    size_t cap;
+    ssize_t n;
+    cap = (size_t)f->icap;
+    n = getline(&f->ibuf, &cap, (FILE *)f->fp);
+    f->icap = (int)cap;
     f->ilen = 0;
-    c = getc((FILE *)f->fp);
-    if (c == EOF) return 0;
-    while (c != EOF && c != '\n') {
-        if (f->ilen + 1 >= f->icap) {
-            f->icap = f->icap ? f->icap * 2 : 256;
-            f->ibuf = realloc(f->ibuf, (size_t)f->icap);
-            if (!f->ibuf) { fprintf(stderr, "pli: no storage for input\n"); exit(1); }
-        }
-        if (c != '\r') f->ibuf[f->ilen++] = (char)c;
-        c = getc((FILE *)f->fp);
+    if (n < 0) return 0;
+    /* the line's end is '\n' or '\r\n'; any other '\r' is data */
+    if (n > 0 && f->ibuf[n - 1] == '\n') {
+        n--;
+        if (n > 0 && f->ibuf[n - 1] == '\r') n--;
     }
+    f->ibuf[n] = 0;
+    f->ilen = (int)n;
     return 1;
 }
 
@@ -3269,7 +3328,7 @@ void pli_dump(int nkind, int n, const char *opt, int olen, const char *title, in
             int a;
             if (!f->open) continue;
             a = f->oattrs;
-            fprintf(fp, "    %s %s %s", f->name, a & F_RECORD ? "RECORD" : "STREAM",
+            fprintf(fp, "    %s %s %s", f->name, a & F_UNFORMATTED ? "TYPE(U)" : a & F_RECORD ? "RECORD" : "STREAM",
                     a & F_UPDATE ? "UPDATE" : a & F_OUTPUT ? "OUTPUT" : "INPUT");
             if (a & F_PRINT) fprintf(fp, " PRINT, line %d of page %d", f->line, f->page);
             if (a & F_RECORD) fprintf(fp, " %s%s, record %d", a & F_DIRECT ? "DIRECT" : "SEQUENTIAL", a & F_KEYED ? " KEYED" : "", f->rpos + 1);
@@ -3452,8 +3511,7 @@ typedef struct {
 } Fmt;
 
 static void out_str(struct pli_file *f, const char *s, int n) {
-    int i;
-    for (i = 0; i < n; i++) out_symbol(f, (unsigned char)s[i]);
+    out_run(f, s, n);
 }
 
 static void out_stars(struct pli_file *f, int w) {
@@ -3722,7 +3780,8 @@ static void edit_a(struct pli_file *f, Fmt *fm, const char *s, int n) {
     int i;
     int w;
     w = fm->w < 0 ? n : fm->w;
-    for (i = 0; i < w; i++) out_symbol(f, i < n ? (unsigned char)s[i] : ' ');
+    out_run(f, s, n < w ? n : w);
+    for (i = n; i < w; i++) out_symbol(f, ' ');
 }
 
 /* B(w), B1-B4 (8.8.2.5.2 Case 1): bits in groups of m, then blanks */
@@ -4206,6 +4265,14 @@ static int ein(struct pli_file *f, int *fmv, char **s, int *n) {
         if (f->sio) { pli_raise(C_ERROR, 3, io_line, NULL, "the L format is for a file"); return -1; }
         k = 0;
         if (in_peek(f) == ENDDATA) { end_of_data(f); return -1; }
+        if (!f->gcap) {
+            /* where it lies: get_line ended it with a null */
+            *s = f->ibuf + f->ipos;
+            *n = f->ilen - f->ipos;
+            f->iany = 1;
+            f->ihave = 0;
+            return 1;
+        }
         for (;;) {
             c = in_next(f);
             if (c == LINEMARK || c == ENDDATA) break;

@@ -115,8 +115,10 @@ struct pli_file pli_sysprint = {''')
 # garbage (issue #4; SDSF and the printer took it).
 rep("""    char cond[8];   /* &cond[k]: the I/O condition k of this file */
     struct pli_file *next;
+    int ulast;      /* a TYPE(U) file's last transfer: 1 read, 2 written */
 };""", """    char cond[8];   /* &cond[k]: the I/O condition k of this file */
     struct pli_file *next;
+    int ulast;      /* a TYPE(U) file's last transfer: 1 read, 2 written */
     /* pli370: the record being made (runtime/port.py) */
     char rec[256];
     int recn;
@@ -1926,6 +1928,53 @@ rep("""#include <string.h>
 #include <mvs/wto.h>
 #include <unistd.h>
 """)
+
+# A line read (pli dac3924d): libc370 has no getline (nor ssize_t), so
+# the line is read by getc as before, with the new rule -- a carriage
+# return is dropped only before the line's end -- and ended by a null,
+# which the L format reads in place.
+rep("""static int get_line(struct pli_file *f) {
+    size_t cap;
+    ssize_t n;
+    cap = (size_t)f->icap;
+    n = getline(&f->ibuf, &cap, (FILE *)f->fp);
+    f->icap = (int)cap;
+    f->ilen = 0;
+    if (n < 0) return 0;
+    /* the line's end is '\\n' or '\\r\\n'; any other '\\r' is data */
+    if (n > 0 && f->ibuf[n - 1] == '\\n') {
+        n--;
+        if (n > 0 && f->ibuf[n - 1] == '\\r') n--;
+    }
+    f->ibuf[n] = 0;
+    f->ilen = (int)n;
+    return 1;
+}""", """static int get_line(struct pli_file *f) {
+    int c;
+    f->ilen = 0;
+    c = getc((FILE *)f->fp);
+    if (c == EOF) return 0;
+    for (;;) {
+        if (f->ilen + 1 >= f->icap) {
+            f->icap = f->icap ? f->icap * 2 : 256;
+            f->ibuf = realloc(f->ibuf, (size_t)f->icap);
+            if (!f->ibuf) { fprintf(stderr, "pli: no storage for input\\n"); exit(1); }
+        }
+        if (c == EOF || c == '\\n') break;
+        f->ibuf[f->ilen++] = (char)c;
+        c = getc((FILE *)f->fp);
+    }
+    /* the line's end is '\\n' or '\\r\\n'; any other '\\r' is data */
+    if (f->ilen > 0 && f->ibuf[f->ilen - 1] == '\\r') f->ilen--;
+    f->ibuf[f->ilen] = 0;
+    return 1;
+}""")
+
+# A run of symbols at once (pli dac3924d) goes, as every symbol of a
+# stream file does here, to the record being made, not to the file
+rep("""        fwrite(s, 1, (size_t)m, (FILE *)f->fp);
+        f->col = f->col + m;""", """        { int i; for (i = 0; i < m; i++) pli_rec_put(f, (unsigned char)s[i]); }
+        f->col = f->col + m;""")
 
 # READ IGNORE(n) (pli da70967d): n sequential READs, the record
 # discarded, so that a data set streamed through QSAM, or an INDEXED,

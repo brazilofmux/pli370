@@ -421,3 +421,26 @@ microseconds past them, in a double; delay measures 318 and 320 ms.
 ruling; `CALL ... TASK` (or EVENT, PRIORITY) and the TASK attribute
 are refused by name.  Only the parser changed: every test program's
 assembler is as it was, so nothing was run on MVS for it.
+
+`14158562` (2026-12-09), with `dac3924d`, `16be8ba6` and `a86dbd07`:
+- CHAR(1) moved and compared in place (a byte's IC and STC, CLI or
+  CLC, not a call): 18 test programs' assembler shorter, every one
+  checked on MVS.  The compare is unsigned, as linecr shows with
+  X'FE' > 'A'.
+- A and L format items a run at a time.  libpli's out_run writes the
+  run with fwrite; in PLIRT every stream symbol goes to the record
+  being made (port.py's pli_rec_put), so the run does too.
+- The line read: libpli's get_line is getline() now; libc370 has no
+  getline and no ssize_t, so PLIRT keeps the getc loop with the new
+  rule (a CR is the line end's only before the newline) and ends the
+  line with a null, which the L format reads in place.
+- linecr has an .exp370: SYSIN is cards, padded to 80 and split at a
+  CR by the host's deck maker, so the CR-as-data half cannot be shown
+  on MVS; the rest is G's answer.
+- ENVIRONMENT(TYPE(U)): an S/370 build refuses FILEREAD and FILEWRITE
+  by name, and tests/refuse.sh knows refuse/fileread as refused
+  outright here (S370REFUSED), not only under --strict.  The run
+  time's pli_fileread and pli_filewrite are ported (PLIFREAD,
+  PLIFWRIT) and never called.  pli's P11 tests are not copied: TYPE(U)
+  and a 16 MB heap are the workstation's (bigheap allocates a
+  megabyte at a time until STORAGE, past an 8192K region).

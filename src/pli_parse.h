@@ -76,6 +76,7 @@
 #define FA_BUFFERED 1024     /* IBM's (GC28-8201-4): SEQUENTIAL RECORD files */
 #define FA_UNBUFFERED 2048
 #define FA_EXCLUSIVE 4096    /* IBM's: RECORD KEYED DIRECT UPDATE, its records locked */
+#define FA_UNFORMATTED 8192  /* ENVIRONMENT(TYPE(U)), the workstation's: bytes, no records */
 
 /* the I/O conditions: op of their condition name, C_IO + libpli's IO_* */
 #define C_IO 20
@@ -573,6 +574,34 @@ static int match_paren(int i) {
         i = i + 1;
     }
     return i;
+}
+
+/* ENVIRONMENT's option list, the implementation's (G 8.6.1.2 Step 2.5),
+ * at its ( if it has one: the file attributes it makes.  SLOW-32 has
+ * TYPE(U), from IBM's PL/I for Windows (SC18-9977, Chapter 12): a file of
+ * bytes, FILEREAD's and FILEWRITE's.  The other TYPEs say how a dataset's
+ * records lie and are not taken yet, which is said; any other option is
+ * the mainframe's and ignored, as that compiler ignores it.  An S/370
+ * has datasets, and no TYPE. */
+static int p_environment(void) {
+    int end;
+    int fa;
+    fa = 0;
+    if (tk() != T_LP) return 0;
+    end = match_paren(tp);
+#ifndef PLI_TARGET_S370
+    for (adv(); tp < end; adv()) {
+        if (is_kw("TYPE") && tk_at(tp + 1) == T_LP && tk_at(tp + 2) == T_ID && tk_at(tp + 3) == T_RP) {
+            adv();
+            adv();
+            if (is_kw("U")) fa = fa | FA_UNFORMATTED;
+            else pl_msg_at(tline(), "warning: ", "ENVIRONMENT(TYPE(...)) is taken for TYPE(U) alone, and ignored here");
+            adv();
+        } else if (tk() == T_LP) tp = match_paren(tp) - 1;
+    }
+#endif
+    tp = end;
+    return fa;
 }
 
 static Ast *new_ast(int k, int line) {
@@ -1214,10 +1243,9 @@ static void p_attrs(Attr *a) {
         else if (is_kw2("UNBUFFERED", "UNBUF")) { p_beyond("UNBUFFERED is IBM's, not Subset G"); adv(); a->fattrs |= FA_UNBUFFERED; }
         else if (is_kw2("EXCLUSIVE", "EXCL")) { p_beyond("EXCLUSIVE is IBM's, not Subset G"); adv(); a->fattrs |= FA_EXCLUSIVE; }
         else if (is_kw2("ENVIRONMENT", "ENV")) {
-            /* the implementation's (G 8.6.1.2 Step 2.5): none, taken and ignored */
             adv();
             a->env = 1;
-            if (tk() == T_LP) tp = match_paren(tp);
+            a->fattrs |= p_environment();
         }
         else if (is_kw("LABEL")) { adv(); a->has |= AT_LABEL; }
         else if (is_kw2("POINTER", "PTR")) { adv(); a->has |= AT_POINTER; }
@@ -2654,7 +2682,12 @@ static Ast *p_stmt1(void) {
                 else if (isopen && is_kw("TITLE") && tk_at(tp + 1) == T_LP) { adv(); adv(); o->y = p_expr(); expect(T_RP, ")"); }
                 else if (isopen && is_kw("LINESIZE") && tk_at(tp + 1) == T_LP) { adv(); adv(); o->z = p_expr(); expect(T_RP, ")"); }
                 else if (isopen && is_kw("PAGESIZE") && tk_at(tp + 1) == T_LP) { adv(); adv(); o->rep = p_expr(); expect(T_RP, ")"); }
-                else if (is_kw2("ENVIRONMENT", "ENV")) { adv(); if (tk() == T_LP) tp = match_paren(tp); }
+                else if (is_kw2("ENVIRONMENT", "ENV")) {
+                    int fa;
+                    adv();
+                    fa = p_environment();
+                    if (isopen) o->flags |= fa;
+                }
                 else if (isopen && is_kw("STREAM")) { adv(); o->flags |= FA_STREAM; }
                 else if (isopen && is_kw("RECORD")) { adv(); o->flags |= FA_RECORD; }
                 else if (isopen && is_kw("INPUT")) { adv(); o->flags |= FA_INPUT; }

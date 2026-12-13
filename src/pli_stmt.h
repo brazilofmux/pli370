@@ -1221,6 +1221,31 @@ static Val builtin(Ast *e, int *done) {
         if (n[0] == 'F') return v_bit(call1("pli_fileopen", f));
         return v_arith(call2(n[0] == 'P' ? "pli_pageno" : "pli_lineno", f, iconst(pl_rtline(e->line))), ty_fixbin(INT_P));
     }
+    if (strcmp(n, "FILEREAD") == 0 || strcmp(n, "FILEWRITE") == 0) {
+        /* FILEREAD(f, p, n), FILEWRITE(f, p, n), IBM's (SC27-1460,
+         * Chapter 19): n bytes of a TYPE(U) file to or from the storage
+         * at p, a pointer or an offset declared with its area; how many
+         * were moved, FIXED BINARY(31) */
+        int f;
+        Val p;
+        Val k;
+        if (pl_strict) { w_error("FILEREAD and FILEWRITE are IBM's, not Subset G's"); return v_bad(); }
+#ifdef PLI_TARGET_S370
+        w_error("FILEREAD and FILEWRITE are the workstation's: an S/370 has no file of bytes");
+        return v_bad();
+#endif
+        if (!e->hasargs || nargs_of(e) != 3) { w_error("FILEREAD and FILEWRITE take a file, a locator and a number of bytes"); return v_bad(); }
+        f = file_val(e->args, n[4] == 'R');
+        p = ex(e->args->next);
+        if (p.t.k == TK_OFFSET) {
+            if (p.vhi < 0) { w_error("this OFFSET has no area to be read in"); return v_bad(); }
+            p.v = bin(HI_ADD, addi(p.vhi, 8), p.v);
+        } else if (p.t.k != TK_PTR) { w_error("a locator is a POINTER or an OFFSET"); return v_bad(); }
+        k = ex(e->args->next->next);
+        if (!need_arith(&k, n)) return v_bad();
+        return v_arith(call4(n[4] == 'R' ? "pli_fileread" : "pli_filewrite", f, p.v, to_int(k), iconst(pl_rtline(e->line))),
+                       ty_fixbin(31));
+    }
     if (strcmp(n, "VALID") == 0) {
         /* VALID(x), x pictured (G 9.5.4.82) */
         int addr;
@@ -1816,7 +1841,7 @@ static void assign_substr(Ast *s) {
             else { w_error("SUBSTR of a character string is assigned a value convertible to characters"); return; }
         }
         strz_check(x.len, n);
-        call4("pli_cmove", bin(HI_ADD, str.v, addi(i, -1)), n, x.v, x.len);
+        char_move(bin(HI_ADD, str.v, addi(i, -1)), n, x.v, x.len);
         return;
     }
     if (t.var) { w_error("SUBSTR of a BIT VARYING target is not yet taken"); return; }

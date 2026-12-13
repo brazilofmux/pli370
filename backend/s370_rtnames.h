@@ -295,6 +295,9 @@ static char *s370_rt_map[] = {
     "pli_nolock",        "PLINOLCK",
     "pli_unlock",        "PLIUNLCK",
     "pli_delay",         "PLIDELAY",
+    /* pli 14158562: FILEREAD and FILEWRITE, which PLI370 refuses */
+    "pli_fileread",      "PLIFREAD",
+    "pli_filewrite",     "PLIFWRIT",
     /* pli's P10: STRINGRANGE; PUT DATA and GET DATA */
     "pli_strg",          "PLISTRG",
     "pli_put_data",      "PLIPDATA",

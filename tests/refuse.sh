@@ -7,13 +7,21 @@
 # with it.  Exit status 0 when every one holds.  SLOW32ONLY: refusals
 # of what pli370 takes and SLOW-32 never will, skipped here: entopts,
 # ENTRY OPTIONS(ASM, INTER, RETCODE), MVS's linkage; eventwt, WAIT,
-# MVS's alone (runtime/pliwait.asm).
+# MVS's alone (runtime/pliwait.asm).  S370REFUSED: what pli takes
+# beyond G and an S/370 build refuses even without --strict, each with
+# the words of the refusal it must give: fileread, FILEREAD and
+# FILEWRITE, the workstation's files of bytes.
 set -u
 T="$(cd "$(dirname "$0")" && pwd)"
 P="$(dirname "$T")"
 W="$(mktemp -d)"
 trap 'rm -f "$W/r.s" "$W/r.err"; rmdir "$W"' EXIT
 SLOW32ONLY=" entopts eventwt "
+s370_refused() {
+    case "$1" in
+    fileread) echo "an S/370 has no file of bytes" ;;
+    esac
+}
 bad=0; n=0; skip=0
 for f in "$T"/refuse/*.pli; do
     name=$(basename "$f" .pli)
@@ -21,7 +29,10 @@ for f in "$T"/refuse/*.pli; do
     n=$((n + 1))
     want=$(sed -n '1s/.*EXPECT: \(.*\) \*\//\1/p' "$f")
     st=()
-    if head -1 "$f" | grep -q "STRICT EXPECT:"; then
+    s370=$(s370_refused "$name")
+    if [ -n "$s370" ]; then
+        want=$s370
+    elif head -1 "$f" | grep -q "STRICT EXPECT:"; then
         st=(--strict)
         if ! "$P/out/pli" "$f" "$W/r.s" 2>"$W/r.err"; then
             echo "FAIL refuse/$name: beyond G, but refused: $(head -1 "$W/r.err")"; bad=$((bad + 1)); continue

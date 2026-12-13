@@ -258,6 +258,7 @@ static int hw_cond_line(void) { return hw_cond_line_at(wl_line); }
  * to a target whose maximum is dlen, the rest cut after the ON-unit */
 static void raise_if(int cond, int k, int c);
 static int bin(int op, int a, int b);
+static void char_move(int addr, int len, int v, int vlen);
 static void strz_check(int slen, int dlen) {
     if (cond_enabled(C_STRINGSIZE)) raise_if(bin(HI_SGT, slen, dlen), C_STRINGSIZE, 150);
 }
@@ -1556,7 +1557,7 @@ static void store_at(int addr, PTy t, Val x, Sym *s) {
             a6[5] = iconst(pl_rtline(wl_line));
             call_n("pli_cpic_move", 6, a6);
         }
-        else call4("pli_cmove", addr, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len), x.v, x.len);
+        else char_move(addr, t.len < 0 ? (s ? s->lenv : iconst(0)) : iconst(t.len), x.v, x.len);
         return;
     default:
         w_error("this assignment is not yet taken");
@@ -2967,6 +2968,11 @@ static Val ex_neg(Val x) {
     return dec_op(DOP_NEG, x.t, x, NULL, 0);
 }
 
+/* one character: a length known here to be 1 */
+static int is_one(int len) { return h_kind[len] == HI_ICONST && h_val[len] == 1; }
+
+static int char_at(int a) { return hi_emit(HI_LOAD, TY_CHAR | TY_UNSIGNED, a, -1, 0, NULL); }
+
 static int cmp_op(int op) {
     switch (op) {
     case T_EQ: return HI_SEQ;
@@ -2977,6 +2983,13 @@ static int cmp_op(int op) {
     case T_GE: return HI_SGE;
     }
     return HI_SEQ;
+}
+
+/* v(1:vlen) into addr(1:len), blanks after it: one character into one
+ * is a byte's load and store */
+static void char_move(int addr, int len, int v, int vlen) {
+    if (is_one(len) && is_one(vlen)) hi_emit(HI_STORE, TY_CHAR, addr, char_at(v), 0, NULL);
+    else call4("pli_cmove", addr, len, v, vlen);
 }
 
 static Val ex_compare(int op, Val x, Val y) {
@@ -3008,6 +3021,8 @@ static Val ex_compare(int op, Val x, Val y) {
     }
     if (x.t.k == TK_CHAR && y.t.k == TK_CHAR) {
         int c;
+        if (is_one(x.len) && is_one(y.len))
+            return v_bit(bin(cmp_op(op), char_at(x.v), char_at(y.v)));
         c = call4("pli_ccmp", x.v, x.len, y.v, y.len);
         return v_bit(bin(cmp_op(op), c, iconst(0)));
     }

@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `8424f8f1` on 2026-12-09: its milestones P2
+the SLOW-32 tree's commit `14158562` on 2026-12-09: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -314,8 +314,16 @@ output and the C format item, pictures and STATIC INITIAL (`cplx1` to
 (`delay`).
 At `8424f8f1`: IBM's tasks refused by name, `CALL ... TASK` and the
 TASK attribute (`refuse/calltask`, `refuse/dcltask`).
-`ref/slow32/libpli.c`, the run time's reference, is at `3661fd26`
-(DELAY; PLIRT's sleeps by libc370's usleep; COMPLEX's hypot is
+At `dac3924d`, `16be8ba6`, `a86dbd07` and `14158562`: A and L format
+items a run at a time, CHAR(1) moved and compared in place, a carriage
+return data but before the line's end (`linecr`); ENVIRONMENT(TYPE(U)),
+whose FILEREAD and FILEWRITE an S/370 build refuses by name
+(`refuse/fileread`; pli's P11 tests of TYPE(U) and of its 16 MB heap
+are not copied, being the workstation's).
+`ref/slow32/libpli.c`, the run time's reference, is at `14158562`
+(output runs; the line read by getc in PLIRT, libc370 having no
+getline; FILEREAD and FILEWRITE ported, never called); before it at
+`3661fd26` (DELAY; PLIRT's sleeps by libc370's usleep; COMPLEX's hypot is
 PLIRT's); before it at `20e6b37d` (CHECK); before it at `1cfcd8d5` (dumps and checkpoints, each dump
 closed when written); before it at `79990d2f` (a scale past the precision); before it at `ade0ff9f` (the sort; PLIRT's SORTIN and SORTOUT are MVS records); before it at
 `c9e4e9cf` (negative scales); before it at `49b3d073` (F's pictures; PLIRT converts their decimals to FLOAT exactly);
@@ -437,7 +445,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `8424f8f1`,
+The copied front end is byte-identical to its original at `14158562`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -449,11 +457,11 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 94c551bc4da1d0c2fdf0219732dbfa0a582f2e6d1d00f82c54e0d82440128158  src/pli_lexer.rl
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 276f9542e5b17ac9f0068611c3dc946714a3cb1edf7e8d49228a7136c5e76885  src/pli_float.h
-a47ac17d8df881a1df2a55d634418e132ec65d49cc8b8625e6b74c6dd3aedadd  src/pli_pic.h
-9699fbb54bdf32d1f34276528b7c60c72242e8ce825d82e037dc156e2d30e2fa  src/pli_lower.h
-4304b9bdf2557f2e5f4740759e5cbc0ddbff3b64dae060c4635e2fa364a54d16  src/pli_parse.h
+83d908bd112e27ae4a1b668bf5eed82d16a7c4b1cdfb928e66e6a779d1980f2e  src/pli_pic.h
+17841d9a94b21a03f34b13987dbf6d4f1242250bfa918d6b31f13f2f58963703  src/pli_lower.h
+f3ce7d0c5e1b8fa4fa3cc52bf3afad5bb8bb112d53632c163b261dd77fe440a6  src/pli_parse.h
 cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
-44a18b8c7834972311eb3e3c2c8e3fd8d458bcca0d845a830e923e274c45db3b  src/pli_stmt.h
+520bcd16484b2c48432c5235f9306927b472742bebe8282f91625810d6d9b7e8  src/pli_stmt.h
 fcbf95ae09c291d274a4111fcd56c96fe8f7f878148f199553fad172d1eb102a  src/pli_walk.h
 4047e9c68ea8d8f73485fbd9e23d7b8946cf498e3861d47a1349e8b2115f34e3  src/pli.c
 ```

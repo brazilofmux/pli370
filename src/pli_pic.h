@@ -152,7 +152,7 @@ static char pic_unover(int c) {
 static int pic_parse(Pic *pc, const char *s, int n) {
     int i;
     int afterv;
-    int seen[256];
+    char seen[256];
     int c;
     pc->n = 0;
     pc->p = 0;
@@ -163,7 +163,7 @@ static int pic_parse(Pic *pc, const char *s, int n) {
     pc->signed_ = 0;
     pc->sf = 0;
     pc->hassf = 0;
-    for (i = 0; i < 256; i++) seen[i] = 0;
+    memset(seen, 0, sizeof(seen));
     afterv = 0;
     i = 0;
     while (i < n) {

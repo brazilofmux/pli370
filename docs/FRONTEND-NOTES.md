@@ -466,6 +466,27 @@ assembler is as it was, so nothing was run on MVS for it.
   them here.  It does not: libc370's start-up has R1 before PL/I's
   main is called, and the C entry passes the PARM alone whatever the
   procedure declares, so PROC(A, B) or a CHARACTER(9) parameter
-  compiles to code that reads the wrong storage.  Asked of pli: make
-  the check hold on S/370 too.  Until then refuse/mparm2 and mparmch
-  are PENDING in tests/refuse.sh, and the manual (section 2.7) says so.
+  compiles to code that reads the wrong storage.  Asked of pli, and
+  done at 062be216: the check holds on S/370 too, and refuse/mparm2
+  and mparmch refuse here.
+
+`458d0136` (2026-12-14), with `498cea40` and `062be216`:
+- A block's names are hashed once it has more than 32 (498cea40): no
+  program's assembler changed.
+- pli's f77_contract.h string table grows (458d0136); pli370's copy,
+  backend/f77_contract.h, had the same 8192 unchecked, and on S/370
+  the 8193rd constant onward lost its text with no message.  It grows
+  here too, with the S/370 code generator's tables beside it.
+  p10/strtab, 9000 statements in one procedure, is past PLI370's
+  instruction limit before the table matters: its .no370 says so, and
+  s370/strtab30 spreads the 9000 constants over 30 procedures.
+- s370/strtab30 found a back-end bug of ours, older than the pull:
+  pli_vmove's length clamp (MIN of the length and the maximum)
+  branched, and past 4K of code that branch is far, through R15,
+  which held the length.  Branchless now (hir_codegen_s370.h).  The
+  test is host-compiled only (STRTAB30.noclg): PLI370 on MVS holds
+  3000 constants in its region and not 6000, the front end keeping every
+  procedure's tree to the end (about 300 bytes a statement).
+- Still quadratic, as pli's side says: a long straight run of run-time
+  calls in the HIR register allocator's call splitting.  PLI370's own
+  per-procedure limits (Appendix A) keep that run short here.

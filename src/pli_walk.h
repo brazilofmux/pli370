@@ -217,6 +217,7 @@ struct Sym {
     int   hblk;          /* SK_LABEL: HIR block */
     int   fn_gen;        /* the lowering these belong to */
     Sym  *next;
+    Sym  *hnext;         /* the next in its block's hash chain */
     Ast  *edesc;         /* an ENTRY variable: its descriptors, as a procedure without a body */
     /* a structure (ty.k TK_STRUCT) and its members (G 2.4.11) */
     Sym  *parent;        /* the structure a member is in */
@@ -319,6 +320,9 @@ struct Blk {
     Blk  *allnext;       /* every block, made in order */
     Dft  *dft;           /* its DEFAULT statements' rules, in order */
     Dft **dfttail;
+    int   nsyms;         /* the names in syms */
+    int   hcap;          /* hsh's buckets, a power of two; 0 none yet */
+    Sym **hsh;           /* syms by name, once there are many of them */
 };
 
 static Blk *blk_all;
@@ -331,8 +335,46 @@ static Blk *pl_outer = &pl_outer_blk;
 
 static int fn_gen;       /* bumped per procedure lowered */
 
+/* a block's names are a list, newest first, and once there are more
+ * than BLK_HASH_MIN of them a hash index besides, its chains newest
+ * first too: a procedure of thousands of labels looked each name up
+ * along the whole list, and compiled in quadratic time */
+#define BLK_HASH_MIN 32
+static unsigned sym_hash(const char *n) {
+    unsigned h;
+    h = 2166136261u;
+    while (*n) { h = (h ^ (unsigned char)*n) * 16777619u; n++; }
+    return h;
+}
+
+static void blk_rehash(Blk *b, int cap) {
+    Sym **all;
+    Sym *s;
+    int i;
+    int n;
+    all = malloc(sizeof(Sym *) * (size_t)(b->nsyms > 0 ? b->nsyms : 1));
+    free(b->hsh);
+    b->hsh = calloc((size_t)cap, sizeof(Sym *));
+    if (!all || !b->hsh) { fdputs("pli: out of memory\n", 2); exit(1); }
+    b->hcap = cap;
+    n = 0;
+    for (s = b->syms; s; s = s->next) all[n++] = s;
+    for (i = n - 1; i >= 0; i--) {        /* oldest first, so newest heads its chain */
+        unsigned h;
+        h = sym_hash(all[i]->name) & (unsigned)(cap - 1);
+        all[i]->hnext = b->hsh[h];
+        b->hsh[h] = all[i];
+    }
+    free(all);
+}
+
 static Sym *blk_find(Blk *b, char *name) {
     Sym *s;
+    if (b->hsh) {
+        for (s = b->hsh[sym_hash(name) & (unsigned)(b->hcap - 1)]; s; s = s->hnext)
+            if (strcmp(s->name, name) == 0) return s;
+        return NULL;
+    }
     for (s = b->syms; s; s = s->next)
         if (strcmp(s->name, name) == 0) return s;
     return NULL;
@@ -360,6 +402,14 @@ static Sym *new_sym(Blk *b, char *name, int kind, int line) {
     s->gname = -1;
     s->next = b->syms;
     b->syms = s;
+    b->nsyms++;
+    if (b->hsh && b->nsyms <= b->hcap / 2) {
+        unsigned h;
+        h = sym_hash(name) & (unsigned)(b->hcap - 1);
+        s->hnext = b->hsh[h];
+        b->hsh[h] = s;
+    } else if (b->hsh) blk_rehash(b, b->hcap * 2);
+    else if (b->nsyms > BLK_HASH_MIN) blk_rehash(b, 128);
     return s;
 }
 

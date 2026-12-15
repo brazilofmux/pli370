@@ -98,9 +98,11 @@ VARYING string, which on SLOW-32 holds the program's arguments joined
 by single blanks (argv[0], the program's name, not among them), cut to
 n; a (*) one has their length as its maximum (pli_main_parm).  Any other
 parameter list on a main procedure -- TSO's CPPL pointer, an assembler
-caller's several -- is refused: until 2026-12-14 it was given whatever
-address lay in r1 (tests/p10/mainparm, mparmstr, mparmnon;
-refuse/mparm2, mparmch).  pli370's main takes MVS's PARM itself.
+caller's several -- is refused, on both targets: until 2026-12-14 it
+was given whatever address lay in r1.  On MVS libc370 makes the step's
+PARM argv, and the main stub passes the one string there too, so pli370
+gave any other list the wrong storage until it was refused there as
+well (tests/p10/mainparm, mparmstr, mparmnon; refuse/mparm2, mparmch).
 
 An ENTRY value is two words, the code's address and a static link; a
 call through one passes the link where a call to an internal procedure

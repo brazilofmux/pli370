@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `c7f66a11` on 2026-12-14: its milestones P2
+the SLOW-32 tree's commit `458d0136` on 2026-12-14: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -325,10 +325,16 @@ for a doubleword member (`fn->bit_width`, which S/370 does not need:
 `backend/f77_shim.h` below); a main procedure's parameter, IBM's PARM
 (`mainparm`, `mparmstr`, `mparmnon`; the GO step's PARM from
 `NAME.args`, `tools/run370.py`), whose refusals of other parameter
-lists pli makes off S/370 alone (`refuse/mparm2` and `refuse/mparmch`
-pending here, `tests/refuse.sh`); hexadecimal strings refused by name
+lists pli refuses on S/370 too since `062be216` (`refuse/mparm2`,
+`refuse/mparmch`); hexadecimal strings refused by name
 (`refuse/hexstr`, `refuse/bitradix`); `%INCLUDE SYSLIB(NAME)` includes
 the member, which it had lost (`incdd`).
+At `498cea40` a block's names are hashed once it has many (the
+output unchanged); at `458d0136` the string table of SLOW-32's
+`f77_contract.h` grows, which `backend/f77_contract.h` does too
+(below; `p10/strtab`, one procedure of 9000 statements, is past
+PLI370's own limit there: `.no370`, held as return code 12 by
+`tools/check-asm.py`, and `s370/strtab30` instead).
 `ref/slow32/libpli.c`, the run time's reference, is at `c7f66a11`
 (the PARM, PLIMPARM, from libc370's argv); before it at `14158562`
 (output runs; the line read by getc in PLIRT, libc370 having no
@@ -416,6 +422,12 @@ Changed here, each change marked `pli370:` in the file:
   (`s370_dec_put`).  A fourth data base when three do not reach a
   procedure's static area; past the four bases' 16K the compile ends
   with return code 12, a compiler limit (Appendix A of the manual).
+- `backend/f77_contract.h`: the string table grows, as SLOW-32's at
+  458d0136: it held 8192 constants unchecked, and past them a
+  compilation lost its last procedures' constants without a word.
+  The S/370 code generator's per-string tables (`s370_str_lbl`,
+  `s370_str_unit`, `s370_str_bin`, from `hir_codegen_s370.h` and
+  `s370/pli_s370_hir.h`) grow with it.
 - `backend/f77_shim.h`: `bit_width` on the unit's Node, which pli's
   lowering sets (325cb6fa) and the S/370 code generator does not read:
   every object of a unit's area is on a doubleword, and a frame, a
@@ -460,7 +472,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `c7f66a11`,
+The copied front end is byte-identical to its original at `458d0136`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -477,8 +489,8 @@ c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 f3ce7d0c5e1b8fa4fa3cc52bf3afad5bb8bb112d53632c163b261dd77fe440a6  src/pli_parse.h
 44bfd1dfa7d3d8a0c63c47ed7cc22de5f87e99ecf8709c431f7fe55890ef51b4  src/pli_pp.h
 dc4e8c0a5e8105e04bc6e1b8011d900a1b691b1bf19f3ecb282492ae1e761dfe  src/pli_stmt.h
-fcbf95ae09c291d274a4111fcd56c96fe8f7f878148f199553fad172d1eb102a  src/pli_walk.h
-e7fd6374b2b0be3d50d40cef9608d8f09c18b810e65cd05bc8ccb66400f65792  src/pli.c
+11e3a8d7cb27135491d35d770c777b152385c2ef6844f5446461f40da661ceeb  src/pli_walk.h
+8abbf39cbbb64ca124eb23d753c27f359601ea5a7b51ee3c30d8a3f003741d09  src/pli.c
 ```
 
 To see what pli has changed since:

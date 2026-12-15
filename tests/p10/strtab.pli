@@ -1,0 +1,10 @@
+ STRTAB: PROCEDURE OPTIONS(MAIN);
+    /* 9000 string constants, past the 8192 the back end's string
+       table held unchecked before it grew (f77_contract.h) */
+    %DECLARE I FIXED;
+    DECLARE S CHARACTER(12) VARYING;
+    %DO I = 1 TO 9000;
+       S = 'CONSTANT I';
+    %END;
+    PUT LIST(S);
+ END STRTAB;

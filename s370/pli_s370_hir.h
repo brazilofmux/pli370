@@ -51,12 +51,9 @@ static void f77_alloca_add(int inst, int off) {
  * back end writes in the system's code page, and its packed decimal
  * and BIT constants, which it writes as their own bytes: those come in
  * through here, marked (hir_codegen_s370.h, s370_emit_area). */
-static char s370_str_bin[LEX_MAX_STRINGS];
 static int pli_s370_intern_bin(char *b, int n) {
     int i;
-    if (lex_str_count >= LEX_MAX_STRINGS || lex_strpool_len + n + 1 > LEX_STRPOOL_MAX)
-        pli_s370_limit("constants");
-    i = f77_intern_str(b, n);
+    i = f77_intern_str(b, n);     /* s370_str_bin grows with it (f77_contract.h) */
     s370_str_bin[i] = 1;
     return i;
 }

@@ -309,9 +309,7 @@ END GREET;
 
 PLI370 takes the parameter that way only: other parameter lists on a
 main procedure, which MVS would pass in its own linkage (a TSO command
-processor's, for one), are not taken.  They are not yet refused
-either: such a procedure is given the PARM string alone, so write a
-main procedure's parameter as above.
+processor's, for one), are not taken: PLI370 refuses them.
 
 ## The host compiler
 

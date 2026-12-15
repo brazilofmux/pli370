@@ -249,7 +249,12 @@ def main():
                 rc = f'{step} did not run'
                 break
             if step == 'GO': rc = 'cond ' + cc.group(1)
-            elif int(cc.group(1)) > (4 if step == 'ASM' else 0): rc = f'{step} cond {cc.group(1)}'
+            elif int(cc.group(1)) > 4:
+                # past what PLICLG's COND= lets on (4, a warning, from
+                # PLI, ASM or LKED): the steps after it are
+                # flushed, so this is why
+                rc = f'{step} cond {cc.group(1)}'
+                break
         open(os.path.join(out, name + '.rc'), 'w').write(rc + '\n')
         print(name, rc)
         if rc not in ('cond 0000', 'cond 0001'): fails += 1

@@ -6,6 +6,24 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file, the license and the reference
 manual's PDF in `pli370-mvs.zip`.
 
+## Since 2026-12-13
+
+- Wrong code, fixed: an assignment to a VARYING string more than 4K
+  into a procedure's code (about 60 such assignments before it) took
+  its length's MIN with a branch that went through R15, the length
+  itself, and the MVCL then ran wild (S0C4 or S0C1).  The MIN has no
+  branch now.
+- More than 8192 string constants in one compilation are kept, where
+  those past 8192 were lost without a message.  PLI370 on MVS holds
+  3000 in its region and not 6000, and ends with an abend S80A or
+  return code 16 (Appendix A).
+- `%INCLUDE SYSLIB(NAME)` includes the member (it failed, "no such
+  text").
+- A main procedure's `CHARACTER VARYING` parameter is the GO step's
+  PARM (section 2.7); other parameter lists on a main procedure are
+  refused.
+- Hexadecimal strings, `'C1'X` and `'F'B4`, are refused by name.
+
 ## 2026-12-13
 
 The reference manual, revisited, and in the zip.  The compiler differs

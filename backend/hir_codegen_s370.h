@@ -507,8 +507,8 @@ static char *s370_pool_aq(int sidx, int off) { return s370_lab('C', s370_pool(S3
  * constants): Qnnnnn, emitted in the area of the unit that first used
  * them -- every unit's area is covered, and a string is referenced
  * through an address constant anyway. */
-static int s370_str_lbl[LEX_MAX_STRINGS];
-static int s370_str_unit[LEX_MAX_STRINGS];
+/* pli370: s370_str_lbl and s370_str_unit, grown with the string
+ * table (f77_contract.h, f77_intern_str) */
 
 /* Floating constant conversion */
 static void s370_fconst_bits(int inst, unsigned int *hi, unsigned int *lo) {
@@ -2614,16 +2614,24 @@ static int s370_str_inline(int i, char *nm) {
         f_reset(); f_s("15,"); f_s(s370_pool_f(0x40000000)); asm_ins("O", s370_line, 4);
         asm_ins("MVCL", "0,14", 2);
     } else if (strcmp(nm, "pli_vmove") == 0 && n == 4) {
-        int lok;
-        s370_dec_addr(1, base);
+        /* the length, MIN(its own, the maximum), without a branch: a
+         * branch here past the code base's 4K is far, through R15, and
+         * took the length's place (300 assignments S = 'X' to a
+         * VARYING string in one procedure: S0C4 in the MVCL).  R0 the
+         * maximum, R15 the length; R14 and R1 are free until loaded:
+         * d = len - max, and max + (d if d < 0, else 0) */
         s370_dec_addr(0, base + 1);
-        s370_dec_addr(14, base + 2);
         s370_dec_addr(15, base + 3);
-        lok = cg_label();
-        asm_ins("CR", "15,0", 2);
-        s370_branch(12, lok);
+        asm_ins("LR", "14,15", 2);
+        asm_ins("SR", "14,0", 2);
+        asm_ins("LR", "1,14", 2);
+        asm_ins("SRA", "1,31", 4);
+        asm_ins("NR", "14,1", 2);
         asm_ins("LR", "15,0", 2);
-        asm_stmt(s370_lab('L', lok), "DS", "0H");
+        asm_ins("AR", "15,14", 2);
+        s370_scache_clear();
+        s370_dec_addr(1, base);
+        s370_dec_addr(14, base + 2);
         asm_ins("STH", "15,0(,1)", 4);
         asm_ins("LA", "0,2(,1)", 4);
         asm_ins("LR", "1,15", 2);
@@ -5125,7 +5133,7 @@ static void gen_program(Node *prog) {
     Node *fn;
     int i;
     i = 0;
-    while (i < LEX_MAX_STRINGS) { s370_str_unit[i] = -1; i = i + 1; }
+    while (i < lex_str_count) { s370_str_unit[i] = -1; i = i + 1; }   /* pli370: the table grows */
     fn = prog->body;
     while (fn) {
         s370_gen_unit(fn);

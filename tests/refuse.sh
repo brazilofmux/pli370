@@ -10,20 +10,13 @@
 # MVS's alone (runtime/pliwait.asm).  S370REFUSED: what pli takes
 # beyond G and an S/370 build refuses even without --strict, each with
 # the words of the refusal it must give: fileread, FILEREAD and
-# FILEWRITE, the workstation's files of bytes.  PENDING: refusals
-# pli370 should make too and does not yet, each named with why, and
-# counted apart: mparm2 and mparmch, a main procedure's parameters
-# other than one CHARACTER VARYING, which pli.c checks only off S/370
-# (#ifndef PLI_TARGET_S370), where the C entry passes the PARM alike
-# (docs/FRONTEND-NOTES.md; asked of pli).
+# FILEWRITE, the workstation's files of bytes.
 set -u
 T="$(cd "$(dirname "$0")" && pwd)"
 P="$(dirname "$T")"
 W="$(mktemp -d)"
 trap 'rm -f "$W/r.s" "$W/r.err"; rmdir "$W"' EXIT
 SLOW32ONLY=" entopts eventwt "
-PENDING=" mparm2 mparmch "
-pend=0
 s370_refused() {
     case "$1" in
     fileread) echo "an S/370 has no file of bytes" ;;
@@ -33,7 +26,6 @@ bad=0; n=0; skip=0
 for f in "$T"/refuse/*.pli; do
     name=$(basename "$f" .pli)
     case "$SLOW32ONLY" in *" $name "*) skip=$((skip + 1)); continue ;; esac
-    case "$PENDING" in *" $name "*) pend=$((pend + 1)); continue ;; esac
     n=$((n + 1))
     want=$(sed -n '1s/.*EXPECT: \(.*\) \*\//\1/p' "$f")
     st=()
@@ -53,6 +45,5 @@ for f in "$T"/refuse/*.pli; do
     fi
 done
 s=""; [ $skip -gt 0 ] && s=", $skip SLOW-32 only"
-[ $pend -gt 0 ] && s="$s, $pend pending here"
 echo "refuse: $((n - bad)) of $n$s"
 [ $bad -eq 0 ]

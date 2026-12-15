@@ -160,18 +160,55 @@ static char * *ps_girel_name;
 
 /* String pool: Fortran character constants (Hollerith and '...' alike)
  * land here and are emitted as .L.str labels by gen_data(). */
-#define LEX_STRPOOL_MAX (65536 * F77_ROOM)
-#define LEX_MAX_STRINGS 8192
-static char lex_strpool[LEX_STRPOOL_MAX];
-static int  lex_str_off[LEX_MAX_STRINGS];
-static int  lex_str_len[LEX_MAX_STRINGS];
-static int  lex_str_count;
-static int  lex_strpool_len;
+/* pli370: the tables grow as constants come, as SLOW-32's do since
+ * 458d0136: they were 8192 strings and (65536 * F77_ROOM) bytes of
+ * pool, unchecked, and the 8193rd constant wrote past them -- here a
+ * compile that said nothing and lost the last procedures' constants.
+ * The S/370 code generator's per-string tables grow with them: each
+ * string's label, the unit that first used it (-1, none yet), and
+ * whether its bytes are its own (pli_s370_intern_bin).  Every reader
+ * indexes them afresh, so moving them is safe. */
+static char *lex_strpool;
+static int  *lex_str_off;
+static int  *lex_str_len;
+static int   lex_str_count;
+static int   lex_strpool_len;
+static int   lex_str_cap;
+static int   lex_strpool_cap;
+static int  *s370_str_lbl;
+static int  *s370_str_unit;
+static char *s370_str_bin;
+
+static void *lex_grow(void *p, int oldn, int newn, int size) {
+    char *q;
+    q = realloc(p, (size_t)newn * (size_t)size);
+    if (!q) { fdputs("pli: no storage for string constants\n", 2); exit(16); }   /* F77_RC_TERM, hir.h, not yet defined here */
+    memset(q + (size_t)oldn * (size_t)size, 0, (size_t)(newn - oldn) * (size_t)size);
+    return q;
+}
 
 /* Intern a string constant; returns its pool index. */
 static int f77_intern_str(char *s, int len) {
     int idx;
     int i;
+    if (lex_str_count >= lex_str_cap) {
+        int n;
+        n = lex_str_cap ? lex_str_cap * 2 : 8192;
+        lex_str_off = lex_grow(lex_str_off, lex_str_cap, n, (int)sizeof(int));
+        lex_str_len = lex_grow(lex_str_len, lex_str_cap, n, (int)sizeof(int));
+        s370_str_lbl = lex_grow(s370_str_lbl, lex_str_cap, n, (int)sizeof(int));
+        s370_str_unit = lex_grow(s370_str_unit, lex_str_cap, n, (int)sizeof(int));
+        s370_str_bin = lex_grow(s370_str_bin, lex_str_cap, n, 1);
+        for (i = lex_str_cap; i < n; i++) s370_str_unit[i] = -1;
+        lex_str_cap = n;
+    }
+    if (lex_strpool_len + len + 1 > lex_strpool_cap) {
+        int n;
+        n = lex_strpool_cap ? lex_strpool_cap : 65536 * F77_ROOM;
+        while (lex_strpool_len + len + 1 > n) n = n * 2;
+        lex_strpool = lex_grow(lex_strpool, lex_strpool_cap, n, 1);
+        lex_strpool_cap = n;
+    }
     idx = lex_str_count;
     lex_str_off[idx] = lex_strpool_len;
     lex_str_len[idx] = len;

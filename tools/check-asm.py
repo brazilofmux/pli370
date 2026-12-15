@@ -10,8 +10,10 @@ CI runs it on every platform a release ships for, so a host compiler
 built there writes what the one that wrote the file does -- what
 PLI370 on MVS writes too (tools/mvscc.py).  --update rewrites the file
 after a deliberate change.  Its warnings are held as pli's run-tests.sh
-holds them: those NAME.warn lists, or none.  Exit status 0 when every
-one holds."""
+holds them: those NAME.warn lists, or none.  A program whose
+NAME.no370 says "compiler limit" is pli's but past one of PLI370's
+(Appendix A of the manual): it must end with return code 12, and has
+no assembler.  Exit status 0 when every one holds."""
 import glob, hashlib, os, re, subprocess, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,6 +43,12 @@ def main():
             m = re.search(r'PREFIX: ([A-Z,]+) ', l1)
             mg += ['--prefix=' + m.group(1)] if m else []
             r = subprocess.run([pli] + mg + [src, out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            no = os.path.splitext(src)[0] + '.no370'
+            if os.path.exists(no) and 'compiler limit' in open(no).read():
+                if r.returncode != 12:
+                    print(f'FAIL {name}: past a compiler limit, but ended with {r.returncode}, not 12')
+                    bad += 1
+                continue
             if r.returncode != 0 or not os.path.exists(out):
                 print(f'FAIL {name}: did not compile: {r.stdout.decode(errors="replace").strip()[:200]}')
                 bad += 1

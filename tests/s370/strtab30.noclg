@@ -1,0 +1,7 @@
+Past PLI370's room on MVS: the compiler's region, REGION=8192K, held
+3000 string constants in one compilation and not 6000 (each kept with its
+procedure's tree until the end), and 9000 need the string table
+doubled, which ends the compile with return code 16, "no storage for
+string constants" -- where before the table grew, the constants past
+8192 were lost without a message.  Compiled on the host (run370.py),
+it runs on MVS.

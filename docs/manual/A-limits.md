@@ -17,6 +17,7 @@ host's where they differ.
 | A string constant, or a string's length | 32767 characters |
 | A picture | 128 characters, its repetition factors expanded |
 | Procedures in one source | 1024 |
+| String constants in one source | on MVS, a few thousand: the compiler's region held 3000 and not 6000 (an abend S80A, or return code 16); on a host, no limit |
 | `%INCLUDE` | nested 16 deep |
 | A preprocessor procedure's parameters | 64 |
 | Preprocessor `%DO` groups | nested 64 deep |

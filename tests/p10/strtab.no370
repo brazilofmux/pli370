@@ -1,0 +1,5 @@
+A compiler limit here: the one procedure is 9000 statements, past the
+8192 HIR instructions a procedure PLI370 holds on MVS (32768 on a host
+-- and past them both), so the compile ends with return code 12, as
+Appendix A says.  The string table it tests is held by s370/strtab30,
+9000 constants over 30 procedures, which compiles and runs.

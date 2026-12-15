@@ -6,7 +6,11 @@ reproduce, and `make zip` puts it, the procedures, INSTALL.txt
 (`docs/INSTALL-MVS.txt`), this file, the license and the reference
 manual's PDF in `pli370-mvs.zip`.
 
-## Since 2026-12-13
+## 2026-12-14
+
+A bug fix that matters, and the front end at pli's latest.  PLIRT has
+changed (a main procedure's PARM, stream output a run at a time):
+reinstall it with PLI370.
 
 - Wrong code, fixed: an assignment to a VARYING string more than 4K
   into a procedure's code (about 60 such assignments before it) took
@@ -23,6 +27,10 @@ manual's PDF in `pli370-mvs.zip`.
   PARM (section 2.7); other parameter lists on a main procedure are
   refused.
 - Hexadecimal strings, `'C1'X` and `'F'B4`, are refused by name.
+- CHARACTER(1) is moved and compared in line, by a byte's load and
+  store; A and L format items move a whole run at a time.
+- `ENVIRONMENT(TYPE(U))`, the workstation's FILEREAD and FILEWRITE, is
+  refused by name on S/370.
 
 ## 2026-12-13
 

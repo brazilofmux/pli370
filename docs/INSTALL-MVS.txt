@@ -100,7 +100,7 @@ From TSO, or in batch under IKJEFT01:
       DATASET('HERC01.PLI370.PLIRT') NOPROMPT
 
 The first makes the load library holding PLI370; the second the
-run-time library, 192 members and 55 aliases of object decks.
+run-time library, 195 members and 55 aliases of object decks.
 
 Or, without RECEIVE, make PLIRT from PLIRT.upd (FB/80, binary as
 above) with IEBUPDTE:
@@ -194,6 +194,12 @@ F's others (EBCDIC, CHAR60, MACRO, SOURCE2, COMP, EXTREF, LOAD, DECK,
 STMT, SIZE=, OPT=, NEST, OPLIST, SYNCHKT and the like) are taken and
 shown, and do nothing.  A word PLI370 does not know is a warning, and
 the step ends with 4.
+
+The GO step's PARM is the program's: a main procedure declared
+PROCEDURE(PARM) OPTIONS(MAIN), PARM CHARACTER(n) VARYING, gets its
+words joined by single blanks (the manual's section 2.7):
+
+    //RUN      EXEC PLICLG,MEM=GREET,PARM.GO='FIRST RUN'
 
 The listing is PLI's SYSPRINT (DCB RECFM=FBA,LRECL=133, as PLICLG
 gives it), laid out as PL/I (F)'s: the options; the source, each line

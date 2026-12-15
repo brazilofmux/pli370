@@ -35,9 +35,9 @@ LDFLAGS ?=
 # deck and the module), so two builds of the same source are the same
 # bytes and a package's SHA256 reproduces; MVSDATE/MVSTIME choose it,
 # as fort370's and pasc370's Makefiles do.
-MVSDATE ?= 26347
+MVSDATE ?= 26348
 MVSTIME ?= 120000
-MVSCLOCK = ASMDATE=12/13/26 ASMTIME=12.00 LDDATE=$(MVSDATE) LDTIME=$(MVSTIME)
+MVSCLOCK = ASMDATE=12/14/26 ASMTIME=12.00 LDDATE=$(MVSDATE) LDTIME=$(MVSTIME)
 SRC     := src/pli.c $(wildcard src/*.h src/*.c backend/*.h s370/*.h)
 
 all: out/pli

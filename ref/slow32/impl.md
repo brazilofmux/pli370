@@ -92,6 +92,16 @@ activation's jmp_buf and the label's number, two words.  Such a
 procedure keeps its variables in memory, as C does for a function
 that calls setjmp.
 
+The main procedure's parameter (G CH49 leaves OPTIONS to the
+implementation): IBM's PARM, one CHARACTER(n) VARYING or CHARACTER(*)
+VARYING string, which on SLOW-32 holds the program's arguments joined
+by single blanks (argv[0], the program's name, not among them), cut to
+n; a (*) one has their length as its maximum (pli_main_parm).  Any other
+parameter list on a main procedure -- TSO's CPPL pointer, an assembler
+caller's several -- is refused: until 2026-12-14 it was given whatever
+address lay in r1 (tests/p10/mainparm, mparmstr, mparmnon;
+refuse/mparm2, mparmch).  pli370's main takes MVS's PARM itself.
+
 An ENTRY value is two words, the code's address and a static link; a
 call through one passes the link where a call to an internal procedure
 does.  An external procedure, which takes no link, is reached through

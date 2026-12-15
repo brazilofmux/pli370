@@ -1933,8 +1933,10 @@ static int pp_include(PPCtx *x) {
         if (k == T_ID && pt_take(&x->cur, T_LP)) {
             /* ddname(member) */
             if (pl_strict) pp_err("%INCLUDE ddname(member) is IBM's, not Subset G (G CL23)");
-            if (pt_next(&x->cur) != T_ID || !pt_take(&x->cur, T_RP)) break;
+            if (pt_next(&x->cur) != T_ID) break;
+            /* the member, before pt_take moves pt_s on to the ) */
             if (nn < 32) snprintf(names[nn], 256, "%s", pt_s);
+            if (!pt_take(&x->cur, T_RP)) break;
         }
         nn++;
         k = pt_next(&x->cur);

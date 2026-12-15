@@ -619,6 +619,19 @@ int main(int argc, char **argv) {
             else if (strchr(pu_ast[i]->blk->link, '.')) pl_error_at(pu_ast[i]->line, "OPTIONS(MAIN) is for an external procedure");
             else pl_main = pu_ast[i];
         }
+#ifndef PLI_TARGET_S370
+    /* the main procedure's parameter: IBM's PARM, which on SLOW-32 is
+     * the program's arguments (G 2.4.11.4 leaves OPTIONS(MAIN) to the
+     * implementation) -- one CHARACTER VARYING, nothing else */
+    if (pl_main && pl_main->args) {
+        Sym *s;
+        s = param_sym(pl_main->blk, 0);
+        if (pl_main->args->next || !s || s->kind != SK_VAR || s->members || s->ndim
+            || s->ty.k != TK_CHAR || !s->ty.var || s->ty.pic)
+            pl_error_at(pl_main->line, "a main procedure's parameter is its arguments, one "
+                        "CHARACTER VARYING string (IBM's PARM): on SLOW-32 it takes no other");
+    }
+#endif
     if (pl_nerr > 0) { fdputs("pli: compilation failed\n", 2); return 1; }
 
     /* the units: every procedure, then the C entry if there is a MAIN;

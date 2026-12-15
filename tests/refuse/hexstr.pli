@@ -1,0 +1,4 @@
+/* EXPECT: a string in hexadecimal or another radix */
+ HEXSTR: PROC OPTIONS(MAIN);
+   PUT LIST('C1'X);
+ END HEXSTR;

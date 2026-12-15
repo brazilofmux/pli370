@@ -163,6 +163,14 @@ static int lx_count_nl(char *ts, char *te) {
                       => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
         [01]+ [eE] [+\-]? digit+ [bB] [iI]?
                       => { tk_add(T_NUM, line, pl_save((char *)ts, (int)(te - ts)), (int)(te - ts)); };
+        # IBM's later compilers' strings in hexadecimal ('C1'X, '00C1'GX)
+        # and bit strings in radix 4, 8 or 16 ('3'B2, '7'B3, 'F'B4, 'F'BX):
+        # refused by name, not taken
+        str ( [xX] | [gG] [xX] | [bB] [234xX] )
+                      => { pl_lex_error(line, "a string in hexadecimal or another radix ('C1'X, "
+                                        "'F'B4) is IBM's later compilers', not taken");
+                           lx_string(T_STR, line, (char *)ts, (char *)te);
+                           line = line + lx_count_nl((char *)ts, (char *)te); };
         str [bB]      => { lx_string(T_BSTR, line, (char *)ts, (char *)te - 1);
                            line = line + lx_count_nl((char *)ts, (char *)te); };
         str           => { lx_string(T_STR, line, (char *)ts, (char *)te);

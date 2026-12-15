@@ -10,7 +10,10 @@ that DCB; a line `NAME <FILE` the cards of FILE, beside the program, as
 //NAME DD *; a line `NAME DSN=DSNAME` a cataloged data set, DISP=OLD
 (the VSAM clusters of tests/s370/vsam*.pli, docs/PLAN.md S4).
 `run370.py --dd-cards PROG.pli` prints them as DD cards (PLFDD for
-tools/plfrun, so PL/I (F) runs with the same).
+tools/plfrun, so PL/I (F) runs with the same).  A PROG.args, one
+argument to a line as pli's tests give a main procedure's (IBM's PARM),
+is the GO step's PARM, the arguments joined by blanks (go_parm), which
+libc370 splits into argv again.
 
 Each program is compiled by out/pli (the S/370 build), assembled by
 as370 and linked by cc370 with the run time (out/rt, `make runtime`)
@@ -158,6 +161,17 @@ def hex_cards(data):
     h = data.hex().upper()
     return '\n'.join(h[i:i+64] for i in range(0, len(h), 64)) + '\n'
 
+def go_parm(src):
+    """PROG.args as a PARM's text, quoted for JCL, or None: the
+    arguments joined by single blanks, an empty one lost (MVS's PARM
+    cannot hold one), at most 100 characters."""
+    f = os.path.splitext(src)[0] + '.args'
+    if not os.path.exists(f): return None
+    words = [w for w in open(f).read().splitlines() if w]
+    text = ' '.join(words)[:100]
+    return "'" + text.replace("'", "''") + "'"
+
+
 def dd_specs(src):
     """PROG.dd's DDs: (NAME, None) a scratch VB 255 data set, (NAME,
     'RECFM=...') one with that DCB, (NAME, 'DSORG=IS,...') an indexed
@@ -266,6 +280,7 @@ def main():
     if not progs: sys.exit(__doc__)
     os.makedirs(out, exist_ok=True)
     jobs = []
+    parms = {}
     for k, p in enumerate(progs):
         src, _, inp = p.partition(':')
         name = re.sub(r'[^A-Z0-9]', '', os.path.splitext(os.path.basename(src))[0].upper())[:8] or 'P'
@@ -280,6 +295,7 @@ def main():
         # NAME.dd beside a test: its DDs (a TITLE is a DD name on MVS:
         # runtime/port.py)
         jobs.append((k, name, inp, dd_jcl(src, dd_specs(src), k)))
+        parms[k] = go_parm(src)
     if not jobs: return 1
     jcl = JOBCARD
     for k, name, inp, dds in jobs:
@@ -296,7 +312,9 @@ def main():
                 f"//            SPACE=(TRK,(5,5)),\n"
                 f"//            DCB=(RECFM=VB,LRECL=255,BLKSIZE=3120)\n")
         jcl += mark_jcl(f'B{k}', f'{MARK} BEGIN {name}====')
-        jcl += (f"//GO{k}      EXEC PGM={name},REGION=8192K,COND=EVEN,TIME={os.environ.get('GOTIME', '(0,30)')}\n"
+        gp = parms.get(k)
+        jcl += (f"//GO{k}      EXEC PGM={name},REGION=8192K,COND=EVEN,TIME={os.environ.get('GOTIME', '(0,30)')}"
+                + (f",\n//             PARM={gp}\n" if gp else "\n") +
                 f"//STEPLIB  DD DSN=HERC01.PLI370.L{k},DISP=SHR\n"
                 f"//SYSPRINT DD SYSOUT=Z,DCB=(RECFM=VBA,LRECL=125,BLKSIZE=129)\n"
                 f"//SYSTERM  DD DSN=&&TRM{k},DISP=(OLD,PASS)\n"

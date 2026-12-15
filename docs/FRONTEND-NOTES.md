@@ -444,3 +444,28 @@ assembler is as it was, so nothing was run on MVS for it.
   PLIFWRIT) and never called.  pli's P11 tests are not copied: TYPE(U)
   and a 16 MB heap are the workstation's (bigheap allocates a
   megabyte at a time until STORAGE, past an 8192K region).
+
+`c7f66a11` (2026-12-14), with `325cb6fa`, `d9756126` and `4b5fc782`:
+- `%INCLUDE SYSLIB(NAME)` lost the member's name (pt_take had moved
+  pt_s on to the ")"): every such include failed with "%INCLUDE : no
+  such text", here as on SLOW-32.  Reported by pli's side; incdd
+  holds it, on MVS too.
+- The frame realigned for a doubleword member sets fn->bit_width,
+  which fort370's Node did not have: backend/f77_shim.h has it now,
+  unread on S/370, whose frames are doubleword-aligned already (a
+  probe of five RECURSIVE activations on MVS: FLOAT DEC(16) member
+  and variable at 0 mod 8 in each).  No program's assembler changed.
+- A main procedure's parameter is the PARM: the C entry (pli_stmt.h's
+  lower_main_stub, on both targets) passes pli_main_parm(argc, argv),
+  and libc370 makes argv of the GO step's PARM, split at blanks, so
+  the parameter is the PARM's words joined by single blanks.
+  run370.py and clg370.py give the GO step NAME.args as its PARM;
+  mparmstr's .exp370 is the empty argument a PARM cannot hold.
+- pli.c refuses a main procedure's other parameter lists only
+  `#ifndef PLI_TARGET_S370`, on the view that MVS's linkage takes
+  them here.  It does not: libc370's start-up has R1 before PL/I's
+  main is called, and the C entry passes the PARM alone whatever the
+  procedure declares, so PROC(A, B) or a CHARACTER(9) parameter
+  compiles to code that reads the wrong storage.  Asked of pli: make
+  the check hold on S/370 too.  Until then refuse/mparm2 and mparmch
+  are PENDING in tests/refuse.sh, and the manual (section 2.7) says so.

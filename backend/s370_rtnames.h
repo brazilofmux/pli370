@@ -298,6 +298,9 @@ static char *s370_rt_map[] = {
     /* pli 14158562: FILEREAD and FILEWRITE, which PLI370 refuses */
     "pli_fileread",      "PLIFREAD",
     "pli_filewrite",     "PLIFWRIT",
+    /* pli d9756126: a main procedure's PARM from argv, SLOW-32's alone */
+    "pli_main_parm",     "PLIMPARM",
+    "pli_main_parm_len", "PLIMPLEN",
     /* pli's P10: STRINGRANGE; PUT DATA and GET DATA */
     "pli_strg",          "PLISTRG",
     "pli_put_data",      "PLIPDATA",

@@ -1,0 +1,4 @@
+/* EXPECT: a string in hexadecimal or another radix */
+ BITRADIX: PROC OPTIONS(MAIN);
+   PUT LIST('F'B4);
+ END BITRADIX;

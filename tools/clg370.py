@@ -197,6 +197,9 @@ def main():
         pp = ([f'MARGINS({mg.group(1)})'] if mg else []) + ([f'PREFIX({px.group(1)})'] if px else []) + \
              ([po.group(1)] if po else [])
         parm = ",PARM.PLI='" + ' '.join(pp) + "'" if pp else ''
+        # and the program's own PARM (PROG.args, run370.py's go_parm)
+        gp = r3.go_parm(src)
+        if gp: parm += f",\n//             PARM.GO={gp}"
         jcl += f"//P{k:<7} EXEC PLICLG{parm}\n//PLI.SYSIN DD *\n"
         jcl += ''.join(l + '\n' for l in lines) + "/*\n"
         if uses_inc and incs:

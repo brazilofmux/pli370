@@ -19,6 +19,11 @@ typedef struct Node {
     struct Node *next;         /* next unit */
     struct Node *body;         /* on the program node: first unit */
     int          unit;         /* index into the f77 unit table */
+    /* pli370: the frame's alignment past 4 (pli 325cb6fa; SLOW-32's
+     * hcg_align).  Not read on S/370: every object of a unit's area is
+     * on a doubleword, and a frame, a multiple of 8, is taken below a
+     * top that starts on one (PROVENANCE.md) */
+    int          bit_width;
 } Node;
 
 #endif

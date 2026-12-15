@@ -1,0 +1,6 @@
+ /* A CHARACTER(*) VARYING main parameter takes every argument, its
+    maximum length theirs; arguments of no characters still count. */
+ MAINPS: PROC(PARM) OPTIONS(MAIN);
+   DCL PARM CHAR(*) VARYING;
+   PUT SKIP LIST('[' || PARM || ']', LENGTH(PARM), MAXLENGTH(PARM));
+ END MAINPS;

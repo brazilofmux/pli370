@@ -289,6 +289,30 @@ END CHECK;
 
 Later steps of the job can then test the code with COND.
 
+A main procedure may take one parameter, `CHARACTER(n) VARYING` or
+`CHARACTER(*) VARYING`: the GO step's PARM, IBM's way to give a
+program its arguments.  It is the PARM's words joined by single
+blanks, as libc370 splits it, cut to n characters; with no PARM, the
+null string:
+
+```{.pli .compile}
+GREET: PROCEDURE(PARM) OPTIONS(MAIN);
+   DECLARE PARM CHARACTER(100) VARYING;
+   IF PARM = '' THEN PUT SKIP LIST('NO PARM');
+   ELSE PUT SKIP LIST('PARM: ' || PARM);
+END GREET;
+```
+
+```
+//RUN      EXEC PLICLG,MEM=GREET,PARM.GO='FIRST RUN'
+```
+
+PLI370 takes the parameter that way only: other parameter lists on a
+main procedure, which MVS would pass in its own linkage (a TSO command
+processor's, for one), are not taken.  They are not yet refused
+either: such a procedure is given the PARM string alone, so write a
+main procedure's parameter as above.
+
 ## The host compiler
 
 On Linux, macOS and Windows, `pli` compiles a program to the same

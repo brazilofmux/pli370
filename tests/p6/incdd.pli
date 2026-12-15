@@ -1,0 +1,5 @@
+ INCDD: PROCEDURE OPTIONS(MAIN);
+    /* IBM's ddname(member) form and a list: the member is the name */
+    %INCLUDE SYSLIB(DEFS), SYSLIB ( tail );
+    PUT SKIP LIST(GREETING, TOTAL, HBOUND(TAB, 1));
+ END INCDD;

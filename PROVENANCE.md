@@ -3,7 +3,7 @@
 The front end here is a copy of pli, the PL/I compiler in the SLOW-32
 tree (`pli/`, to be published in
 [slow32-public](https://github.com/brazilofmux/slow32-public)), taken at
-the SLOW-32 tree's commit `14158562` on 2026-12-09: its milestones P2
+the SLOW-32 tree's commit `c7f66a11` on 2026-12-14: its milestones P2
 (PL/I's data), P3 (storage and procedures), P4 (conditions), P5 (stream
 I/O, EDIT, pictures), P6 (record I/O, %INCLUDE, %REPLACE), and the three
 seams this side asked for to run the compiler on MVS, and decimal
@@ -320,7 +320,17 @@ return data but before the line's end (`linecr`); ENVIRONMENT(TYPE(U)),
 whose FILEREAD and FILEWRITE an S/370 build refuses by name
 (`refuse/fileread`; pli's P11 tests of TYPE(U) and of its 16 MB heap
 are not copied, being the workstation's).
-`ref/slow32/libpli.c`, the run time's reference, is at `14158562`
+At `325cb6fa`, `d9756126`, `4b5fc782` and `c7f66a11`: a frame realigned
+for a doubleword member (`fn->bit_width`, which S/370 does not need:
+`backend/f77_shim.h` below); a main procedure's parameter, IBM's PARM
+(`mainparm`, `mparmstr`, `mparmnon`; the GO step's PARM from
+`NAME.args`, `tools/run370.py`), whose refusals of other parameter
+lists pli makes off S/370 alone (`refuse/mparm2` and `refuse/mparmch`
+pending here, `tests/refuse.sh`); hexadecimal strings refused by name
+(`refuse/hexstr`, `refuse/bitradix`); `%INCLUDE SYSLIB(NAME)` includes
+the member, which it had lost (`incdd`).
+`ref/slow32/libpli.c`, the run time's reference, is at `c7f66a11`
+(the PARM, PLIMPARM, from libc370's argv); before it at `14158562`
 (output runs; the line read by getc in PLIRT, libc370 having no
 getline; FILEREAD and FILEWRITE ported, never called); before it at
 `3661fd26` (DELAY; PLIRT's sleeps by libc370's usleep; COMPLEX's hypot is
@@ -406,6 +416,11 @@ Changed here, each change marked `pli370:` in the file:
   (`s370_dec_put`).  A fourth data base when three do not reach a
   procedure's static area; past the four bases' 16K the compile ends
   with return code 12, a compiler limit (Appendix A of the manual).
+- `backend/f77_shim.h`: `bit_width` on the unit's Node, which pli's
+  lowering sets (325cb6fa) and the S/370 code generator does not read:
+  every object of a unit's area is on a doubleword, and a frame, a
+  multiple of 8, is taken below a top that starts on one (five
+  activations of a RECURSIVE procedure checked on MVS).
 - `backend/hir.h`: `HI_GETSP` and `HI_SETSP`, as SLOW-32's HIR has
   them; `HI_LINE`.
 - `backend/hir_opt.h`: a divide whose value is unused is kept (its
@@ -419,7 +434,7 @@ Changed here, each change marked `pli370:` in the file:
   fort370 has the per-latch code still).
 
 The others are byte-identical to fort370's at `96cb407`; their
-SHA-256 at the copy (and of the four above before their changes):
+SHA-256 at the copy (and of those changed above, before their changes):
 
 ```
 0ebda56e79db1f766a646c2fb88658d27ce0091a739ea1963cc6615de1c94ad4  backend/f77_arena.h
@@ -445,7 +460,7 @@ To see what fort370 has changed since, or what this side has:
 
 ## Checking a copy
 
-The copied front end is byte-identical to its original at `14158562`,
+The copied front end is byte-identical to its original at `c7f66a11`,
 but for `src/pli.c`, which is pli's with the S/370 back-end selection
 made by `s370/select.py` (`python3 -I s370/select.py
 ../slow-32/pli/src/pli.c src/pli.c`; `docs/FRONTEND-NOTES.md`).
@@ -453,17 +468,17 @@ Its SHA-256 at the copy (`src/pli.c`'s before that change):
 
 ```
 6b19dd191f31ae0bd26198d5dccc77aad26793817e55ee5b9136781dc297a8be  src/gen_lexer.sh
-613a96b314a3496210e701b0b80dce68b5ad843a27ea767cf19af4a64b5249df  src/pli_lexer_gen.c
-94c551bc4da1d0c2fdf0219732dbfa0a582f2e6d1d00f82c54e0d82440128158  src/pli_lexer.rl
+54e68aa6c13b2d27f7096b65e8555a9045871b7ebf3548c59fb242ddd0a2ed73  src/pli_lexer_gen.c
+b89a4b7dd828a999757925dd650603d34b71f24248c00205bf85a133023f1dd3  src/pli_lexer.rl
 c0d56d32681eba8e854deb53a39ea0fabbcba89c9a7de81e25cb489b346b83c3  src/pli_bits.h
 276f9542e5b17ac9f0068611c3dc946714a3cb1edf7e8d49228a7136c5e76885  src/pli_float.h
 83d908bd112e27ae4a1b668bf5eed82d16a7c4b1cdfb928e66e6a779d1980f2e  src/pli_pic.h
-17841d9a94b21a03f34b13987dbf6d4f1242250bfa918d6b31f13f2f58963703  src/pli_lower.h
+7104f4a0d5cea18a807d935cdc7d8941247f52ccb81d641a89877d552d21e898  src/pli_lower.h
 f3ce7d0c5e1b8fa4fa3cc52bf3afad5bb8bb112d53632c163b261dd77fe440a6  src/pli_parse.h
-cf8ad761d7acd0eaed48f9aca1174caf06027d69325928791264dfccdea6779b  src/pli_pp.h
-520bcd16484b2c48432c5235f9306927b472742bebe8282f91625810d6d9b7e8  src/pli_stmt.h
+44bfd1dfa7d3d8a0c63c47ed7cc22de5f87e99ecf8709c431f7fe55890ef51b4  src/pli_pp.h
+dc4e8c0a5e8105e04bc6e1b8011d900a1b691b1bf19f3ecb282492ae1e761dfe  src/pli_stmt.h
 fcbf95ae09c291d274a4111fcd56c96fe8f7f878148f199553fad172d1eb102a  src/pli_walk.h
-4047e9c68ea8d8f73485fbd9e23d7b8946cf498e3861d47a1349e8b2115f34e3  src/pli.c
+e7fd6374b2b0be3d50d40cef9608d8f09c18b810e65cd05bc8ccb66400f65792  src/pli.c
 ```
 
 To see what pli has changed since:

@@ -416,6 +416,8 @@ char *pli_onchar(int *len) __asm__("PLIONCHR");
 void pli_onchar_set(const char *s, int n, int line) __asm__("PLIONCST");
 void pli_onsource_set(const char *s, int n, int line) __asm__("PLIONSST");
 void pli_start(void) __asm__("PLISTART");
+void *pli_main_parm(int argc, char **argv, int max) __asm__("PLIMPARM");
+int pli_main_parm_len(void) __asm__("PLIMPLEN");
 void pli_finish(void) __asm__("PLIFINSH");
 void pli_end_main(int line) __asm__("PLIENDM");
 void pli_retc(int n) __asm__("PLIRETC");
@@ -3699,6 +3701,37 @@ void pli_start(void) {
     file_link(&pli_sysin);
     file_link(&pli_sysprint);
 }
+
+/* A main procedure's parameter, IBM's PARM: the program's arguments,
+ * argv[0] its name and not one of them, joined by single blanks, as a
+ * CHARACTER VARYING of at most max characters (max < 0, a (*) parameter:
+ * as many as there are), past 32,767 cut.  Its storage is the
+ * parameter's, max characters of room. */
+static int main_parm_len;
+void *pli_main_parm(int argc, char **argv, int max) {
+    int n;
+    int i;
+    int room;
+    char *v;
+    n = 0;
+    for (i = 1; i < argc; i++) n = n + (i > 1) + (int)strlen(argv[i]);
+    if (n > 32767) n = 32767;
+    if (max >= 0 && n > max) n = max;
+    room = max >= 0 ? max : n;
+    v = calloc(1, (size_t)room + 2);
+    if (!v) pli_raise(C_STORAGE, 454, 0, NULL, NULL);
+    main_parm_len = 0;
+    for (i = 1; i < argc && main_parm_len < n; i++) {
+        int k;
+        if (i > 1) v[2 + main_parm_len++] = ' ';
+        for (k = 0; argv[i][k] && main_parm_len < n; k++) v[2 + main_parm_len++] = argv[i][k];
+    }
+    *(short *)v = (short)main_parm_len;
+    return v;
+}
+
+/* a (*) parameter's maximum length: the arguments' */
+int pli_main_parm_len(void) { return main_parm_len; }
 
 /* the end of the program: SYSPRINT's last line ended */
 void pli_finish(void) {

@@ -114,8 +114,9 @@ A string may have a repetition factor, IBM's form: `(3)'AB'` is
 constant directly before the string.
 
 PL/I (F)'s binary constants with a fraction or an exponent, `1.1B` and
-`1.1E2B`, are taken too (section 4.1).  The Optimizer's hexadecimal
-strings, `'C1'X`, are not.
+`1.1E2B`, are taken too (section 4.1).  The hexadecimal strings of
+IBM's later compilers, `'C1'X`, and their bit strings in other
+radixes, `'F'B4`, are not: each is refused by name.
 
 ## Comments
 

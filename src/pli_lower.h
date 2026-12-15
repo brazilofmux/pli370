@@ -117,6 +117,12 @@ static int path_dims(Sym *m);
 static Ast *cur_proc;       /* the procedure being lowered */
 static int  cur_live;       /* the current HIR block can be reached */
 static int  frame;          /* frame bytes used, from 8 (fp, ra) */
+/* the strictest alignment frame_alloc gave: past 4, the frame is
+ * realigned (fn->bit_width; hir_codegen.h, hcg_align).  The convention
+ * keeps sp to 4 only, and IBM's mapping puts a FLOAT DEC(16) member on
+ * a doubleword: it had been on one only because the caller, clang's,
+ * kept 16. */
+static int  frame_align;
 static Blk *cur_env;        /* the innermost block the walk is in */
 static int  cur_up = -1;    /* this activation's up-level area (if it has one) */
 static Ast *cur_loc;        /* the locator of the reference being addressed (P -> X) */
@@ -303,6 +309,7 @@ static int frame_alloc(int n, int al) {
     int t;
     frame = frame + n;
     frame = (frame + al - 1) & ~(al - 1);
+    if (al > frame_align) frame_align = al;
     if (frame & 3) frame = (frame + 3) & ~3;
     t = hi_emit(HI_ALLOCA, TY_INT, -1, -1, 0 - frame, NULL);
     /* registered as a named local (slot 1): in a procedure that calls

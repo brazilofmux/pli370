@@ -1,0 +1,5 @@
+ /* A main parameter with no arguments is the null string. */
+ MAINPN: PROC(PARM) OPTIONS(MAIN);
+   DCL PARM CHAR(100) VAR;
+   PUT SKIP LIST(LENGTH(PARM));
+ END MAINPN;

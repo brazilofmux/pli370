@@ -1,0 +1,9 @@
+ /* A main procedure's parameter is IBM's PARM: on SLOW-32 the
+    program's arguments, joined by blanks (mainparm.args), cut to the
+    parameter's length; with none, ''. */
+ MAINPARM: PROC(PARM) OPTIONS(MAIN);
+   DCL PARM CHAR(12) VARYING;
+   PUT SKIP LIST('[' || PARM || ']', LENGTH(PARM));
+   PARM = 'REPLACED';
+   PUT SKIP LIST('[' || PARM || ']');
+ END MAINPARM;
